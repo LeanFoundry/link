@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Link manual: install, add users, connect</title><meta name="description" content="Install Link with Docker, add users and set up the sing-box client, with pictures.">
+<link rel="icon" href="data:image/svg+xml,&lt;svg xmlns=&#x27;http://www.w3.org/2000/svg&#x27; viewBox=&#x27;0 0 32 32&#x27; fill=&#x27;none&#x27; aria-hidden=&#x27;true&#x27;&gt;&lt;g transform=&#x27;rotate(-45 16 16)&#x27; stroke=&#x27;%231668dc&#x27; stroke-width=&#x27;3&#x27;&gt;&lt;rect x=&#x27;1.5&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;rect x=&#x27;14&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;/g&gt;&lt;/svg&gt;">
+<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?2"></head>
+<body><a class="skip" href="#main">Skip to the content</a>
+<header class="top"><button id="toggle" type="button" aria-controls="side" aria-expanded="false">Contents</button><a class="home" href="./"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-45 16 16)" stroke="currentColor" stroke-width="3"><rect x="1.5" y="11" width="16.5" height="10" rx="5"/><rect x="14" y="11" width="16.5" height="10" rx="5"/></g></svg>Link</a>
+<nav aria-label="Site"><a href="./">About Link</a><a href="https://github.com/LeanFoundry/link">GitHub</a><a href="https://leanfoundry.github.io/">Lean Foundry</a></nav></header>
+<nav id="side" aria-label="Contents"><a href="#need">What you need</a><a href="#install">1. Install</a><a href="#inbound">2. VPN entrance</a><a href="#connection">3. Connection</a><a href="#users">4. Users</a><a href="#sso" class=sub>Single sign-on</a><a href="#byhand" class=sub>By hand</a><a href="#device">5. Device</a><a href="#get" class=sub>Get the app</a><a href="#import" class=sub>Import the profile</a><a href="#connect" class=sub>Connect</a><a href="#care">Look after it</a><a href="#update" class=sub>Update</a><a href="#backup" class=sub>Back up</a><a href="#password" class=sub>New password</a><a href="#trouble">Problems</a></nav>
+<main id="main"><div class="manual"><h1>Link manual</h1><p>Install the server, add people and connect a device. Replace <code>vpn.example.com</code> with your own domain everywhere.</p>
+<section id="need"><h2>What you need</h2><ul>
+<li>A Linux server with <a href="https://docs.docker.com/engine/install/">Docker</a> and its Compose plugin.</li>
+<li>A domain name whose DNS record points to the server’s public address.</li>
+<li>Ports 80 and 443 open to the internet and not used by another program.</li></ul></section>
+<section id="install"><h2>1. Install with Docker</h2><p>Run this on the server:</p><pre tabindex="0"><code>mkdir link &amp;&amp; cd link
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/docker/compose.yaml
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/docker/Caddyfile
+echo LINK_DOMAIN=vpn.example.com &gt; .env
+docker compose up -d</code></pre>
+<p>Two containers start: Link, and <a href="https://caddyserver.com/">Caddy</a>, which gets the HTTPS certificate. Only Caddy’s ports are open to the internet.</p>
+<p>Link makes a username and a password at the first start. Show them:</p><pre tabindex="0"><code>docker compose logs link | grep Password</code></pre>
+<p>Open <code>https://vpn.example.com</code> and sign in with them. Then choose your own under <b>Panel Settings → Authentication → Admin credentials</b>.</p></section>
+<section id="inbound"><h2>2. Create the VPN entrance</h2><p>An inbound is the place where VPN traffic enters the server.</p><ol>
+<li>Open <b>Inbounds</b> and press <b>Add Inbound</b>.</li><li>On <b>Basics</b>, type <code>vpn</code> as the remark and <code>10000</code> as the port.</li>
+<li>On <b>Stream</b>, choose <b>WebSocket</b> as the transmission and type <code>/vless</code> as the path.</li><li>Press <b>Create</b>.</li></ol>
+<div class="two"><img class="shot" src="img/inbound-basics.webp" width="780" height="794" alt="Add Inbound, Basics: remark vpn, port 10000" loading=lazy><img class="shot" src="img/inbound-stream.webp" width="780" height="627" alt="Add Inbound, Stream: transmission WebSocket, path /vless" loading=lazy></div>
+<p style="margin-top:1.5rem">The port and the path must match the <code>/vless*</code> line in the <code>Caddyfile</code>. Leave <b>Security</b> as it is, because Caddy already encrypts the traffic.</p></section>
+<section id="connection"><h2>3. Tell devices how to reach it</h2><ol>
+<li>Open <b>Panel Settings → Connections</b> and press <b>Add connection</b>.</li><li>Fill in the form as in the picture, with your domain as the public address.</li><li>Press <b>Save</b>.</li></ol>
+<figure class=""><img class="shot" src="img/connection-form.webp" width="1676" height="700" alt="Add connection: name Home server, type WebSocket + TLS direct, slug direct, inbound vpn (10000), public address vpn.example.com, public port 443" loading=lazy></figure>
+<p>Press <b>Test</b>. The server then connects to its own public address, like a device would.</p>
+<figure class=""><img class="shot" src="img/connection-test.webp" width="1676" height="310" alt="The connection in the list, with the message: The server reached the public address over TLS and WebSocket" loading=lazy></figure></section>
+<section id="users"><h2>4. Add users</h2><p>With single sign-on, people add their own devices. Without it, you add each device yourself.</p>
+<h3 id="sso">With single sign-on</h3><p>You need an OpenID Connect provider, such as Keycloak, Authentik or Google.</p><ol>
+<li>In your provider, create an application with this redirect URL: <code>https://vpn.example.com/auth/oidc/callback</code></li>
+<li>In Link, open <b>Panel Settings → Authentication → SSO Config</b> and switch on <b>Enable OIDC / SSO</b>.</li>
+<li>Enter the issuer URL, the client ID and secret from your provider, and the same redirect URL.</li>
+<li>Type your own email address under <b>Bootstrap Admin Emails</b>.</li>
+<li>Under <b>Allowed Domains</b> or <b>Allowed Emails</b>, enter who else may sign in.</li><li>Press <b>Save SSO Settings</b>.</li></ol>
+<figure class=""><img class="shot" src="img/sso.webp" width="1660" height="700" alt="SSO Config filled in for an example provider" loading=lazy></figure>
+<p>Send people the address of your server. They sign in and land on <b>My VPN</b>, with a first device ready. <b>Add device</b> makes another one.</p>
+<figure class=""><img class="shot" src="img/my-vpn.webp" width="1920" height="690" alt="My VPN with two devices, the profile URL and the QR code" loading=lazy></figure>
+<h3 id="byhand">By hand</h3><ol><li>Open <b>Clients</b> and press <b>Add person</b>.</li><li>Under <b>Email</b>, type a name for the device. It doesn’t have to be an email address.</li><li>Under <b>Attached inbounds</b>, press <b>Select all</b>.</li><li>Press <b>Create</b>.</li></ol>
+<figure class="narrow"><img class="shot" src="img/add-person.webp" width="720" height="848" alt="The Add Client form: email budi-laptop, inbound vpn" loading=lazy></figure>
+<ol start="5"><li>In the device’s row, open the <b>⋮</b> menu and press <b>Client Information</b>.</li><li>Under <b>sing-box</b>, copy the profile URL, or show its QR code.</li></ol>
+<figure class="narrow"><img class="shot" src="img/client-info.webp" width="640" height="827" alt="Client Information for budi-laptop: a copy button and a QR code for each of its two sing-box profiles" loading=lazy></figure>
+<p><b>Private network only</b> leaves the rest of the device’s traffic outside the VPN. <b>All traffic</b> sends everything through it.</p>
+<p class="warn">Anyone with a profile URL can use that device’s access. Send it privately.</p></section>
+<section id="device"><h2>5. Set up a device</h2><h3 id="get">Get the sing-box app</h3>
+<table style="max-width:62rem"><tbody><tr><th scope="row">Android</th><td>sing-box on <a href="https://play.google.com/store/apps/details?id=io.nekohasekai.sfa">Google Play</a> or <a href="https://f-droid.org/packages/io.nekohasekai.sfa/">F-Droid</a></td></tr>
+<tr><th scope="row">iPhone, iPad</th><td><a href="https://apps.apple.com/app/id6785326793">sing-box MT</a> on the App Store</td></tr>
+<tr><th scope="row">Mac</th><td><code>brew install sfm</code>, or the <code>SFM</code> file from the <a href="https://github.com/SagerNet/sing-box/releases/latest">download page</a></td></tr>
+<tr><th scope="row">Windows</th><td>The <code>SFW</code> file from the <a href="https://github.com/SagerNet/sing-box/releases/latest">download page</a></td></tr>
+<tr><th scope="row">Linux</th><td>The <code>SFL</code> file from the <a href="https://github.com/SagerNet/sing-box/releases/latest">download page</a></td></tr></tbody></table>
+<h3 id="import">Import the profile</h3><p><b>On the device itself:</b> open <b>My VPN</b> in its browser, press <b>Open in sing-box</b> and confirm with <b>Import</b>.</p>
+<figure class="app"><img class="shot" src="img/app-import.webp" width="1280" height="800" alt="sing-box asks whether to import the remote profile Home server (private only)" loading=lazy></figure>
+<p><b>On a phone, from another screen:</b> in sing-box, add a profile, choose <b>Scan QR code</b> and point the camera at the code in <b>My VPN</b>.</p>
+<p><b>With a profile URL:</b> press <b>+</b>, choose <b>Create Manually</b>, set the type to <b>Remote</b> and paste the URL.</p>
+<figure class="app"><img class="shot" src="img/app-new-profile.webp" width="1280" height="800" alt="New Profile in sing-box: name Home, type Remote, and the profile URL" loading=lazy></figure>
+<h3 id="connect">Connect and check</h3><p>Press the start button. The first time, a phone asks for permission to add a VPN; allow it.</p>
+<figure class="app"><img class="shot" src="img/app-connected.webp" width="1280" height="800" alt="sing-box connected, with traffic on both graphs" loading=lazy></figure>
+<p>Open something on your private network, such as your router’s page. In Link, the device now shows <b>Online</b> under <b>Clients</b>.</p>
+<figure class=""><img class="shot" src="img/clients.webp" width="1920" height="640" alt="The Clients page with Laptop online under sari@example.com" loading=lazy></figure></section>
+<section id="care"><h2>Look after the server</h2><p>Run these in the <code>link</code> folder.</p>
+<h3 id="update">Update</h3><pre tabindex="0"><code>docker compose pull &amp;&amp; docker compose up -d</code></pre>
+<h3 id="backup">Back up</h3><p>Everything Link stores is in the <code>db</code> folder. Stop Link while you copy it:</p><pre tabindex="0"><code>docker compose stop
+tar czf link-backup.tar.gz db .env compose.yaml Caddyfile
+docker compose start</code></pre>
+<p class="warn">The backup contains every device’s key. Keep it private.</p>
+<h3 id="password">Set a new admin password</h3><pre tabindex="0"><code>docker compose exec link /app/x-ui setting -username admin -password &#x27;a long new password&#x27;</code></pre></section>
+<section id="trouble"><h2>If something doesn’t work</h2><dl>
+<dt>The browser shows a certificate error, or nothing</dt><dd>Check that the domain points to the server and that ports 80 and 443 are open. <code>docker compose logs caddy</code> shows why a certificate was refused.</dd>
+<dt>The connection test fails</dt><dd>Compare the inbound’s port and path with the <code>Caddyfile</code>: <code>10000</code> and <code>/vless</code>.</dd>
+<dt>sing-box says “fetch failed”</dt><dd>The app couldn’t download the profile. Open the profile URL in a browser on the same device. It must load without a certificate warning.</dd>
+<dt>sing-box’s log says “lookup … empty result”</dt><dd>Your domain has no public DNS record. The profile looks it up at 1.1.1.1, so a name that exists only on your own network isn’t enough.</dd>
+<dt>The VPN is on, but a device at home doesn’t open</dt><dd>The server must be able to reach it. If your server is in a data centre, it isn’t on your home network.</dd></dl>
+<p style="margin-top:2rem">Still stuck? <a href="https://github.com/LeanFoundry/link/issues/new/choose">Ask on GitHub</a>.</p></section></div></main>
+<footer><span>Link is free software under the <a href="https://github.com/LeanFoundry/link/blob/main/LICENSE">GPL-3.0</a>.</span><span>A fork of <a href="https://github.com/MHSanaei/3x-ui">3x-ui</a> by MHSanaei and contributors, not affiliated with that project.</span></footer>
+<script>const r=document.documentElement,b=document.getElementById('toggle'),s=o=>{r.classList.toggle('nav-open',o);b.setAttribute('aria-expanded',o)},w=matchMedia('(min-width:1100px)');s(w.matches);w.onchange=e=>s(e.matches);b.onclick=()=>s(!r.classList.contains('nav-open'));document.getElementById('side').onclick=e=>{if(e.target.closest('a')&&!w.matches)s(false)}</script>
+</body></html>

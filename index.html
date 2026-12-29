@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Link: a VPN that people set up themselves</title><meta name="description" content="A self-hosted VPN portal for Xray and sing-box. People sign in, add their own devices and scan a code.">
+<link rel="icon" href="data:image/svg+xml,&lt;svg xmlns=&#x27;http://www.w3.org/2000/svg&#x27; viewBox=&#x27;0 0 32 32&#x27; fill=&#x27;none&#x27; aria-hidden=&#x27;true&#x27;&gt;&lt;g transform=&#x27;rotate(-45 16 16)&#x27; stroke=&#x27;%231668dc&#x27; stroke-width=&#x27;3&#x27;&gt;&lt;rect x=&#x27;1.5&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;rect x=&#x27;14&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;/g&gt;&lt;/svg&gt;">
+<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?2"></head>
+<body><a class="skip" href="#main">Skip to the content</a>
+<header class="top"><button id="toggle" type="button" aria-controls="side" aria-expanded="false">Contents</button><a class="home" href="./"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-45 16 16)" stroke="currentColor" stroke-width="3"><rect x="1.5" y="11" width="16.5" height="10" rx="5"/><rect x="14" y="11" width="16.5" height="10" rx="5"/></g></svg>Link</a>
+<nav aria-label="Site"><a href="manual.html">Manual</a><a href="https://github.com/LeanFoundry/link">GitHub</a><a href="https://leanfoundry.github.io/">Lean Foundry</a></nav></header>
+<nav id="side" aria-label="Contents"><a href="#devices">Devices</a><a href="#traffic">Two profiles</a><a href="#app">The sing-box app</a><a href="#signin">Sign-in</a><a href="#admin">For administrators</a><a href="#connections">Connections</a><a href="#install">Install</a></nav>
+<main id="main">
+<section class="open" id="top"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-45 16 16)" stroke="currentColor" stroke-width="3"><rect x="1.5" y="11" width="16.5" height="10" rx="5"/><rect x="14" y="11" width="16.5" height="10" rx="5"/></g></svg><h1>Your own VPN that people set up themselves</h1>
+<p>Run Link on your server. Each person signs in, adds a phone or laptop and scans a code.</p><a class="button" href="manual.html">Install it with Docker</a></section>
+<section class="band" id="devices"><h2>One page for each person’s devices</h2>
+<p>Every device gets its own key, so a lost phone can be removed without touching the laptop.</p>
+<img class="shot" src="img/my-vpn.webp" width="1920" height="690" alt="My VPN: the devices First device and Laptop, the choice between private network only and all traffic, the profile URL and its QR code" loading=lazy></section>
+<section class="band wash" id="traffic"><h2 style="margin-bottom:2.25rem">Two profiles for every device</h2>
+<div class="modes"><div><h3>Private network only</h3><p>Your home or office network goes through the VPN. Websites and other apps keep their normal, direct connection.</p></div>
+<div><h3>All traffic</h3><p>Everything goes through your server, for example on a hotel’s Wi-Fi.</p></div></div></section>
+<section class="band" id="app"><div class="pair"><div><h2>Uses the <span class="keep">sing-box</span> app</h2><p>sing-box is a free client for Android, iPhone, Mac, Windows and Linux. The profile updates itself when you change the server.</p></div>
+<img class="shot" src="img/app-connected.webp" width="1280" height="800" alt="The sing-box app connected, with upload and download graphs and the profile Home" loading=lazy></div></section>
+<section class="band wash" id="signin"><div class="pair flip"><img class="shot" src="img/sign-in.webp" width="1920" height="1080" alt="Link’s sign-in page with the button Continue with Example SSO" loading=lazy>
+<div><h2>People sign in with the account they have</h2><p>Link works with any OpenID Connect provider. You choose the email domains or addresses it lets in. The first device is ready at the first sign-in.</p></div></div></section>
+<section class="band dark" id="admin"><h2>See who is connected</h2><p>Set a traffic limit or an expiry date, or switch a single device off.</p>
+<img class="shot" src="img/clients.webp" width="1920" height="640" alt="The Clients page: devices grouped by person, with their connection state, traffic and speed" loading=lazy></section>
+<section class="band" id="connections"><h2>Three ways to reach your server</h2><p>Offer one or several. People pick one in their portal.</p>
+<table><thead><tr><th scope="col">Connection</th><th scope="col">Good for</th><th scope="col">Needs</th></tr></thead><tbody>
+<tr><th scope="row">WebSocket, direct</th><td>Most servers. The manual sets this one up.</td><td>A domain name and port 443</td></tr>
+<tr><th scope="row">WebSocket through a CDN</th><td>Hiding the server’s address behind a service such as Cloudflare</td><td>A domain on that CDN</td></tr>
+<tr><th scope="row">Hysteria2, direct</th><td>Unsteady networks; it runs over UDP</td><td>A UDP port open to the internet</td></tr></tbody></table></section>
+<section class="band wash" id="install"><div class="pair wide"><div><h2>Install it in five lines</h2><p>You need a server with Docker, ports 80 and 443, and a domain name that points to it. HTTPS certificates are automatic.</p>
+<p><a class="button" href="manual.html">Open the manual</a></p></div><pre tabindex="0"><code>mkdir link &amp;&amp; cd link
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/docker/compose.yaml
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/docker/Caddyfile
+echo LINK_DOMAIN=vpn.example.com &gt; .env
+docker compose up -d</code></pre></div></section>
+</main>
+<footer><span>Link is free software under the <a href="https://github.com/LeanFoundry/link/blob/main/LICENSE">GPL-3.0</a>.</span><span>A fork of <a href="https://github.com/MHSanaei/3x-ui">3x-ui</a> by MHSanaei and contributors, not affiliated with that project.</span></footer>
+<script>const r=document.documentElement,b=document.getElementById('toggle'),s=o=>{r.classList.toggle('nav-open',o);b.setAttribute('aria-expanded',o)},w=matchMedia('(min-width:1100px)');s(w.matches);w.onchange=e=>s(e.matches);b.onclick=()=>s(!r.classList.contains('nav-open'));document.getElementById('side').onclick=e=>{if(e.target.closest('a')&&!w.matches)s(false)}</script>
+</body></html>
