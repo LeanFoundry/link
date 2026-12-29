@@ -1,0 +1,21 @@
+# Drops everything that arrives from the internet except the VPN's UDP port.
+# Manual: https://leanfoundry.github.io/link/manual.html#invisible
+define public = "eth0"
+
+table inet link_invisible
+delete table inet link_invisible
+table inet link_invisible {
+	chain incoming {
+		# Before Docker's port forwarding (-100), so it also covers published ports.
+		type filter hook prerouting priority -150; policy accept;
+		iifname != $public accept
+		# Replies to the server's own connections, such as the tunnel.
+		ct state established,related accept
+		udp dport 8443 accept
+		# The server's own address: DHCP and IPv6 neighbours.
+		udp sport 67 udp dport 68 accept
+		udp sport 547 udp dport 546 accept
+		icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } ip6 hoplimit 255 accept
+		drop
+	}
+}

@@ -1,0 +1,61 @@
+# Link and a Cloudflare Tunnel in one pod, with one public port: the VPN's UDP port.
+# Manual: https://leanfoundry.github.io/link/manual.html#kubernetes
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: link
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: link
+spec:
+  replicas: 1
+  # Two pods must not share the database or the port.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: link
+  template:
+    metadata:
+      labels:
+        app: link
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: link
+          image: ghcr.io/leanfoundry/link:latest
+          env:
+            - name: TZ
+              value: UTC
+            - name: XUI_PORT
+              value: "2053"
+            - name: XUI_ENABLE_FAIL2BAN
+              value: "false"
+          ports:
+            - name: vpn
+              containerPort: 8443
+              hostPort: 8443
+              protocol: UDP
+          volumeMounts:
+            - name: db
+              mountPath: /etc/x-ui
+        - name: tunnel
+          image: cloudflare/cloudflared:latest
+          args: [tunnel, --no-autoupdate, run]
+          env:
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: link-tunnel
+                  key: token
+      volumes:
+        - name: db
+          persistentVolumeClaim:
+            claimName: link

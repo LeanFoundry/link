@@ -1,0 +1,33 @@
+# Link behind a Cloudflare Tunnel, with one public port: the VPN's UDP port.
+# Manual: https://leanfoundry.github.io/link/manual.html#invisible
+services:
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    ports:
+      - "8443:8443/udp"
+
+  link:
+    image: ghcr.io/leanfoundry/link:latest
+    restart: unless-stopped
+    # The tunnel owns the network, so it reaches the panel at localhost:2053
+    # and the panel gets no port on the server.
+    network_mode: "service:tunnel"
+    environment:
+      TZ: UTC
+      XUI_PORT: "2053"
+      # Behind the tunnel every visitor has the same address, so a ban would hit everyone.
+      XUI_ENABLE_FAIL2BAN: "false"
+    volumes:
+      - ./db:/etc/x-ui
+
+networks:
+  default:
+    ipam:
+      config:
+        # Fixed, so the server is always 172.31.250.1 for people on the VPN.
+        - subnet: 172.31.250.0/24
+          gateway: 172.31.250.1

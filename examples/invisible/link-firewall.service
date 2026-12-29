@@ -1,0 +1,15 @@
+# Loads firewall.nft at every start. Manual: https://leanfoundry.github.io/link/manual.html#firewall
+[Unit]
+Description=Let only Link's VPN port in from the internet
+# nftables.service clears all rules when it starts.
+After=nftables.service
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=nft -f /etc/link-firewall.nft
+
+[Install]
+WantedBy=multi-user.target

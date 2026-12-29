@@ -30,6 +30,10 @@ docker compose logs link | grep Password  # the generated sign-in
 Then open your domain in a browser and follow the
 [manual](https://leanfoundry.github.io/link/manual.html).
 
+For a server with no open TCP ports, use [`examples/invisible`](examples/invisible) instead:
+the web page goes through a Cloudflare Tunnel, and one UDP port carries the VPN. It works
+with Docker and Kubernetes; the manual has [the steps](https://leanfoundry.github.io/link/manual.html#invisible).
+
 ## Features
 
 - **Devices** — each person adds, renames and removes their own devices, up to a limit
