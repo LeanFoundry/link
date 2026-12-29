@@ -1,5 +1,5 @@
 name: Question
-description: Ask how to do something with 3x-ui
+description: Ask how to do something with Link
 title: "[Question]: "
 labels: ["question"]
 
@@ -9,8 +9,8 @@ body:
       value: |
         Before opening a question, please:
 
-        - Read the [project Wiki](https://github.com/MHSanaei/3x-ui/wiki) —
-          most setup, install, and "how do I …" answers live there.
+        - Read the [manual](https://leanfoundry.github.io/link/manual.html). It covers the
+          Docker install, users and the sing-box client.
         - Search [existing issues](../issues?q=is%3Aissue) — the question
           may already have been asked.
 
@@ -33,28 +33,27 @@ body:
     id: tried
     attributes:
       label: What have you already tried?
-      description: Pages of the Wiki you read, settings you toggled, commands you ran.
+      description: Parts of the manual you read, settings you toggled, commands you ran.
       placeholder: |
-        - Read the `Reverse Proxy` page of the Wiki
-        - Tried setting `xrayBasePath` to `/proxy` — got 404
+        - Followed the manual up to "Add a connection"
+        - The connection test says …
     validations:
       required: false
 
   - type: input
     id: xui-version
     attributes:
-      label: 3x-ui version
+      label: Link version
       description: Shown at the top of the panel sidebar.
-      placeholder: 3.1.0
+      placeholder: 1.0.0
     validations:
       required: true
 
   - type: dropdown
     id: install-method
     attributes:
-      label: How did you install 3x-ui?
+      label: How did you install Link?
       options:
-        - install.sh script
         - Docker / Docker Compose
         - Manual build from source
         - Other
@@ -85,7 +84,7 @@ body:
     attributes:
       label: Before submitting
       options:
-        - label: I read the [Wiki](https://github.com/MHSanaei/3x-ui/wiki) and searched [existing issues](../issues?q=is%3Aissue).
+        - label: I read the [manual](https://leanfoundry.github.io/link/manual.html) and searched [existing issues](../issues?q=is%3Aissue).
           required: true
         - label: This is a usage question, not a bug report.
           required: true

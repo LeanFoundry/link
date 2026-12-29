@@ -97,11 +97,11 @@ func TestHub_BroadcastDeliversToClient(t *testing.T) {
 		t.Fatal("timed out waiting for status broadcast to reach client")
 	}
 
-	for _, source := range []string{"tuic", "xray"} {
+	for _, source := range []string{"job", "xray"} {
 		h.Broadcast(MessageTypeTraffic, map[string]string{"source": source})
 	}
 
-	for _, wantSource := range []string{"tuic", "xray"} {
+	for _, wantSource := range []string{"job", "xray"} {
 		select {
 		case raw := <-c.Send:
 			var message struct {
@@ -200,8 +200,8 @@ func TestHub_ShouldThrottle_DistinctTypesIndependent(t *testing.T) {
 	if h.shouldThrottle(MessageTypeInbounds) {
 		t.Fatal("first Inbounds call should not throttle")
 	}
-	if h.shouldThrottle(MessageTypeOutbounds) {
-		t.Fatal("first Outbounds call should not throttle even after Inbounds")
+	if h.shouldThrottle(MessageTypeClientStats) {
+		t.Fatal("first ClientStats call should not throttle even after Inbounds")
 	}
 }
 

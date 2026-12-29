@@ -9,17 +9,18 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
@@ -27,12 +28,12 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/util/maskcompat"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/random"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
+	"github.com/mhsanaei/3x-ui/v3/internal/xray/egress"
 
 	"github.com/mattn/go-sqlite3"
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -61,32 +62,23 @@ func Dialect() string {
 
 const sqliteBackupDirPrefix = ".x-ui-backup-"
 
+// staleSQLiteBackupAge is far beyond any backup and its read, so only crash leftovers are older.
+const staleSQLiteBackupAge = time.Hour
+
 func allModels() []any {
 	return []any{
 		&model.User{},
 		&model.Inbound{},
-		&model.OutboundTraffics{},
 		&model.Setting{},
 		&model.InboundClientIps{},
 		&xray.ClientTraffic{},
 		&model.HistoryOfSeeders{},
-		&model.Node{},
-		&model.ApiToken{},
 		&model.ClientRecord{},
 		&model.ClientInbound{},
-		&model.ClientHwid{},
-		&model.ClientExternalLink{},
-		&model.ClientGroup{},
 		&model.InboundFallback{},
-		&model.Host{},
-		&model.HostTombstone{},
-		&model.NodeClientTraffic{},
-		&model.NodeClientIp{},
-		&model.ClientGlobalTraffic{},
-		&model.NodePendingReset{},
-		&model.OutboundSubscription{},
-		&model.SubBalancer{},
-		&model.TuicTrafficReceipt{},
+		&model.OIDCUser{},
+		&model.Device{},
+		&model.Connection{},
 	}
 }
 
@@ -98,14 +90,6 @@ func migrateClientTrafficLastSubFetchColumn() error {
 	return migrator.AddColumn(&xray.ClientTraffic{}, "LastSubFetch")
 }
 
-func migrateOutboundSubscriptionUserAgentColumn() error {
-	migrator := db.Migrator()
-	if !migrator.HasTable(&model.OutboundSubscription{}) || migrator.HasColumn(&model.OutboundSubscription{}, "user_agent") {
-		return nil
-	}
-	return migrator.AddColumn(&model.OutboundSubscription{}, "UserAgent")
-}
-
 func migrateInboundExcludeFromSubColumn() error {
 	migrator := db.Migrator()
 	if !migrator.HasTable(&model.Inbound{}) || migrator.HasColumn(&model.Inbound{}, "exclude_from_sub") {
@@ -114,22 +98,8 @@ func migrateInboundExcludeFromSubColumn() error {
 	return migrator.AddColumn(&model.Inbound{}, "ExcludeFromSub")
 }
 
-func migrateClientKeepAliveRangeColumn() error {
-	migrator := db.Migrator()
-	if !migrator.HasTable(&model.ClientRecord{}) || migrator.HasColumn(&model.ClientRecord{}, "wg_keep_alive_range") {
-		return nil
-	}
-	return migrator.AddColumn(&model.ClientRecord{}, "KeepAliveRange")
-}
-
 func initModels() error {
-	if err := migrateClientKeepAliveRangeColumn(); err != nil {
-		return err
-	}
 	if err := migrateClientTrafficLastSubFetchColumn(); err != nil {
-		return err
-	}
-	if err := migrateOutboundSubscriptionUserAgentColumn(); err != nil {
 		return err
 	}
 	if err := migrateInboundExcludeFromSubColumn(); err != nil {
@@ -152,52 +122,25 @@ func initModels() error {
 	if err := dropLegacyInboundPortUnique(); err != nil {
 		return err
 	}
-	if err := migrateHostVerifyPeerCertByNameColumn(); err != nil {
-		return err
-	}
-	if err := normalizeApiTokenCreatedAtSeconds(); err != nil {
-		return err
-	}
-	if err := migrateApiTokenScopeAndExpiry(); err != nil {
-		return err
-	}
 	if err := dropLegacyForeignKeys(); err != nil {
 		return err
 	}
 	if err := pruneOrphanedClientInbounds(); err != nil {
 		return err
 	}
-	if err := pruneOrphanedHosts(); err != nil {
+	if err := pruneOrphanedDevices(); err != nil {
+		return err
+	}
+	if err := PruneOrphanedInboundFallbacks(db); err != nil {
 		return err
 	}
 	if err := normalizeInboundSubSortIndex(); err != nil {
-		return err
-	}
-	if err := normalizeClientExternalLinkEnable(); err != nil {
-		return err
-	}
-	if err := normalizeClientExternalLinkTimestamps(); err != nil {
 		return err
 	}
 	if err := repairOverflowedTrafficCounters(); err != nil {
 		return err
 	}
 	if err := dedupeInboundSettingsClients(); err != nil {
-		return err
-	}
-	if err := migrateLegacySocksInboundsToMixed(); err != nil {
-		return err
-	}
-	if err := migrateShadowsocksRemovedCiphers(); err != nil {
-		return err
-	}
-	if err := migrateShadowsocks2022ChachaInbounds(); err != nil {
-		return err
-	}
-	if err := repairShadowsocks2022ServerKeys(); err != nil {
-		return err
-	}
-	if err := migrateVmessRemovedSecurities(); err != nil {
 		return err
 	}
 	if err := migrateTgIDIndex(); err != nil {
@@ -417,677 +360,6 @@ func migrateClientEmailLowerIndex() error {
 	return db.Exec("CREATE INDEX IF NOT EXISTS idx_clients_email_lower ON clients (LOWER(email))").Error
 }
 
-func migrateHostVerifyPeerCertByNameColumn() error {
-	if !db.Migrator().HasColumn(&model.Host{}, "verify_peer_cert_by_name") {
-		return nil
-	}
-	if IsPostgres() {
-
-		var dataType string
-		if err := db.Raw(
-			`SELECT data_type FROM information_schema.columns WHERE table_name = 'hosts' AND column_name = 'verify_peer_cert_by_name'`,
-		).Scan(&dataType).Error; err != nil {
-			return err
-		}
-		if dataType != "boolean" {
-			return nil
-		}
-		if err := db.Exec(`ALTER TABLE hosts ALTER COLUMN verify_peer_cert_by_name DROP DEFAULT`).Error; err != nil {
-			return err
-		}
-		return db.Exec(`ALTER TABLE hosts ALTER COLUMN verify_peer_cert_by_name TYPE text USING ''`).Error
-	}
-
-	return db.Exec(`UPDATE hosts SET verify_peer_cert_by_name = '' WHERE verify_peer_cert_by_name IS NULL OR typeof(verify_peer_cert_by_name) <> 'text'`).Error
-}
-
-// mihomo_x25519 was saved but ignored until it began dropping ML-KEM, so rows set
-// back then are cleared once rather than silently changing their subscriptions.
-func resetPreexistingMihomoX25519() error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.Host{}).Where("mihomo_x25519 = ?", true).Update("mihomo_x25519", false).Error; err != nil {
-			return err
-		}
-		return tx.Create(&model.HistoryOfSeeders{SeederName: "HostMihomoX25519Reset"}).Error
-	})
-}
-
-// AutoMigrate casts the boolean-era column to text before the migration above runs,
-// so a saved false/true reads back as the cert name "0"/"false"/"1"/"true".
-func blankLegacyBoolVerifyPeerCertByName() error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&model.Host{}).
-			Where("verify_peer_cert_by_name IN ?", []string{"0", "1", "false", "true"}).
-			Update("verify_peer_cert_by_name", "").Error; err != nil {
-			return err
-		}
-		return tx.Create(&model.HistoryOfSeeders{SeederName: "HostVerifyPeerCertByNameBoolFix"}).Error
-	})
-}
-
-func seedHostsFromExternalProxy() error {
-	var history []string
-	if err := db.Model(&model.HistoryOfSeeders{}).Pluck("seeder_name", &history).Error; err != nil {
-		return err
-	}
-	if slices.Contains(history, "HostsFromExternalProxy") {
-		return nil
-	}
-
-	var inbounds []model.Inbound
-	if err := db.Find(&inbounds).Error; err != nil {
-		return err
-	}
-
-	return db.Transaction(func(tx *gorm.DB) error {
-		for _, inbound := range inbounds {
-			if _, err := CreateHostsFromExternalProxy(tx, inbound.Id, inbound.StreamSettings); err != nil {
-				return err
-			}
-		}
-		return tx.Create(&model.HistoryOfSeeders{SeederName: "HostsFromExternalProxy"}).Error
-	})
-}
-
-func seedMtprotoCustomShareAddrToHosts() error {
-	const seederName = "MtprotoCustomShareAddrToHosts"
-	var count int64
-	if err := db.Model(&model.HistoryOfSeeders{}).Where("seeder_name = ?", seederName).Count(&count).Error; err != nil {
-		return err
-	}
-	if count > 0 {
-		return nil
-	}
-
-	return db.Transaction(func(tx *gorm.DB) error {
-		var inbounds []model.Inbound
-		if err := tx.Where("protocol = ? AND TRIM(COALESCE(share_addr_strategy, '')) = ?", string(model.MTProto), "custom").Find(&inbounds).Error; err != nil {
-			return err
-		}
-		for _, inbound := range inbounds {
-			if err := CreateHostFromMtprotoCustomShareAddr(tx, inbound.Id, inbound.ShareAddr); err != nil {
-				return err
-			}
-			if err := tx.Model(&model.Inbound{}).Where("id = ?", inbound.Id).Updates(map[string]any{
-				"share_addr_strategy": "listen",
-				"share_addr":          "",
-			}).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Create(&model.HistoryOfSeeders{SeederName: seederName}).Error
-	})
-}
-
-func CreateHostFromMtprotoCustomShareAddr(tx *gorm.DB, inboundId int, rawAddress string) error {
-	address := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(rawAddress), "]"), "[")
-	if address == "" {
-		return nil
-	}
-	var sameAddress []model.Host
-	if err := tx.Where("inbound_id = ? AND address = ? AND is_disabled = ?", inboundId, address, false).
-		Find(&sameAddress).Error; err != nil {
-		return err
-	}
-	for _, host := range sameAddress {
-		if !slices.Contains(host.ExcludeFromSubTypes, "raw") {
-			return nil
-		}
-	}
-	return tx.Create(&model.Host{
-		GroupId: random.NumLower(16), InboundId: inboundId,
-		Remark: address, Address: address, Security: "same",
-	}).Error
-}
-
-func seedWireguardPeersToClients() error {
-	var history []string
-	if err := db.Model(&model.HistoryOfSeeders{}).Pluck("seeder_name", &history).Error; err != nil {
-		return err
-	}
-	if slices.Contains(history, "WireguardPeersToClients") {
-		return nil
-	}
-
-	var inbounds []model.Inbound
-	if err := db.Where("protocol = ?", string(model.WireGuard)).Find(&inbounds).Error; err != nil {
-		return err
-	}
-
-	return db.Transaction(func(tx *gorm.DB) error {
-		usedEmails := map[string]struct{}{}
-		var existingEmails []string
-		if err := tx.Model(&model.ClientRecord{}).Pluck("email", &existingEmails).Error; err != nil {
-			return err
-		}
-		for _, e := range existingEmails {
-			usedEmails[e] = struct{}{}
-		}
-
-		for _, inbound := range inbounds {
-			if strings.TrimSpace(inbound.Settings) == "" {
-				continue
-			}
-			var settings map[string]any
-			if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
-				log.Printf("WireguardPeersToClients: skip inbound %d (invalid settings json): %v", inbound.Id, err)
-				continue
-			}
-			peers, ok := settings["peers"].([]any)
-			if !ok || len(peers) == 0 {
-				continue
-			}
-
-			var linkCount int64
-			if err := tx.Model(&model.ClientInbound{}).Where("inbound_id = ?", inbound.Id).Count(&linkCount).Error; err != nil {
-				return err
-			}
-			if linkCount > 0 {
-				continue
-			}
-
-			clientObjs := make([]any, 0, len(peers))
-			for i, raw := range peers {
-				obj, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				email := wireguardPeerEmail(inbound.Remark, obj, i, usedEmails)
-				usedEmails[email] = struct{}{}
-				obj["email"] = email
-				if sub, _ := obj["subId"].(string); strings.TrimSpace(sub) == "" {
-					obj["subId"] = random.NumLower(16)
-				}
-				if _, ok := obj["enable"]; !ok {
-					obj["enable"] = true
-				}
-
-				blob, err := json.Marshal(obj)
-				if err != nil {
-					continue
-				}
-				var c model.Client
-				if err := json.Unmarshal(blob, &c); err != nil {
-					log.Printf("WireguardPeersToClients: skip peer in inbound %d: %v", inbound.Id, err)
-					continue
-				}
-				c.Email = email
-
-				incoming := c.ToRecord()
-				var row model.ClientRecord
-				err = tx.Where("email = ?", email).First(&row).Error
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					if err := tx.Create(incoming).Error; err != nil {
-						return err
-					}
-					row = *incoming
-				} else if err != nil {
-					return err
-				} else {
-					model.MergeClientRecord(&row, incoming)
-					if err := tx.Save(&row).Error; err != nil {
-						return err
-					}
-				}
-
-				link := model.ClientInbound{ClientId: row.Id, InboundId: inbound.Id}
-				if err := tx.Where("client_id = ? AND inbound_id = ?", row.Id, inbound.Id).
-					FirstOrCreate(&link).Error; err != nil {
-					return err
-				}
-
-				clientObjs = append(clientObjs, obj)
-			}
-
-			delete(settings, "peers")
-			settings["clients"] = clientObjs
-			newSettings, err := json.Marshal(settings)
-			if err != nil {
-				return err
-			}
-			if err := tx.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
-				Update("settings", string(newSettings)).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Create(&model.HistoryOfSeeders{SeederName: "WireguardPeersToClients"}).Error
-	})
-}
-
-func wireguardPeerEmail(remark string, peer map[string]any, index int, used map[string]struct{}) string {
-	base := strings.TrimSpace(remark)
-	if base == "" {
-		base = "wg"
-	}
-	suffix := strconv.Itoa(index + 1)
-	if c, ok := peer["comment"].(string); ok && strings.TrimSpace(c) != "" {
-		suffix = strings.TrimSpace(c)
-	}
-	email := strings.ReplaceAll(base+"-"+suffix, " ", "-")
-	candidate := email
-	for n := 2; ; n++ {
-		if _, taken := used[candidate]; !taken {
-			return candidate
-		}
-		candidate = email + "-" + strconv.Itoa(n)
-	}
-}
-
-// seedMtprotoSecretsToClients converts each legacy single-secret mtproto inbound
-// into a one-client inbound so MTProto joins the shared multi-client model: the
-// inbound-level secret becomes the first client's FakeTLS secret, and a
-// ClientRecord + client_inbounds link are created so per-client traffic, limits,
-// and share links work exactly like every other protocol. One-time, self-gated
-// on the "MtprotoSecretsToClients" seeder row. Mirrors seedWireguardPeersToClients.
-func seedMtprotoSecretsToClients() error {
-	var history []string
-	if err := db.Model(&model.HistoryOfSeeders{}).Pluck("seeder_name", &history).Error; err != nil {
-		return err
-	}
-	if slices.Contains(history, "MtprotoSecretsToClients") {
-		return nil
-	}
-
-	var inbounds []model.Inbound
-	if err := db.Where("protocol = ?", string(model.MTProto)).Find(&inbounds).Error; err != nil {
-		return err
-	}
-
-	return db.Transaction(func(tx *gorm.DB) error {
-		usedEmails := map[string]struct{}{}
-		var existingEmails []string
-		if err := tx.Model(&model.ClientRecord{}).Pluck("email", &existingEmails).Error; err != nil {
-			return err
-		}
-		for _, e := range existingEmails {
-			usedEmails[e] = struct{}{}
-		}
-
-		for _, inbound := range inbounds {
-			if strings.TrimSpace(inbound.Settings) == "" {
-				continue
-			}
-			var settings map[string]any
-			if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
-				log.Printf("MtprotoSecretsToClients: skip inbound %d (invalid settings json): %v", inbound.Id, err)
-				continue
-			}
-			if clients, ok := settings["clients"].([]any); ok && len(clients) > 0 {
-				continue
-			}
-
-			var linkCount int64
-			if err := tx.Model(&model.ClientInbound{}).Where("inbound_id = ?", inbound.Id).Count(&linkCount).Error; err != nil {
-				return err
-			}
-			if linkCount > 0 {
-				continue
-			}
-
-			secret, _ := settings["secret"].(string)
-			secret = strings.TrimSpace(secret)
-			if secret == "" {
-				domain, _ := settings["fakeTlsDomain"].(string)
-				secret = model.GenerateFakeTLSSecret(strings.TrimSpace(domain))
-			}
-
-			email := mtprotoInboundClientEmail(inbound.Remark, usedEmails)
-			usedEmails[email] = struct{}{}
-
-			obj := map[string]any{
-				"email":  email,
-				"secret": secret,
-				"enable": true,
-				"subId":  random.NumLower(16),
-			}
-			c := model.Client{Email: email, Secret: secret, Enable: true, SubID: obj["subId"].(string)}
-
-			incoming := c.ToRecord()
-			var row model.ClientRecord
-			err := tx.Where("email = ?", email).First(&row).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				if err := tx.Create(incoming).Error; err != nil {
-					return err
-				}
-				row = *incoming
-			} else if err != nil {
-				return err
-			} else {
-				model.MergeClientRecord(&row, incoming)
-				if err := tx.Save(&row).Error; err != nil {
-					return err
-				}
-			}
-
-			link := model.ClientInbound{ClientId: row.Id, InboundId: inbound.Id}
-			if err := tx.Where("client_id = ? AND inbound_id = ?", row.Id, inbound.Id).
-				FirstOrCreate(&link).Error; err != nil {
-				return err
-			}
-
-			delete(settings, "secret")
-			settings["clients"] = []any{obj}
-			newSettings, err := json.Marshal(settings)
-			if err != nil {
-				return err
-			}
-			if err := tx.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
-				Update("settings", string(newSettings)).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Create(&model.HistoryOfSeeders{SeederName: "MtprotoSecretsToClients"}).Error
-	})
-}
-
-// stripMtprotoInboundSecrets removes the vestigial inbound-level `secret` from
-// every mtproto inbound. seedMtprotoSecretsToClients already drops it while
-// converting legacy single-secret inbounds, but inbounds that already had clients
-// kept the dead field, and the old HealMtprotoSecret regenerated it on every
-// save. mtg and every share link read only per-client secrets, so the
-// inbound-level value is dead data that once leaked into stale, unusable links.
-// One-time, self-gated on the "StripMtprotoInboundSecrets" seeder row.
-func stripMtprotoInboundSecrets() error {
-	var history []string
-	if err := db.Model(&model.HistoryOfSeeders{}).Pluck("seeder_name", &history).Error; err != nil {
-		return err
-	}
-	if slices.Contains(history, "StripMtprotoInboundSecrets") {
-		return nil
-	}
-
-	var inbounds []model.Inbound
-	if err := db.Where("protocol = ?", string(model.MTProto)).Find(&inbounds).Error; err != nil {
-		return err
-	}
-
-	return db.Transaction(func(tx *gorm.DB) error {
-		for _, inbound := range inbounds {
-			stripped, ok := model.StripMtprotoInboundSecret(inbound.Settings)
-			if !ok {
-				continue
-			}
-			if err := tx.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
-				Update("settings", stripped).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Create(&model.HistoryOfSeeders{SeederName: "StripMtprotoInboundSecrets"}).Error
-	})
-}
-
-// mtprotoInboundClientEmail derives a stable, unique client email for a migrated
-// mtproto inbound from its remark.
-func mtprotoInboundClientEmail(remark string, used map[string]struct{}) string {
-	base := strings.TrimSpace(remark)
-	if base == "" {
-		base = "mtproto"
-	}
-	email := strings.ReplaceAll(base, " ", "-")
-	candidate := email
-	for n := 2; ; n++ {
-		if _, taken := used[candidate]; !taken {
-			return candidate
-		}
-		candidate = email + "-" + strconv.Itoa(n)
-	}
-}
-
-// CreateHostsFromExternalProxy parses a legacy streamSettings.externalProxy array
-// and inserts one Host row per entry on tx, returning the number of rows created.
-// It is the shared core of both the one-time seedHostsFromExternalProxy startup
-// migration and the inbound-import path: an inbound exported from a build that
-// predated the hosts table carries its external proxies inline in
-// streamSettings.externalProxy, and the startup migration is gated off after its
-// first run, so a freshly imported inbound must be converted here instead. Blank
-// or malformed streamSettings, or one without externalProxy entries, is a no-op.
-func CreateHostsFromExternalProxy(tx *gorm.DB, inboundId int, streamSettings string) (int, error) {
-	imports, _ := externalProxyHosts(inboundId, streamSettings)
-	created := 0
-	for _, host := range imports {
-		if err := tx.Create(host).Error; err != nil {
-			return created, err
-		}
-		created++
-	}
-	return created, nil
-}
-
-// SyncHostsFromExternalProxy carries the entries an inbound update changed onto the hosts
-// still exactly as imported; a stream without the externalProxy key leaves hosts alone.
-func SyncHostsFromExternalProxy(tx *gorm.DB, inboundId int, oldStreamSettings, newStreamSettings string) error {
-	newImports, listed := externalProxyHosts(inboundId, newStreamSettings)
-	if !listed {
-		return nil
-	}
-	oldImports, _ := externalProxyHosts(inboundId, oldStreamSettings)
-	gone, added := changedImports(oldImports, newImports)
-	if len(gone) == 0 && len(added) == 0 {
-		return nil
-	}
-	untouched, err := untouchedImportedHosts(tx, inboundId, oldImports)
-	if err != nil || untouched == nil {
-		return err
-	}
-	for i, old := range gone {
-		host := untouched[old]
-		if host == nil {
-			continue
-		}
-		if i >= len(added) {
-			if _, err := DeleteHosts(tx, "id = ?", host.Id); err != nil {
-				return err
-			}
-			continue
-		}
-		added[i].Id, added[i].GroupId, added[i].SortOrder, added[i].CreatedAt = host.Id, host.GroupId, host.SortOrder, host.CreatedAt
-		if err := tx.Save(added[i]).Error; err != nil {
-			return err
-		}
-	}
-	for _, host := range added[min(len(gone), len(added)):] {
-		if err := tx.Create(host).Error; err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// changedImports drops the entries both lists share and returns, in list order, the old
-// positions that changed or went away and the new entries that changed or appeared.
-func changedImports(oldImports, newImports []*model.Host) ([]int, []*model.Host) {
-	kept := make([]bool, len(oldImports))
-	var added []*model.Host
-	for _, next := range newImports {
-		match := -1
-		for i, prev := range oldImports {
-			if !kept[i] && sameImportedHost(prev, next) {
-				match = i
-				break
-			}
-		}
-		if match < 0 {
-			added = append(added, next)
-			continue
-		}
-		kept[match] = true
-	}
-	var gone []int
-	for i := range oldImports {
-		if !kept[i] {
-			gone = append(gone, i)
-		}
-	}
-	return gone, added
-}
-
-// untouchedImportedHosts pairs each old import with a row still equal to it and alone in its
-// group (nil where the admin edited, shared or deleted it); nil when no row qualifies.
-func untouchedImportedHosts(tx *gorm.DB, inboundId int, imports []*model.Host) ([]*model.Host, error) {
-	var stored []*model.Host
-	if err := tx.Where("inbound_id = ?", inboundId).Order("sort_order asc, id asc").Find(&stored).Error; err != nil {
-		return nil, err
-	}
-	paired := make([]*model.Host, len(imports))
-	found := false
-	for i, want := range imports {
-		for _, host := range stored {
-			if slices.Contains(paired, host) || !sameImportedHost(host, want) {
-				continue
-			}
-			var groupRows int64
-			if err := tx.Model(&model.Host{}).Where("group_id = ?", host.GroupId).Count(&groupRows).Error; err != nil {
-				return nil, err
-			}
-			if groupRows == 1 {
-				paired[i], found = host, true
-				break
-			}
-		}
-	}
-	if !found {
-		return nil, nil
-	}
-	return paired, nil
-}
-
-// externalProxyHosts maps each entry to the host an import creates; the bool reports whether
-// the stream carries an externalProxy list at all, an empty one included.
-func externalProxyHosts(inboundId int, streamSettings string) ([]*model.Host, bool) {
-	if strings.TrimSpace(streamSettings) == "" {
-		return nil, false
-	}
-	var stream map[string]any
-	if err := json.Unmarshal([]byte(streamSettings), &stream); err != nil {
-		return nil, false
-	}
-	eps, listed := stream["externalProxy"].([]any)
-	var hosts []*model.Host
-	for i, raw := range eps {
-		if ep, ok := raw.(map[string]any); ok {
-			hosts = append(hosts, externalProxyEntryToHost(inboundId, i, ep))
-		}
-	}
-	return hosts, listed
-}
-
-// sameImportedHost compares every field but row identity and placement, so a host the
-// admin changed in any way no longer counts as the import; empty lists match nil.
-func sameImportedHost(a, b *model.Host) bool {
-	return reflect.DeepEqual(importedHostFields(*a), importedHostFields(*b))
-}
-
-func importedHostFields(h model.Host) model.Host {
-	h.Id, h.GroupId, h.SortOrder, h.CreatedAt, h.UpdatedAt = 0, "", 0, 0, 0
-	for _, list := range []*[]string{&h.Tags, &h.Alpn, &h.PinnedPeerCertSha256, &h.ExcludeFromSubTypes, &h.NodeGuids} {
-		if len(*list) == 0 {
-			*list = nil
-		}
-	}
-	return h
-}
-
-func externalProxyEntryToHost(inboundId, index int, ep map[string]any) *model.Host {
-	security, _ := ep["forceTls"].(string)
-	switch security {
-	case "same", "tls", "none":
-	default:
-		security = "same"
-	}
-	dest, _ := ep["dest"].(string)
-	port := 0
-	if p, ok := ep["port"].(float64); ok {
-		port = int(p)
-	}
-	remark, _ := ep["remark"].(string)
-	if strings.TrimSpace(remark) == "" {
-		remark = "imported " + strconv.Itoa(index+1)
-	}
-	if len(remark) > 256 {
-		remark = remark[:256]
-	}
-	sni, _ := ep["sni"].(string)
-	fingerprint, _ := ep["fingerprint"].(string)
-	ech, _ := ep["echConfigList"].(string)
-	return &model.Host{
-		GroupId:              random.NumLower(16),
-		InboundId:            inboundId,
-		SortOrder:            index,
-		Remark:               remark,
-		Address:              dest,
-		Port:                 port,
-		Security:             security,
-		Sni:                  sni,
-		Snis:                 anyToNonEmptyStrings([]any{sni}),
-		Fingerprint:          fingerprint,
-		Alpn:                 anyToNonEmptyStrings(ep["alpn"]),
-		PinnedPeerCertSha256: anyToNonEmptyStrings(ep["pinnedPeerCertSha256"]),
-		EchConfigList:        ech,
-		RandomCount:          1,
-	}
-}
-
-func anyToNonEmptyStrings(v any) []string {
-	switch t := v.(type) {
-	case []any:
-		out := make([]string, 0, len(t))
-		for _, e := range t {
-			if s, ok := e.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	case []string:
-		out := make([]string, 0, len(t))
-		for _, s := range t {
-			if s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-func pruneOrphanedHosts() error {
-	var pruned int64
-	err := db.Transaction(func(tx *gorm.DB) error {
-		var err error
-		pruned, err = DeleteHosts(tx, "inbound_id NOT IN (SELECT id FROM inbounds)")
-		return err
-	})
-	if err != nil {
-		log.Printf("Error pruning orphaned hosts rows: %v", err)
-		return err
-	}
-	if pruned > 0 {
-		log.Printf("Pruned %d orphaned hosts row(s)", pruned)
-	}
-	return nil
-}
-
-// DeleteHosts deletes the hosts matching query and keeps each one's inbound in host_tombstones, in
-// the caller's transaction, so a client still bound to one fails closed on that inbound alone.
-func DeleteHosts(tx *gorm.DB, query any, args ...any) (int64, error) {
-	var tombstones []model.HostTombstone
-	if err := tx.Model(&model.Host{}).Select("id AS host_id, inbound_id").Where(query, args...).Scan(&tombstones).Error; err != nil {
-		return 0, err
-	}
-	if len(tombstones) == 0 {
-		return 0, nil
-	}
-	// migrate-db resyncs the hosts sequence to MAX(id), so a deleted id can return; keep its latest inbound.
-	if err := tx.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "host_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"inbound_id"}),
-	}).CreateInBatches(&tombstones, 500).Error; err != nil {
-		return 0, err
-	}
-	res := tx.Where(query, args...).Delete(&model.Host{})
-	return res.RowsAffected, res.Error
-}
-
 func pruneOrphanedClientInbounds() error {
 	res := db.Exec("DELETE FROM client_inbounds WHERE inbound_id NOT IN (SELECT id FROM inbounds)")
 	if res.Error != nil {
@@ -1100,201 +372,28 @@ func pruneOrphanedClientInbounds() error {
 	return nil
 }
 
-// migrateLegacySocksInboundsToMixed renames legacy socks inbounds to mixed.
-// The protocol enum dropped socks in favor of mixed (identical settings shape,
-// same behavior plus HTTP on the shared port), so rows predating the rename
-// fail model validation — most visibly when pushed to a node, where one legacy
-// inbound stalled the entire node's config and traffic sync (#5685).
-func migrateLegacySocksInboundsToMixed() error {
-	res := db.Exec("UPDATE inbounds SET protocol = 'mixed' WHERE protocol = 'socks'")
+func pruneOrphanedDevices() error {
+	res := db.Exec("DELETE FROM devices WHERE client_id NOT IN (SELECT id FROM clients)")
 	if res.Error != nil {
-		log.Printf("Error migrating legacy socks inbounds to mixed: %v", res.Error)
+		log.Printf("Error pruning orphaned devices rows: %v", res.Error)
 		return res.Error
 	}
 	if res.RowsAffected > 0 {
-		log.Printf("Migrated %d legacy socks inbound(s) to mixed", res.RowsAffected)
+		log.Printf("Pruned %d orphaned devices row(s)", res.RowsAffected)
 	}
 	return nil
 }
 
-// migrateShadowsocksRemovedCiphers rewrites shadowsocks inbounds still using
-// the "none"/"plain" ciphers that xray-core v26.7.11 removed; one such row
-// makes the whole generated config unbuildable and keeps xray from starting.
-func migrateShadowsocksRemovedCiphers() error {
-	var inbounds []model.Inbound
-	if err := db.Where("protocol = ?", model.Shadowsocks).Find(&inbounds).Error; err != nil {
+// PruneOrphanedInboundFallbacks drops rules naming a deleted inbound. A rule with
+// its own dest does not need its child, so it only loses the reference.
+func PruneOrphanedInboundFallbacks(tx *gorm.DB) error {
+	const childGone = "child_id > 0 AND child_id NOT IN (SELECT id FROM inbounds)"
+	if err := tx.Model(&model.InboundFallback{}).Where(childGone+" AND TRIM(dest) <> ''").
+		Update("child_id", 0).Error; err != nil {
 		return err
 	}
-	migrated := int64(0)
-	for _, inbound := range inbounds {
-		if strings.TrimSpace(inbound.Settings) == "" {
-			continue
-		}
-		var settings map[string]any
-		if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
-			continue
-		}
-		changed := false
-		if method, _ := settings["method"].(string); method != "" {
-			if replacement, removed := model.ReplaceRemovedShadowsocksCipher(method); removed {
-				settings["method"] = replacement
-				changed = true
-			}
-		}
-		if clients, ok := settings["clients"].([]any); ok {
-			for i := range clients {
-				cm, ok := clients[i].(map[string]any)
-				if !ok {
-					continue
-				}
-				method, _ := cm["method"].(string)
-				if replacement, removed := model.ReplaceRemovedShadowsocksCipher(method); removed {
-					cm["method"] = replacement
-					clients[i] = cm
-					changed = true
-				}
-			}
-		}
-		if !changed {
-			continue
-		}
-		newSettings, err := json.MarshalIndent(settings, "", "  ")
-		if err != nil {
-			log.Printf("migrateShadowsocksRemovedCiphers: skip inbound %d (marshal failed): %v", inbound.Id, err)
-			continue
-		}
-		if err := db.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
-			Update("settings", string(newSettings)).Error; err != nil {
-			return err
-		}
-		migrated++
-	}
-	if migrated > 0 {
-		log.Printf("Rewrote removed shadowsocks cipher on %d inbound(s)", migrated)
-	}
-	return nil
-}
-
-// migrateShadowsocks2022ChachaInbounds moves 2022-chacha20 inbounds, which the core
-// refuses with users, to aes-256-gcm: same 32-byte keys, so all keys stay valid.
-func migrateShadowsocks2022ChachaInbounds() error {
-	var inbounds []model.Inbound
-	if err := db.Where("protocol = ?", model.Shadowsocks).Find(&inbounds).Error; err != nil {
-		return err
-	}
-	for _, inbound := range inbounds {
-		var settings map[string]any
-		if json.Unmarshal([]byte(inbound.Settings), &settings) != nil {
-			continue
-		}
-		method, _ := settings["method"].(string)
-		if !xray.Shadowsocks2022NoMultiUser(method) {
-			continue
-		}
-		settings["method"] = "2022-blake3-aes-256-gcm"
-		newSettings, err := json.MarshalIndent(settings, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := db.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
-			Update("settings", string(newSettings)).Error; err != nil {
-			return err
-		}
-		log.Printf("Inbound %q: switched %s to 2022-blake3-aes-256-gcm; its share links changed", inbound.Tag, method)
-	}
-	return nil
-}
-
-// repairShadowsocks2022ServerKeys replaces a stored server key xray-core cannot
-// parse; that inbound never worked, as the core refuses to start with it.
-func repairShadowsocks2022ServerKeys() error {
-	var inbounds []model.Inbound
-	if err := db.Where("protocol = ?", model.Shadowsocks).Find(&inbounds).Error; err != nil {
-		return err
-	}
-	for _, inbound := range inbounds {
-		var settings map[string]any
-		if json.Unmarshal([]byte(inbound.Settings), &settings) != nil {
-			continue
-		}
-		method, _ := settings["method"].(string)
-		n := xray.Shadowsocks2022KeyBytes(method)
-		if key, _ := settings["password"].(string); n == 0 || xray.ValidShadowsocks2022Key(method, key) {
-			continue
-		}
-		settings["password"] = random.Base64Bytes(n)
-		newSettings, err := json.MarshalIndent(settings, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := db.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
-			Update("settings", string(newSettings)).Error; err != nil {
-			return err
-		}
-		log.Printf("Inbound %q: replaced a %s server key of the wrong size; its share links changed", inbound.Tag, method)
-	}
-	return nil
-}
-
-// migrateVmessRemovedSecurities rewrites the vmess "none"/"zero" security
-// values that xray-core v26.7.11 removed to "auto" (what the core now treats
-// them as), on both the clients column and each vmess inbound's settings.
-func migrateVmessRemovedSecurities() error {
-	res := db.Exec("UPDATE clients SET security = 'auto' WHERE security IN ('none', 'zero')")
-	if res.Error != nil {
-		log.Printf("Error migrating removed vmess security values on clients: %v", res.Error)
-		return res.Error
-	}
-	if res.RowsAffected > 0 {
-		log.Printf("Migrated %d client(s) off removed vmess security values", res.RowsAffected)
-	}
-	var inbounds []model.Inbound
-	if err := db.Where("protocol = ?", model.VMESS).Find(&inbounds).Error; err != nil {
-		return err
-	}
-	migrated := int64(0)
-	for _, inbound := range inbounds {
-		if strings.TrimSpace(inbound.Settings) == "" {
-			continue
-		}
-		var settings map[string]any
-		if err := json.Unmarshal([]byte(inbound.Settings), &settings); err != nil {
-			continue
-		}
-		clients, ok := settings["clients"].([]any)
-		if !ok {
-			continue
-		}
-		changed := false
-		for i := range clients {
-			cm, ok := clients[i].(map[string]any)
-			if !ok {
-				continue
-			}
-			if security, _ := cm["security"].(string); security == "none" || security == "zero" {
-				cm["security"] = "auto"
-				clients[i] = cm
-				changed = true
-			}
-		}
-		if !changed {
-			continue
-		}
-		newSettings, err := json.MarshalIndent(settings, "", "  ")
-		if err != nil {
-			log.Printf("migrateVmessRemovedSecurities: skip inbound %d (marshal failed): %v", inbound.Id, err)
-			continue
-		}
-		if err := db.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
-			Update("settings", string(newSettings)).Error; err != nil {
-			return err
-		}
-		migrated++
-	}
-	if migrated > 0 {
-		log.Printf("Rewrote removed vmess security values on %d inbound(s)", migrated)
-	}
-	return nil
+	return tx.Where("master_id NOT IN (SELECT id FROM inbounds) OR (" + childGone + ")").
+		Delete(&model.InboundFallback{}).Error
 }
 
 // migrateTgIDIndex creates an index on the clients.tg_id column so that
@@ -1322,40 +421,6 @@ func normalizeInboundSubSortIndex() error {
 	return nil
 }
 
-// normalizeClientExternalLinkEnable keeps external-link rows written before the
-// enable column existed enabled; disabled rows from newer builds stay false.
-func normalizeClientExternalLinkEnable() error {
-	res := db.Exec("UPDATE client_external_links SET enable = ? WHERE enable IS NULL", true)
-	if res.Error != nil {
-		log.Printf("Error normalizing client external link enable: %v", res.Error)
-		return res.Error
-	}
-	if res.RowsAffected > 0 {
-		log.Printf("Normalized enable on %d client external link(s)", res.RowsAffected)
-	}
-	return nil
-}
-
-// normalizeClientExternalLinkTimestamps zeroes the NULLs an older build could
-// leave behind, so the sub-side expiry predicate never drops a legacy row.
-func normalizeClientExternalLinkTimestamps() error {
-	res := db.Exec("UPDATE client_external_links SET expiry_time = 0 WHERE expiry_time IS NULL")
-	if res.Error != nil {
-		log.Printf("Error normalizing client external link expiry_time: %v", res.Error)
-		return res.Error
-	}
-	expiryRows := res.RowsAffected
-	res = db.Exec("UPDATE client_external_links SET last_fetch_at = 0 WHERE last_fetch_at IS NULL")
-	if res.Error != nil {
-		log.Printf("Error normalizing client external link last_fetch_at: %v", res.Error)
-		return res.Error
-	}
-	if expiryRows+res.RowsAffected > 0 {
-		log.Printf("Normalized timestamps on %d client external link(s)", expiryRows+res.RowsAffected)
-	}
-	return nil
-}
-
 // repairOverflowedTrafficCounters heals traffic counters that historic
 // compounding bugs pushed past int64: on SQLite an overflowing INTEGER is
 // silently promoted to REAL, after which the column no longer scans into the
@@ -1370,8 +435,6 @@ func repairOverflowedTrafficCounters() error {
 	}{
 		{"client_traffics", []string{"up", "down"}},
 		{"inbounds", []string{"up", "down"}},
-		{"outbound_traffics", []string{"up", "down", "total"}},
-		{"node_client_traffics", []string{"up", "down"}},
 	}
 	for _, target := range targets {
 		for _, col := range target.columns {
@@ -1503,22 +566,6 @@ func EnsureFirstUser() (username, password string, err error) {
 	return username, password, nil
 }
 
-func seedRandomSubscriptionPaths() error {
-	settings := []model.Setting{
-		{Key: "subPath", Value: "/" + random.NumLower(16) + "/"},
-		{Key: "subJsonPath", Value: "/" + random.NumLower(16) + "/"},
-		{Key: "subClashPath", Value: "/" + random.NumLower(16) + "/"},
-	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		for i := range settings {
-			if err := tx.Where("key = ?", settings[i].Key).FirstOrCreate(&settings[i]).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 func runSeeders(isUsersEmpty bool) error {
 	empty, err := isTableEmpty("history_of_seeders")
 	if err != nil {
@@ -1527,13 +574,15 @@ func runSeeders(isUsersEmpty bool) error {
 	}
 
 	if empty && isUsersEmpty {
-		seeders := []string{"UserPasswordHash", "ClientsTable", "InboundClientsArrayFix", "InboundClientTgIdFix2", "InboundClientSubIdFix", "FreedomFinalRulesReverseFix", "FreedomFinalRulesPrivateEgressBlock", "UppercaseFreedomFinalRulesFix", "InboundRealityFinalmaskTcpStrip", "ApiTokensHash", "LegacyProxySettingsCleanup", "OutboundRemovedKeysFix", "FreedomDomainStrategyFix", "DNSOutboundLegacyKeysFix", "DNSOutboundQTypeZeroFix", "WireguardDomainStrategyFix", "XdnsFinalmaskNamesAddrsFix", "UDPHopClientMaskFix", "HostVerifyPeerCertByNameBoolFix", "HostMihomoX25519Reset", "WireguardPeersToClients", "MtprotoSecretsToClients", "NodeInboundsAdopted", "NodeDownNotified", "ResetIpLimitNoFail2ban"}
+		seeders := []string{"UserPasswordHash", "ClientsTable", "InboundClientsArrayFix", "InboundClientTgIdFix2", "InboundClientSubIdFix", "FreedomFinalRulesReverseFix", "FreedomFinalRulesPrivateEgressBlock", "UppercaseFreedomFinalRulesFix", "InboundRealityFinalmaskTcpStrip", "LegacyProxySettingsCleanup", "OutboundRemovedKeysFix", "FreedomDomainStrategyFix", "DNSOutboundLegacyKeysFix", "DNSOutboundQTypeZeroFix", "WireguardDomainStrategyFix", "XdnsFinalmaskNamesAddrsFix", "UDPHopClientMaskFix", "ResetIpLimitNoFail2ban", "OperatorDisabledBackfill", "DevicesBackfill", "DefaultConnectionSeed", "VPNRangesSeed"}
 		for _, name := range seeders {
 			if err := db.Create(&model.HistoryOfSeeders{SeederName: name}).Error; err != nil {
 				return err
 			}
 		}
-		return seedApiTokens()
+		// Only a new database starts open to every private range; the code default is none.
+		return db.Where(model.Setting{Key: "vpnRangeMode"}).
+			Attrs(model.Setting{Value: egress.ModeAll}).FirstOrCreate(&model.Setting{}).Error
 	}
 
 	var seedersHistory []string
@@ -1568,18 +617,6 @@ func runSeeders(isUsersEmpty bool) error {
 			SeederName: "UserPasswordHash",
 		}
 		if err := db.Create(hashSeeder).Error; err != nil {
-			return err
-		}
-	}
-
-	if !slices.Contains(seedersHistory, "ApiTokensTable") {
-		if err := seedApiTokens(); err != nil {
-			return err
-		}
-	}
-
-	if !slices.Contains(seedersHistory, "ApiTokensHash") {
-		if err := hashExistingApiTokens(); err != nil {
 			return err
 		}
 	}
@@ -1680,111 +717,218 @@ func runSeeders(isUsersEmpty bool) error {
 		}
 	}
 
-	if !slices.Contains(seedersHistory, "HostVerifyPeerCertByNameBoolFix") {
-		if err := blankLegacyBoolVerifyPeerCertByName(); err != nil {
+	if !slices.Contains(seedersHistory, "OperatorDisabledBackfill") {
+		if err := backfillOperatorDisabled(); err != nil {
 			return err
 		}
 	}
 
-	if !slices.Contains(seedersHistory, "HostMihomoX25519Reset") {
-		if err := resetPreexistingMihomoX25519(); err != nil {
+	if !slices.Contains(seedersHistory, "DevicesBackfill") {
+		if err := backfillDevices(); err != nil {
 			return err
 		}
 	}
 
-	if !slices.Contains(seedersHistory, "NodeInboundsAdopted") {
-		if err := seedNodeInboundsAdopted(); err != nil {
+	if !slices.Contains(seedersHistory, "DefaultConnectionSeed") {
+		if err := seedDefaultConnection(); err != nil {
 			return err
 		}
 	}
 
-	if !slices.Contains(seedersHistory, "NodeDownNotified") {
-		if err := seedNodeDownNotified(); err != nil {
+	if !slices.Contains(seedersHistory, "VPNRangesSeed") {
+		if err := seedVPNRanges(); err != nil {
 			return err
 		}
-	}
-
-	if err := seedHostsFromExternalProxy(); err != nil {
-		return err
-	}
-
-	if err := seedMtprotoCustomShareAddrToHosts(); err != nil {
-		return err
 	}
 
 	if err := resetIpLimitsWithoutFail2ban(); err != nil {
 		return err
 	}
 
-	if err := seedWireguardPeersToClients(); err != nil {
-		return err
-	}
-
-	if err := backfillEmptyHostGroupIds(); err != nil {
-		return err
-	}
-
-	// Self-gated on the "MtprotoSecretsToClients" row.
-	if err := seedMtprotoSecretsToClients(); err != nil {
-		return err
-	}
-
-	// Self-gated on the "StripMtprotoInboundSecrets" row. Must run after the
-	// seeder above so legacy single-secret inbounds are first converted to a
-	// client (which preserves the secret) before the inbound-level copy is
-	// dropped from every mtproto inbound.
-	if err := stripMtprotoInboundSecrets(); err != nil {
-		return err
-	}
-
 	// Idempotent, not seeder-gated: bad values can re-enter via a restored
 	// backup, so re-check on every start.
+	if err := normalizeRawStreamNetworks(); err != nil {
+		return err
+	}
+	if err := flattenStoredOutboundServers(); err != nil {
+		return err
+	}
 	return normalizeSettingPaths()
 }
 
-// seedNodeInboundsAdopted keeps the pre-existing reconcile behavior for nodes
-// that were already syncing before the inbounds_adopted_at gate was introduced.
-func seedNodeInboundsAdopted() error {
-	if err := db.Model(&model.Node{}).
-		Where("inbounds_adopted_at = 0").
-		Update("inbounds_adopted_at", time.Now().Unix()).Error; err != nil {
-		return err
-	}
-	return db.Create(&model.HistoryOfSeeders{SeederName: "NodeInboundsAdopted"}).Error
-}
-
-// seedNodeDownNotified treats nodes already offline at upgrade as announced,
-// so the first heartbeat after it does not re-send their node.down.
-func seedNodeDownNotified() error {
-	if err := db.Model(&model.Node{}).
-		Where("status = ?", "offline").
-		Update("down_notified", true).Error; err != nil {
-		return err
-	}
-	return db.Create(&model.HistoryOfSeeders{SeederName: "NodeDownNotified"}).Error
-}
-
-// backfillEmptyHostGroupIds is idempotent and not seeder-gated: builds that
-// predate group ids on the inbound-import path (and restored backups) can
-// re-introduce hosts rows with an empty group_id, and such rows render as a
-// synthetic fallback_<id> group the update/delete API cannot address, so
-// re-check on every start.
-func backfillEmptyHostGroupIds() error {
-	var hosts []*model.Host
-	if err := db.Where("group_id = '' OR group_id IS NULL").Find(&hosts).Error; err != nil {
-		return err
-	}
-	if len(hosts) == 0 {
-		return nil
-	}
+// backfillOperatorDisabled marks clients switched off before disabled_by_operator
+// existed. An expired or over-quota one stays unmarked: a limit may have done it.
+func backfillOperatorDisabled() error {
+	now := time.Now().UnixMilli()
 	return db.Transaction(func(tx *gorm.DB) error {
-		for _, h := range hosts {
-			if err := tx.Model(h).Update("group_id", random.NumLower(16)).Error; err != nil {
+		atLimit := tx.Model(&xray.ClientTraffic{}).Select("email").
+			Where("email IS NOT NULL AND ((total > 0 AND up + down >= total) OR (expiry_time > 0 AND expiry_time <= ?))", now)
+		if err := tx.Model(&model.ClientRecord{}).
+			Where("enable = ? AND (expiry_time <= 0 OR expiry_time > ?) AND email NOT IN (?)", false, now, atLimit).
+			UpdateColumn("disabled_by_operator", true).Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.HistoryOfSeeders{SeederName: "OperatorDisabledBackfill"}).Error
+	})
+}
+
+// backfillDevices makes every client named by an email address that person's
+// device. Client rows stay as they are, so installed profiles keep working.
+func backfillDevices() error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var clients []model.ClientRecord
+		if err := tx.Select("id", "email").Where("email LIKE ?", "%@%").Order("id").Find(&clients).Error; err != nil {
+			return err
+		}
+		owned := map[string]int{}
+		for _, client := range clients {
+			owner := strings.ToLower(strings.TrimSpace(client.Email))
+			owned[owner]++
+			name := "First device"
+			if owned[owner] > 1 {
+				name = fmt.Sprintf("Device %d", owned[owner])
+			}
+			if err := tx.Create(&model.Device{OwnerEmail: owner, Name: name, ClientId: client.Id}).Error; err != nil {
 				return err
 			}
 		}
-		return nil
+		return tx.Create(&model.HistoryOfSeeders{SeederName: "DevicesBackfill"}).Error
 	})
+}
+
+// seedDefaultConnection records the public endpoint clients already use as the
+// first connection; without one, an admin has to add it.
+func seedDefaultConnection() error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		remark, err := defaultInboundRemark(tx)
+		if err != nil {
+			return err
+		}
+		var inbounds []model.Inbound
+		if err := tx.Select("id", "remark", "stream_settings").
+			Where("enable = ? AND protocol = ? AND node_id IS NULL", true, model.VLESS).
+			Order("id").Find(&inbounds).Error; err != nil {
+			return err
+		}
+
+		type endpoint struct {
+			Dest string `json:"dest"`
+			Port int    `json:"port"`
+		}
+		var chosen *model.Connection
+		for _, inbound := range inbounds {
+			var stream struct {
+				Network       string     `json:"network"`
+				ExternalProxy []endpoint `json:"externalProxy"`
+			}
+			if json.Unmarshal([]byte(inbound.StreamSettings), &stream) != nil || stream.Network != "ws" {
+				continue
+			}
+			isDefault := remark != "" && strings.EqualFold(strings.TrimSpace(inbound.Remark), remark)
+			if chosen != nil && !isDefault {
+				continue
+			}
+			var public endpoint
+			if len(stream.ExternalProxy) > 0 {
+				public = stream.ExternalProxy[0]
+			}
+			chosen = &model.Connection{
+				Name: "Cloudflare", Slug: "cloudflare", Type: model.ConnectionWSCDN, Enabled: true,
+				InboundId: inbound.Id, Address: public.Dest, Port: public.Port,
+			}
+			if isDefault {
+				break
+			}
+		}
+
+		if chosen == nil || chosen.Address == "" || chosen.Port <= 0 {
+			log.Print("DefaultConnectionSeed: no WebSocket inbound with a public address (externalProxy); no connection added")
+		} else if err := tx.Create(chosen).Error; err != nil {
+			return err
+		}
+		return tx.Create(&model.HistoryOfSeeders{SeederName: "DefaultConnectionSeed"}).Error
+	})
+}
+
+// seedVPNRanges stores what an existing server already lets through, so upgrading
+// changes no one's access.
+func seedVPNRanges() error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var template model.Setting
+		err := tx.Where("key = ?", "xrayTemplateConfig").First(&template).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		ranges, err := egress.CurrentRanges(template.Value)
+		if err != nil {
+			log.Printf("VPNRangesSeed: no private range allowed (invalid xrayTemplateConfig json): %v", err)
+		}
+		warnUnusedProfileCIDRs(ranges)
+		list, err := json.Marshal(append([]string{}, ranges...))
+		if err != nil {
+			return err
+		}
+		for key, value := range map[string]string{"vpnRangeMode": egress.ModeCustom, "vpnPrivateRanges": string(list)} {
+			if err := tx.Where(model.Setting{Key: key}).Assign(model.Setting{Value: value}).
+				FirstOrCreate(&model.Setting{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Create(&model.HistoryOfSeeders{SeederName: "VPNRangesSeed"}).Error
+	})
+}
+
+// warnUnusedProfileCIDRs reports a retired XUI_OIDC_VPN_LAN_CIDRS that the server never allowed as such.
+func warnUnusedProfileCIDRs(ranges []string) {
+	profile := strings.FieldsFunc(os.Getenv("XUI_OIDC_VPN_LAN_CIDRS"), func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
+	if len(profile) == 0 {
+		return
+	}
+	slices.Sort(profile)
+	server := slices.Sorted(slices.Values(ranges))
+	if !slices.Equal(profile, server) {
+		log.Printf("VPNRangesSeed: XUI_OIDC_VPN_LAN_CIDRS %v is no longer used; the VPN reaches %v, as the server did", profile, server)
+	}
+}
+
+// defaultInboundRemark mirrors the panel's OIDC settings: the saved ones, else
+// the environment.
+func defaultInboundRemark(tx *gorm.DB) (string, error) {
+	var setting model.Setting
+	err := tx.Where("key = ?", "oidcConfig").First(&setting).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", err
+	}
+	var saved struct {
+		DefaultInboundRemark string `json:"defaultInboundRemark"`
+	}
+	if strings.TrimSpace(setting.Value) == "" || json.Unmarshal([]byte(setting.Value), &saved) != nil {
+		return config.GetOIDCConfig().DefaultInboundRemark, nil
+	}
+	return strings.TrimSpace(saved.DefaultInboundRemark), nil
+}
+
+func normalizeRawStreamNetworks() error {
+	var inbounds []model.Inbound
+	if err := db.Select("id", "stream_settings").Where("LOWER(stream_settings) LIKE ?", "%raw%").Find(&inbounds).Error; err != nil {
+		return err
+	}
+	for _, inbound := range inbounds {
+		var stream map[string]any
+		if json.Unmarshal([]byte(inbound.StreamSettings), &stream) != nil || !model.UpgradeRawStreamNetwork(stream) {
+			continue
+		}
+		updated, err := json.MarshalIndent(stream, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := db.Model(&model.Inbound{}).Where("id = ?", inbound.Id).Update("stream_settings", string(updated)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func resetIpLimitsWithoutFail2ban() error {
@@ -1974,6 +1118,95 @@ func rewriteRemovedOutboundKeys(raw string) (string, bool, error) {
 		return raw, false, err
 	}
 	return string(out), true, nil
+}
+
+// Not seeder-gated: a restored backup can bring the nested form back.
+func flattenStoredOutboundServers() error {
+	var setting model.Setting
+	err := db.Model(model.Setting{}).Where("key = ?", "xrayTemplateConfig").First(&setting).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	updated, changed, rErr := RewriteLegacyOutboundServers(setting.Value)
+	if rErr != nil {
+		log.Printf("flattenStoredOutboundServers: skip (invalid xrayTemplateConfig json): %v", rErr)
+		return nil
+	}
+	if !changed {
+		return nil
+	}
+	return db.Model(&model.Setting{}).Where("key = ?", "xrayTemplateConfig").Update("value", updated).Error
+}
+
+// RewriteLegacyOutboundServers moves a proxy outbound's single "servers"/"vnext" entry
+// into flat settings: xray-core v26.12.22 refuses the nested form, older cores read both.
+func RewriteLegacyOutboundServers(raw string) (string, bool, error) {
+	if strings.TrimSpace(raw) == "" {
+		return raw, false, nil
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return raw, false, err
+	}
+	outbounds, _ := cfg["outbounds"].([]any)
+	changed := false
+	for _, ob := range outbounds {
+		if obj, ok := ob.(map[string]any); ok && flattenOutboundServer(obj) {
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return raw, false, err
+	}
+	return string(out), true, nil
+}
+
+func flattenOutboundServer(outbound map[string]any) bool {
+	proto, _ := outbound["protocol"].(string)
+	key := "servers"
+	switch strings.ToLower(proto) {
+	case "socks", "http", "trojan", "shadowsocks":
+	case "vmess", "vless":
+		key = "vnext"
+	default:
+		return false
+	}
+	settings, _ := outbound["settings"].(map[string]any)
+	nested, present := settings[key]
+	if !present {
+		return false
+	}
+	if settings["address"] != nil {
+		delete(settings, key)
+		return true
+	}
+	servers, _ := nested.([]any)
+	if len(servers) != 1 {
+		return false
+	}
+	server, ok := servers[0].(map[string]any)
+	if !ok {
+		return false
+	}
+	users, _ := server["users"].([]any)
+	if len(users) > 1 {
+		return false
+	}
+	delete(settings, key)
+	delete(server, "users")
+	maps.Copy(settings, server)
+	if len(users) == 1 {
+		user, _ := users[0].(map[string]any)
+		maps.Copy(settings, user)
+	}
+	return true
 }
 
 func outboundSockopt(obj map[string]any, create bool) map[string]any {
@@ -2224,30 +1457,6 @@ func migrateXdnsFinalmaskShape() error {
 				}
 			}
 		}
-		var hosts []model.Host
-		if err := tx.Select("id", "final_mask").Find(&hosts).Error; err != nil {
-			return err
-		}
-		for _, host := range hosts {
-			if updated, changed := upgradeFinalmasksJSON(host.FinalMask, wholeFinalmask, false, maskcompat.UpgradeLegacyXdns); changed {
-				if err := tx.Model(&model.Host{}).Where("id = ?", host.Id).
-					Update("final_mask", updated).Error; err != nil {
-					return err
-				}
-			}
-		}
-		var subs []model.OutboundSubscription
-		if err := tx.Select("id", "last_fetched_outbounds").Find(&subs).Error; err != nil {
-			return err
-		}
-		for _, sub := range subs {
-			if updated, changed := upgradeFinalmasksJSON(sub.LastFetchedOutbounds, outboundListFinalmasks, false, maskcompat.UpgradeLegacyXdns); changed {
-				if err := tx.Model(&model.OutboundSubscription{}).Where("id = ?", sub.Id).
-					Update("last_fetched_outbounds", updated).Error; err != nil {
-					return err
-				}
-			}
-		}
 		for _, stored := range []struct {
 			key    string
 			locate func(any) []any
@@ -2279,30 +1488,6 @@ func migrateXdnsFinalmaskShape() error {
 // udphop mask in every client-side finalmask; inbounds keep it, udphop refuses to run there.
 func migrateUDPHopClientMasks() error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		var hosts []model.Host
-		if err := tx.Select("id", "final_mask").Find(&hosts).Error; err != nil {
-			return err
-		}
-		for _, host := range hosts {
-			if updated, changed := upgradeFinalmasksJSON(host.FinalMask, wholeFinalmask, false, maskcompat.UpgradeLegacyUDPHop); changed {
-				if err := tx.Model(&model.Host{}).Where("id = ?", host.Id).
-					Update("final_mask", updated).Error; err != nil {
-					return err
-				}
-			}
-		}
-		var subs []model.OutboundSubscription
-		if err := tx.Select("id", "last_fetched_outbounds").Find(&subs).Error; err != nil {
-			return err
-		}
-		for _, sub := range subs {
-			if updated, changed := upgradeFinalmasksJSON(sub.LastFetchedOutbounds, outboundListFinalmasks, false, maskcompat.UpgradeLegacyUDPHop); changed {
-				if err := tx.Model(&model.OutboundSubscription{}).Where("id = ?", sub.Id).
-					Update("last_fetched_outbounds", updated).Error; err != nil {
-					return err
-				}
-			}
-		}
 		for _, stored := range []struct {
 			key    string
 			locate func(any) []any
@@ -2606,9 +1791,8 @@ func RewriteDNSOutboundQTypeZero(raw string) (string, bool, error) {
 }
 
 func normalizeSettingPaths() error {
-	pathKeys := []string{"webBasePath", "subPath", "subJsonPath", "subClashPath"}
 	var rows []model.Setting
-	if err := db.Where("key IN ?", pathKeys).Find(&rows).Error; err != nil {
+	if err := db.Where("key = ?", "webBasePath").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
@@ -3151,8 +2335,16 @@ func seedClientsFromInboundJSON() error {
 
 				row, dup := byEmail[email]
 				if !dup {
+					// gorm default:true drops an explicit false on Create (#6478).
+					enable := incoming.Enable
 					if err := tx.Create(incoming).Error; err != nil {
 						return err
+					}
+					if !enable {
+						if err := tx.Model(incoming).UpdateColumn("enable", false).Error; err != nil {
+							return err
+						}
+						incoming.Enable = false
 					}
 					byEmail[email] = incoming
 					row = incoming
@@ -3183,51 +2375,30 @@ func seedClientsFromInboundJSON() error {
 	})
 }
 
-func seedApiTokens() error {
-	empty, err := isTableEmpty("api_tokens")
-	if err != nil {
-		return err
-	}
-	if empty {
-		var legacy model.Setting
-		err := db.Model(model.Setting{}).Where("key = ?", "apiToken").First(&legacy).Error
-		if err == nil && legacy.Value != "" {
-			row := &model.ApiToken{
-				Name:    "default",
-				Token:   legacy.Value,
-				Enabled: true,
-			}
-			if err := db.Create(row).Error; err != nil {
-				log.Printf("Error migrating legacy apiToken: %v", err)
-				return err
-			}
-		}
-	}
-	return db.Create(&model.HistoryOfSeeders{SeederName: "ApiTokensTable"}).Error
-}
-
-func hashExistingApiTokens() error {
-	var rows []*model.ApiToken
-	if err := db.Find(&rows).Error; err != nil {
-		return err
-	}
-	for _, r := range rows {
-		if crypto.IsSHA256Hex(r.Token) {
-			continue
-		}
-		hashed := crypto.HashTokenSHA256(r.Token)
-		if err := db.Model(model.ApiToken{}).Where("id = ?", r.Id).Update("token", hashed).Error; err != nil {
-			log.Printf("Error hashing api token %d: %v", r.Id, err)
-			return err
-		}
-	}
-	return db.Create(&model.HistoryOfSeeders{SeederName: "ApiTokensHash"}).Error
-}
-
 func isTableEmpty(tableName string) (bool, error) {
 	var count int64
 	err := db.Table(tableName).Count(&count).Error
 	return count == 0, err
+}
+
+const panelSQLiteDriver = "sqlite3_xui"
+
+func init() {
+	sql.Register(panelSQLiteDriver, &sqlite3.SQLiteDriver{ConnectHook: setSQLiteConnPragmas})
+}
+
+// These PRAGMAs last only as long as their connection, and the pool keeps replacing connections.
+func setSQLiteConnPragmas(conn *sqlite3.SQLiteConn) error {
+	for _, pragma := range []string{
+		fmt.Sprintf("PRAGMA cache_size=-%d", envInt("XUI_DB_CACHE_MB", 32)*1024),
+		fmt.Sprintf("PRAGMA mmap_size=%d", int64(envInt("XUI_DB_MMAP_MB", 256))*1024*1024),
+		"PRAGMA temp_store=MEMORY",
+	} {
+		if _, err := conn.Exec(pragma, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func InitDB(dbPath string) error {
@@ -3275,7 +2446,7 @@ func InitDB(dbPath string) error {
 		sync := sqliteSynchronous()
 		journal := sqliteJournalMode()
 		dsn := dbPath + "?_journal_mode=" + journal + "&_busy_timeout=10000&_synchronous=" + sync + "&_txlock=immediate"
-		db, err = gorm.Open(sqlite.Open(dsn), c)
+		db, err = gorm.Open(sqlite.New(sqlite.Config{DriverName: panelSQLiteDriver, DSN: dsn}), c)
 		if err != nil {
 			return err
 		}
@@ -3291,9 +2462,6 @@ func InitDB(dbPath string) error {
 			"PRAGMA journal_mode=" + journal,
 			"PRAGMA busy_timeout=10000",
 			"PRAGMA synchronous=" + sync,
-			fmt.Sprintf("PRAGMA cache_size=-%d", envInt("XUI_DB_CACHE_MB", 32)*1024),
-			fmt.Sprintf("PRAGMA mmap_size=%d", int64(envInt("XUI_DB_MMAP_MB", 256))*1024*1024),
-			"PRAGMA temp_store=MEMORY",
 		}
 		for _, p := range pragmas {
 			if _, err := sqlDB.ExecContext(context.Background(), p); err != nil {
@@ -3328,34 +2496,7 @@ func InitDB(dbPath string) error {
 	if err != nil {
 		return err
 	}
-	if isUsersEmpty {
-		if err := seedRandomSubscriptionPaths(); err != nil {
-			return err
-		}
-	}
 	return runSeeders(isUsersEmpty)
-}
-
-func normalizeApiTokenCreatedAtSeconds() error {
-	return db.Model(&model.ApiToken{}).
-		Where("created_at >= ?", model.ApiTokenUnixMillisecondsThreshold).
-		UpdateColumn("created_at", gorm.Expr("created_at / ?", 1000)).Error
-}
-
-func migrateApiTokenScopeAndExpiry() error {
-	m := db.Migrator()
-	if !m.HasColumn(&model.ApiToken{}, "Scope") {
-		if err := m.AddColumn(&model.ApiToken{}, "Scope"); err != nil {
-			return err
-		}
-	}
-	if !m.HasColumn(&model.ApiToken{}, "ExpiresAt") {
-		if err := m.AddColumn(&model.ApiToken{}, "ExpiresAt"); err != nil {
-			return err
-		}
-	}
-	return db.Model(&model.ApiToken{}).Where("scope IS NULL OR TRIM(scope) = ''").
-		Updates(map[string]any{"scope": model.ApiScopeAdmin, "expires_at": 0}).Error
 }
 
 // openPostgresWithRetry retries the initial PostgreSQL connection with
@@ -3420,6 +2561,16 @@ func cleanupSQLiteBackupDirs(dir string) error {
 	}
 	for _, entry := range entries {
 		if entry.IsDir() && strings.HasPrefix(entry.Name(), sqliteBackupDirPrefix) {
+			info, err := entry.Info()
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if time.Since(info.ModTime()) < staleSQLiteBackupAge {
+				continue
+			}
 			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
 				return err
 			}

@@ -1,5 +1,5 @@
-# Canonical task runner. Mirrors .github/workflows/ci.yml so `make verify`
-# reproduces the PR gate locally. Run `make help` for the list.
+# Canonical task runner. `make verify` is the PR gate and runs only locally.
+# Run `make help` for the list.
 
 SHELL := bash
 GO_PKGS = $(shell go list ./... | grep -v '/frontend/node_modules/')
@@ -58,13 +58,6 @@ test-go: dist-stub ## Go tests (shuffle, no cache)
 race: dist-stub ## Go tests with the race detector (needs a C compiler)
 	go test -race -shuffle=on -count=1 -timeout 25m $(GO_PKGS)
 
-.PHONY: node-e2e
-# Two real panel processes (master + node); test-go only runs nodee2e as a skip.
-NODE_E2E_BIN = $(CURDIR)/.cache/node-e2e/x-ui$(shell go env GOEXE)
-node-e2e: dist-stub ## Master+node sync end to end with two real panel processes
-	go build -o $(NODE_E2E_BIN) .
-	XUI_NODE_E2E_BINARY=$(NODE_E2E_BIN) go test -count=1 -timeout 20m -v ./internal/nodee2e/
-
 .PHONY: test-fe
 test-fe: ## Frontend tests (vitest)
 	cd $(FRONTEND) && npm test
@@ -75,10 +68,6 @@ test: test-go test-fe ## All tests
 .PHONY: vulncheck
 vulncheck: dist-stub ## govulncheck
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-
-.PHONY: docs-openapi-check
-docs-openapi-check: ## Fail if the docs OpenAPI spec is not the panel's
-	cmp frontend/public/openapi.json docs/public/openapi.json
 
 .PHONY: build-fe
 build-fe: ## Build the Vite bundles into internal/web/dist
@@ -92,11 +81,11 @@ build: build-fe ## Build the frontend then the Go binary
 build-storybook: ## Build the static Storybook (compile-checks all stories)
 	cd $(FRONTEND) && npm run build-storybook
 
-# The PR gate. Matches ci.yml: codegen freshness, both linters, the formatter,
-# typecheck, both test suites, a full build, the Storybook compile-check and the
-# docs spec check. The dependency audit is a separate target: it needs the
+# The PR gate: codegen freshness, both linters, the formatter,
+# typecheck, both test suites, a full build and the Storybook compile-check.
+# The dependency audit is a separate target: it needs the
 # network and a live advisory database, so an unchanged commit could pass today
 # and fail tomorrow.
 .PHONY: verify
-verify: gen-check lint format-check typecheck test build build-storybook docs-openapi-check ## Full local gate (mirrors CI)
+verify: gen-check lint format-check typecheck test build build-storybook ## Full local gate
 	@echo "verify: OK"

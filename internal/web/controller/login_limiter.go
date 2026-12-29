@@ -30,6 +30,7 @@ type loginLimiter struct {
 type loginLimitRecord struct {
 	failures     []time.Time
 	blockedUntil time.Time
+	pending      int
 }
 
 func newLoginLimiter(maxFailures int, window, cooldown time.Duration) *loginLimiter {
@@ -42,24 +43,23 @@ func newLoginLimiter(maxFailures int, window, cooldown time.Duration) *loginLimi
 	}
 }
 
+// allow reserves one attempt, which the caller must close with registerFailure
+// or registerSuccess; attempts still in flight count against the limit.
 func (l *loginLimiter) allow(ip, username string) (time.Time, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	key := loginLimitKey(ip, username)
-	record := l.attempts[key]
-	if record == nil {
-		return time.Time{}, true
-	}
 	now := l.now()
+	record := l.record(loginLimitKey(ip, username), now)
 	if now.Before(record.blockedUntil) {
 		return record.blockedUntil, false
 	}
 	record.blockedUntil = time.Time{}
 	record.failures = pruneLoginFailures(record.failures, now.Add(-l.window))
-	if len(record.failures) == 0 {
-		delete(l.attempts, key)
+	if len(record.failures)+record.pending >= l.maxFailures {
+		return now, false
 	}
+	record.pending++
 	return time.Time{}, true
 }
 
@@ -68,13 +68,8 @@ func (l *loginLimiter) registerFailure(ip, username string) (time.Time, bool) {
 	defer l.mu.Unlock()
 
 	now := l.now()
-	key := loginLimitKey(ip, username)
-	record := l.attempts[key]
-	if record == nil {
-		l.evictForRoom(now)
-		record = &loginLimitRecord{}
-		l.attempts[key] = record
-	}
+	record := l.record(loginLimitKey(ip, username), now)
+	record.release()
 	record.failures = pruneLoginFailures(record.failures, now.Add(-l.window))
 	record.failures = append(record.failures, now)
 	if len(record.failures) >= l.maxFailures {
@@ -88,7 +83,35 @@ func (l *loginLimiter) registerFailure(ip, username string) (time.Time, bool) {
 func (l *loginLimiter) registerSuccess(ip, username string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.attempts, loginLimitKey(ip, username))
+
+	key := loginLimitKey(ip, username)
+	record := l.attempts[key]
+	if record == nil {
+		return
+	}
+	record.release()
+	record.failures = nil
+	record.blockedUntil = time.Time{}
+	if record.pending == 0 {
+		delete(l.attempts, key)
+	}
+}
+
+// record returns the entry for key, creating it if needed. Callers hold l.mu.
+func (l *loginLimiter) record(key string, now time.Time) *loginLimitRecord {
+	record := l.attempts[key]
+	if record == nil {
+		l.evictForRoom(now)
+		record = &loginLimitRecord{}
+		l.attempts[key] = record
+	}
+	return record
+}
+
+func (r *loginLimitRecord) release() {
+	if r.pending > 0 {
+		r.pending--
+	}
 }
 
 // evictForRoom keeps the attempts map bounded before inserting a new record.
@@ -106,7 +129,7 @@ func (l *loginLimiter) evictForRoom(now time.Time) {
 			continue
 		}
 		record.failures = pruneLoginFailures(record.failures, cutoff)
-		if len(record.failures) == 0 {
+		if len(record.failures) == 0 && record.pending == 0 {
 			delete(l.attempts, key)
 		}
 	}

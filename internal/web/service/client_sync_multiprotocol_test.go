@@ -9,66 +9,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
-func TestSyncInbound_PreservesCredentialsAcrossProtocols(t *testing.T) {
-	dbDir := t.TempDir()
-	t.Setenv("XUI_DB_FOLDER", dbDir)
-	dbtest.InitDB(t, filepath.Join(dbDir, "x-ui.db"))
-
-	db := database.GetDB()
-
-	vlessInbound := &model.Inbound{Tag: "vless-in", Enable: true, Port: 10001, Protocol: model.VLESS}
-	if err := db.Create(vlessInbound).Error; err != nil {
-		t.Fatalf("create vless inbound: %v", err)
-	}
-	hysteriaInbound := &model.Inbound{Tag: "hy-in", Enable: true, Port: 10002, Protocol: model.Hysteria}
-	if err := db.Create(hysteriaInbound).Error; err != nil {
-		t.Fatalf("create hysteria inbound: %v", err)
-	}
-
-	svc := ClientService{}
-	const sharedEmail = "shared@example.com"
-	const wantUUID = "ce8d33df-3a64-4f10-8f9b-91c3a8e0c001"
-	const wantAuth = "h2-auth-token"
-	const wantFlow = "xtls-rprx-vision"
-
-	vlessClient := model.Client{Email: sharedEmail, ID: wantUUID, Enable: true, Flow: wantFlow}
-	if err := svc.SyncInbound(nil, vlessInbound.Id, []model.Client{vlessClient}); err != nil {
-		t.Fatalf("vless SyncInbound: %v", err)
-	}
-
-	hysteriaClient := model.Client{Email: sharedEmail, Auth: wantAuth, Enable: true}
-	if err := svc.SyncInbound(nil, hysteriaInbound.Id, []model.Client{hysteriaClient}); err != nil {
-		t.Fatalf("hysteria SyncInbound: %v", err)
-	}
-
-	var row model.ClientRecord
-	if err := db.Where("email = ?", sharedEmail).First(&row).Error; err != nil {
-		t.Fatalf("lookup client row: %v", err)
-	}
-	if row.UUID != wantUUID {
-		t.Errorf("UUID was clobbered by Hysteria sync: got %q, want %q", row.UUID, wantUUID)
-	}
-	if row.Auth != wantAuth {
-		t.Errorf("Auth not persisted: got %q, want %q", row.Auth, wantAuth)
-	}
-
-	vlessList, err := svc.ListForInbound(nil, vlessInbound.Id)
-	if err != nil {
-		t.Fatalf("ListForInbound(vless): %v", err)
-	}
-	if len(vlessList) != 1 || vlessList[0].Flow != wantFlow {
-		t.Errorf("VLESS inbound should still report flow=%q via FlowOverride, got %#v", wantFlow, vlessList)
-	}
-
-	hysteriaList, err := svc.ListForInbound(nil, hysteriaInbound.Id)
-	if err != nil {
-		t.Fatalf("ListForInbound(hysteria): %v", err)
-	}
-	if len(hysteriaList) != 1 || hysteriaList[0].Flow != "" {
-		t.Errorf("Hysteria inbound should report empty flow, got %#v", hysteriaList)
-	}
-}
-
 func TestSyncInbound_AllowsClearingFlow(t *testing.T) {
 	dbDir := t.TempDir()
 	t.Setenv("XUI_DB_FOLDER", dbDir)

@@ -1,3 +1,4 @@
+import type { FakednsRow } from './types';
 import { DnsQueryStrategySchema } from '@/schemas/dns';
 import type { DnsServerValue } from './DnsServerModal';
 
@@ -16,4 +17,10 @@ export function expectedIPsFor(server: DnsServerValue): string {
   if (typeof server !== 'object' || !server) return '';
   const list = server.expectedIPs || server.expectIPs || [];
   return Array.isArray(list) ? list.join(',') : '';
+}
+
+// xray-core also takes a single object here; reading it as empty would let Add replace it.
+export function toFakednsList(value: unknown): FakednsRow[] {
+  if (Array.isArray(value)) return value as FakednsRow[];
+  return value && typeof value === 'object' ? [value as FakednsRow] : [];
 }

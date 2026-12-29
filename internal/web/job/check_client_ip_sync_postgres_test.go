@@ -1,7 +1,6 @@
 package job
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"testing"
@@ -14,7 +13,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	xuilogger "github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/testpg"
-	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
 )
 
 func TestClientIpWritersPreserveCanonicalBytes(t *testing.T) {
@@ -27,19 +25,13 @@ func clientIpWritersPreserveCanonicalBytes(t *testing.T) {
 	const email = "canonical-writers@x"
 	seedLinkedInboundWithClient(t, "canonical-writers", email, 3)
 	now := time.Now().Unix()
-	entries := []model.ClientIpEntry{
-		{IP: "192.0.2.9", Timestamp: now},
-		{IP: "10.0.0.1", Timestamp: now},
-		{IP: "203.0.113.8", Timestamp: now - 300},
-		{IP: "192.0.2.1", Timestamp: now},
-	}
 	want := fmt.Sprintf(`[{"ip":"203.0.113.8","timestamp":%d},{"ip":"10.0.0.1","timestamp":%d},{"ip":"192.0.2.1","timestamp":%d},{"ip":"192.0.2.9","timestamp":%d}]`, now-300, now, now, now)
 	row := model.InboundClientIps{ClientEmail: email, Ips: want}
 	db := database.GetDB()
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	flatWrites, attributionWrites := 0, 0
+	flatWrites := 0
 	const callback = "test:canonical_writer_updates"
 	if err := db.Callback().Update().After("gorm:update").Register(callback, func(tx *gorm.DB) {
 		if tx.Statement.Schema == nil || tx.RowsAffected == 0 {
@@ -52,25 +44,9 @@ func clientIpWritersPreserveCanonicalBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Callback().Update().Remove(callback) })
-	if err := db.Callback().Create().After("gorm:create").Register(callback, func(tx *gorm.DB) {
-		if tx.Statement.Schema != nil && tx.Statement.Schema.Table == "node_client_ips" && tx.RowsAffected > 0 {
-			attributionWrites++
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Callback().Create().Remove(callback) })
 	j := NewCheckClientIpJob()
-	j.allowlist = parseIpLimitAllowlist("10.0.0.1")
 	observed := map[string]map[string]int64{email: {"192.0.2.9": now, "10.0.0.1": now, "192.0.2.1": now}}
 	for iteration := range 4 {
-		blob, err := json.Marshal(entries)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := (&service.InboundService{}).MergeInboundClientIps([]model.InboundClientIps{{ClientEmail: email, Ips: string(blob)}}); err != nil {
-			t.Fatal(err)
-		}
 		j.processObserved(observed, true, false)
 		var got model.InboundClientIps
 		if err := db.Where("client_email = ?", email).First(&got).Error; err != nil {
@@ -83,7 +59,6 @@ func clientIpWritersPreserveCanonicalBytes(t *testing.T) {
 	if flatWrites != 0 {
 		t.Fatalf("unchanged alternating writers performed %d flat updates, want 0", flatWrites)
 	}
-	beforeAttribution := attributionWrites
 	j.processObserved(map[string]map[string]int64{email: {"192.0.2.9": now + 1}}, true, false)
 	if flatWrites != 1 {
 		t.Fatalf("advancing observation flat updates = %d, want 1", flatWrites)
@@ -95,26 +70,6 @@ func clientIpWritersPreserveCanonicalBytes(t *testing.T) {
 	}
 	if advanced.Ips != advancedWant {
 		t.Fatalf("advancing flat bytes = %s, want %s", advanced.Ips, advancedWant)
-	}
-	if attributionWrites != beforeAttribution+1 {
-		t.Fatalf("advancing attribution writes = %d, want %d", attributionWrites, beforeAttribution+1)
-	}
-	var attribution model.NodeClientIp
-	if err := db.Where("email = ?", email).First(&attribution).Error; err != nil {
-		t.Fatal(err)
-	}
-	var attributed []model.ClientIpEntry
-	if err := json.Unmarshal([]byte(attribution.Ips), &attributed); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, entry := range attributed {
-		if entry.IP == "192.0.2.9" {
-			found = entry.Timestamp == now+1
-		}
-	}
-	if !found {
-		t.Fatalf("advancing attribution = %v, want 192.0.2.9 at %d", attributed, now+1)
 	}
 }
 

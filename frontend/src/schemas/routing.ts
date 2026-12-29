@@ -5,14 +5,15 @@ export type RuleProtocol = z.infer<typeof RuleProtocolSchema>;
 
 const PortValueSchema = z.union([z.number().int().min(0).max(65535), z.string()]);
 
-export const RuleWebhookSchema = z.object({
+// Loose: the editor saves the parsed result, so a stripped key is deleted from the database.
+export const RuleWebhookSchema = z.looseObject({
   url: z.string(),
   deduplication: z.number().int().min(0).optional(),
   headers: z.record(z.string(), z.string()).optional(),
 });
 export type RuleWebhook = z.infer<typeof RuleWebhookSchema>;
 
-export const RuleObjectSchema = z.object({
+export const RuleObjectSchema = z.looseObject({
   type: z.literal('field').default('field'),
   enabled: z.boolean().optional(),
   comment: z.string().optional(),
@@ -21,7 +22,7 @@ export const RuleObjectSchema = z.object({
   port: PortValueSchema.optional(),
   sourcePort: PortValueSchema.optional(),
   localPort: PortValueSchema.optional(),
-  network: z.string().optional(),
+  network: z.union([z.string(), z.array(z.string())]).optional(),
   sourceIP: z.array(z.string()).optional(),
   localIP: z.array(z.string()).optional(),
   user: z.array(z.string()).optional(),
@@ -46,14 +47,14 @@ export const BalancerStrategyTypeSchema = z.enum([
 ]);
 export type BalancerStrategyType = z.infer<typeof BalancerStrategyTypeSchema>;
 
-export const BalancerCostObjectSchema = z.object({
+export const BalancerCostObjectSchema = z.looseObject({
   regexp: z.boolean().default(false),
   match: z.string(),
   value: z.number(),
 });
 export type BalancerCostObject = z.infer<typeof BalancerCostObjectSchema>;
 
-export const BalancerStrategySettingsSchema = z.object({
+export const BalancerStrategySettingsSchema = z.looseObject({
   expected: z.number().int().min(0).optional(),
   maxRTT: z.string().optional(),
   tolerance: z.number().min(0).max(1).optional(),
@@ -62,13 +63,13 @@ export const BalancerStrategySettingsSchema = z.object({
 });
 export type BalancerStrategySettings = z.infer<typeof BalancerStrategySettingsSchema>;
 
-export const BalancerStrategySchema = z.object({
+export const BalancerStrategySchema = z.looseObject({
   type: BalancerStrategyTypeSchema.default('random'),
   settings: BalancerStrategySettingsSchema.optional(),
 });
 export type BalancerStrategy = z.infer<typeof BalancerStrategySchema>;
 
-export const BalancerObjectSchema = z.object({
+export const BalancerObjectSchema = z.looseObject({
   tag: z.string().trim().min(1),
   selector: z.array(z.string()).min(1),
   fallbackTag: z.string().optional(),

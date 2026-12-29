@@ -3,7 +3,6 @@ package service
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
@@ -115,15 +114,6 @@ func (s *ClientService) GetRecordsBySubID(subId string) ([]*model.ClientRecord, 
 	return rows, err
 }
 
-func (s *ClientService) GetRecordsByTgID(tgId int64) ([]*model.ClientRecord, error) {
-	if tgId <= 0 {
-		return nil, errors.New("tg_id must be a positive integer")
-	}
-	var rows []*model.ClientRecord
-	err := database.GetDB().Where("tg_id = ?", tgId).Find(&rows).Error
-	return rows, err
-}
-
 func (s *ClientService) GetByID(id int) (*model.ClientRecord, error) {
 	row := &model.ClientRecord{}
 	if err := database.GetDB().Where("id = ?", id).First(row).Error; err != nil {
@@ -142,41 +132,6 @@ func (s *ClientService) GetInboundIdsForRecord(id int) ([]int, error) {
 		return nil, err
 	}
 	return ids, nil
-}
-
-// TunnelAllowedIPsByInbound returns, for each given WireGuard/AmneziaWG
-// inbound id, the real AllowedIPs this email currently has on that specific
-// inbound's own settings JSON -- joined comma-separated, matching the form
-// value shape a single AllowedIPs field already uses. Non-tunnel inbounds
-// and ids the email isn't actually attached to are simply absent from the
-// result (not an error): callers use this to seed a per-protocol display
-// field, and ClientRecord's own single AllowedIPs column can't tell two
-// different protocol addresses apart, which is exactly the gap this closes.
-func (s *ClientService) TunnelAllowedIPsByInbound(inboundSvc *InboundService, email string, inboundIds []int) (map[int]string, error) {
-	result := make(map[int]string, len(inboundIds))
-	for _, ibId := range inboundIds {
-		inbound, err := inboundSvc.GetInbound(ibId)
-		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
-			}
-			return nil, err
-		}
-		if inbound.Protocol != model.WireGuard && inbound.Protocol != model.AmneziaWG {
-			continue
-		}
-		clients, err := inboundSvc.GetClients(inbound)
-		if err != nil {
-			return nil, err
-		}
-		for i := range clients {
-			if strings.EqualFold(clients[i].Email, email) {
-				result[ibId] = strings.Join(clients[i].AllowedIPs, ",")
-				break
-			}
-		}
-	}
-	return result, nil
 }
 
 func (s *ClientService) List() ([]ClientWithAttachments, error) {
@@ -219,7 +174,6 @@ func (s *ClientService) List() ([]ClientWithAttachments, error) {
 			}
 			stats = append(stats, batchStats...)
 		}
-		overlayGlobalTrafficValues(db, stats)
 		for i := range stats {
 			trafficByEmail[stats[i].Email] = &stats[i]
 		}
@@ -234,17 +188,6 @@ func (s *ClientService) List() ([]ClientWithAttachments, error) {
 		})
 	}
 	return out, nil
-}
-
-func (s *ClientService) HasPendingNode(inboundSvc *InboundService, email string) bool {
-	if strings.TrimSpace(email) == "" {
-		return false
-	}
-	ids, err := s.GetInboundIdsForEmail(nil, email)
-	if err != nil {
-		return false
-	}
-	return inboundSvc.AnyNodePending(ids)
 }
 
 // findInboundIdsByClientEmail returns every inbound whose settings.clients[]

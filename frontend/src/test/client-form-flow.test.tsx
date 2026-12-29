@@ -84,3 +84,57 @@ describe('ClientFormModal — Vision flow preservation', () => {
     expect(savedFlow(save)).toBe('xtls-rprx-vision');
   });
 });
+
+describe('ClientFormModal — inbound options not loaded', () => {
+  it('saves the stored flow and reverse tag unchanged', async () => {
+    const save = vi.fn().mockResolvedValue({ success: true });
+    render(
+      <ThemeProvider>
+        <QueryClientProvider client={makeQC()}>
+          <ClientFormModal
+            open
+            mode="edit"
+            client={{ ...CLIENT, reverse: { tag: 'r-out' } }}
+            inbounds={[]}
+            attachedIds={[4]}
+            save={save}
+            onOpenChange={() => {}}
+          />
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /save/i }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][0]).toMatchObject({
+      flow: 'xtls-rprx-vision',
+      reverse: { tag: 'r-out' },
+    });
+  });
+});
+
+describe('ClientFormModal — delayed start', () => {
+  it.each([
+    ['a quarter day', -21_600_000],
+    ['a day and a half', -129_600_000],
+  ])('saves %s unchanged when the days field is not touched', async (_name, expiryTime) => {
+    const save = vi.fn().mockResolvedValue({ success: true });
+    render(
+      <ThemeProvider>
+        <QueryClientProvider client={makeQC()}>
+          <ClientFormModal
+            open
+            mode="edit"
+            client={{ ...CLIENT, expiryTime }}
+            inbounds={[REALITY_INBOUND]}
+            attachedIds={[4]}
+            save={save}
+            onOpenChange={() => {}}
+          />
+        </QueryClientProvider>
+      </ThemeProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /save/i }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect((save.mock.calls[0][0] as { expiryTime: number }).expiryTime).toBe(expiryTime);
+  });
+});

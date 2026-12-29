@@ -41,7 +41,6 @@ const CERT_LINES_TRANSFORM = {
 
 interface TlsFormProps {
   saving: boolean;
-  setCertFromPanel: (certName: number) => void;
   clearCertFiles: (certName: number) => void;
   pinFromCert: () => void;
   pinFromRemote: () => void;
@@ -52,20 +51,11 @@ interface TlsFormProps {
 interface CertRowProps {
   index: number;
   total: number;
-  saving: boolean;
   onRemove: () => void;
-  setCertFromPanel: (certName: number) => void;
   clearCertFiles: (certName: number) => void;
 }
 
-function CertRow({
-  index,
-  total,
-  saving,
-  onRemove,
-  setCertFromPanel,
-  clearCertFiles,
-}: CertRowProps) {
+function CertRow({ index, total, onRemove, clearCertFiles }: CertRowProps) {
   const { t } = useTranslation();
   const { control } = useFormContext();
   const useFile = useWatch({
@@ -109,14 +99,9 @@ function CertRow({
             <Input />
           </FormField>
           <Form.Item label=" ">
-            <Space>
-              <Button type="primary" loading={saving} onClick={() => setCertFromPanel(index)}>
-                {t('pages.inbounds.setDefaultCert')}
-              </Button>
-              <Button danger onClick={() => clearCertFiles(index)}>
-                {t('clear')}
-              </Button>
-            </Space>
+            <Button danger onClick={() => clearCertFiles(index)}>
+              {t('clear')}
+            </Button>
           </Form.Item>
         </>
       ) : (
@@ -192,7 +177,7 @@ function EchSockoptSection() {
           onChange={(v) =>
             setValue(
               'streamSettings.tlsSettings.echSockopt',
-              v ? SockoptStreamSettingsSchema.parse({}) : undefined,
+              v ? SockoptStreamSettingsSchema.parse({ tcpcongestion: 'bbr' }) : undefined,
             )
           }
         />
@@ -311,7 +296,6 @@ function EchKeySection({ saving, getNewEchCert, clearEchCert }: EchKeySectionPro
 
 export default function TlsForm({
   saving,
-  setCertFromPanel,
   clearCertFiles,
   pinFromCert,
   pinFromRemote,
@@ -449,9 +433,7 @@ export default function TlsForm({
           key={field.id}
           index={idx}
           total={fields.length}
-          saving={saving}
           onRemove={() => remove(idx)}
-          setCertFromPanel={setCertFromPanel}
           clearCertFiles={clearCertFiles}
         />
       ))}

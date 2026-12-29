@@ -24,11 +24,11 @@ import {
   Table,
   Tag,
   Tooltip,
-  Typography,
   message,
 } from 'antd';
-import type { ColumnsType, TableProps } from 'antd/es/table';
+import type { ColumnType, ColumnsType } from 'antd/es/table';
 import {
+  ApiOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
@@ -37,7 +37,6 @@ import {
   EditOutlined,
   FilterOutlined,
   InfoCircleOutlined,
-  LinkOutlined,
   MoreOutlined,
   PlusOutlined,
   QrcodeOutlined,
@@ -46,7 +45,6 @@ import {
   SearchOutlined,
   SortAscendingOutlined,
   StopOutlined,
-  TagsOutlined,
   TeamOutlined,
   UploadOutlined,
   UsergroupAddOutlined,
@@ -59,19 +57,12 @@ import { formatInboundLabel } from '@/lib/inbounds/label';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useWebSocket } from '@/hooks/useWebSocket';
 import { useClients } from '@/hooks/useClients';
-import { useNodesQuery } from '@/api/queries/useNodesQuery';
-import { useHostsQuery } from '@/api/queries/useHostsQuery';
-import { useDatepicker } from '@/hooks/useDatepicker';
-import type {
-  ClientRecord,
-  InboundOption,
-  ExternalLink,
-  ExternalLinkInput,
-} from '@/hooks/useClients';
+import type { ClientRecord, InboundOption } from '@/hooks/useClients';
 import ClientTrafficCell from '@/components/clients/ClientTrafficCell';
 import ClientSpeedTag, { isActiveSpeed } from '@/components/clients/ClientSpeedTag';
 import ClientCardComment from '@/components/clients/ClientCardComment';
 import AppSidebar from '@/layouts/AppSidebar';
+import { PageHeader } from '@/components/ui';
 import { IntlUtil, SizeFormatter } from '@/utils';
 import { setMessageInstance } from '@/utils/messageBus';
 import { LazyMount } from '@/components/utility';
@@ -86,59 +77,21 @@ const ClientQrModal = lazy(() => import('./ClientQrModal'));
 const ClientBulkAddModal = lazy(() => import('./ClientBulkAddModal'));
 const ClientBulkAdjustModal = lazy(() => import('./ClientBulkAdjustModal'));
 const FilterDrawer = lazy(() => import('./FilterDrawer'));
-const SubLinksModal = lazy(() => import('./SubLinksModal'));
-const BulkAddToGroupModal = lazy(() => import('./BulkAddToGroupModal'));
 const BulkAttachInboundsModal = lazy(() => import('./BulkAttachInboundsModal'));
 const BulkDetachInboundsModal = lazy(() => import('./BulkDetachInboundsModal'));
 const TextModal = lazy(() => import('@/components/feedback/TextModal'));
 const PromptModal = lazy(() => import('@/components/feedback/PromptModal'));
 import { ClientInboundChips, ClientRowActions } from './RowCells';
 import { emptyFilters, activeFilterCount } from './filters';
+import { withPersonRows } from './personRows';
+import type { ClientRow, PersonLine } from './personRows';
+import { useSplitPerson } from './useSplitPerson';
 import type { ClientFilters } from './filters';
 import './ClientsPage.css';
 
 const FILTER_STATE_KEY = 'clientsFilterState';
-const DISABLED_PAGE_SIZE = 200;
 const DEFAULT_TABLE_PAGE_SIZE = 25;
-
-function UngroupIcon() {
-  return (
-    <span
-      style={{
-        position: 'relative',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        width: '1em',
-        height: '1em',
-      }}
-    >
-      <TagsOutlined aria-hidden />
-      <span
-        aria-hidden="true"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          pointerEvents: 'none',
-        }}
-      >
-        <span
-          style={{
-            display: 'block',
-            width: '125%',
-            height: '1.5px',
-            background: 'currentColor',
-            transform: 'rotate(-45deg)',
-            borderRadius: '1px',
-          }}
-        />
-      </span>
-    </span>
-  );
-}
+const FILTER_TOOLS_MIN_CLIENTS = 10;
 
 // The server sends exact counters but caps the email arrays behind them, so a
 // panel with thousands of depleted clients neither ships nor renders them all.
@@ -194,26 +147,13 @@ type Bucket = 'active' | 'deactive' | 'depleted' | 'expiring';
 interface PersistedFilterState {
   searchKey: string;
   filters: ClientFilters;
-  sort: string;
-  // The page size resolved on the previous visit. Without it the first list
-  // request has to wait for /setting/defaultSettings just to learn how many rows
-  // to ask for, which serialises two round trips on every load.
+  // Renamed from `sort`, whose stored old default would keep everyone ungrouped.
+  sortBy: string;
   pageSize: number | null;
 }
 
 const INBOUND_PROTOCOL_COLORS: Record<string, string> = {
   vless: 'blue',
-  vmess: 'geekblue',
-  trojan: 'volcano',
-  shadowsocks: 'magenta',
-  hysteria: 'cyan',
-  hysteria2: 'green',
-  wireguard: 'gold',
-  amneziawg: 'yellow',
-  http: 'purple',
-  mixed: 'lime',
-  tunnel: 'orange',
-  tuic: 'orange',
 };
 const INBOUND_CHIP_LIMIT = 1;
 // A shared empty array keeps the memoised chip cell from seeing a fresh prop for
@@ -232,14 +172,12 @@ function readFilterState(): PersistedFilterState {
         buckets: Array.isArray(fromRaw.buckets) ? fromRaw.buckets : [],
         protocols: Array.isArray(fromRaw.protocols) ? fromRaw.protocols : [],
         inboundIds: Array.isArray(fromRaw.inboundIds) ? fromRaw.inboundIds : [],
-        nodeIds: Array.isArray(fromRaw.nodeIds) ? fromRaw.nodeIds : [],
-        groups: Array.isArray(fromRaw.groups) ? fromRaw.groups : [],
       },
-      sort: typeof raw.sort === 'string' ? raw.sort : '',
+      sortBy: typeof raw.sortBy === 'string' ? raw.sortBy : '',
       pageSize: typeof raw.pageSize === 'number' && raw.pageSize > 0 ? raw.pageSize : null,
     };
   } catch {
-    return { searchKey: '', filters: emptyFilters(), sort: '', pageSize: null };
+    return { searchKey: '', filters: emptyFilters(), sortBy: '', pageSize: null };
   }
 }
 
@@ -254,6 +192,12 @@ const SORT_OPTIONS: {
   order: 'ascend' | 'descend';
   labelKey: string;
 }[] = [
+  {
+    value: 'owner:ascend',
+    column: 'owner',
+    order: 'ascend',
+    labelKey: 'pages.clients.sortPerson',
+  },
   {
     value: 'createdAt:ascend',
     column: 'createdAt',
@@ -320,7 +264,6 @@ function sortValueFor(column: string | null, order: 'ascend' | 'descend' | null)
 export default function ClientsPage() {
   const { t } = useTranslation();
   const { isDark, isUltra, antdThemeConfig } = useTheme();
-  const { datepicker } = useDatepicker();
   const { isMobile } = useMediaQuery();
   const [modal, modalContextHolder] = Modal.useModal();
   const [messageApi, messageContextHolder] = message.useMessage();
@@ -333,19 +276,15 @@ export default function ClientsPage() {
     total,
     filtered,
     summary,
-    allGroups,
+    query,
     setQuery,
     inbounds,
     onlines,
     transitioning,
     fetched,
     fetchError,
-    subSettings,
-    tgBotEnable,
     expireDiff,
     trafficDiff,
-    pageSize,
-    settingsReady,
     create,
     update,
     remove,
@@ -353,10 +292,7 @@ export default function ClientsPage() {
     bulkAdjust,
     bulkEnable,
     bulkDisable,
-    bulkAddToGroup,
-    bulkRemoveFromGroup,
     attach,
-    setExternalLinks,
     bulkAttach,
     detach,
     bulkDetach,
@@ -379,39 +315,17 @@ export default function ClientsPage() {
     client_stats: applyClientStatsEvent,
   });
 
-  // Node list for the Nodes filter; the section only renders when the panel
-  // actually manages nodes (#4997).
-  const { nodes } = useNodesQuery();
-  // Tunnel configs advertise these Hosts, so an empty list must mean "no hosts"
-  // and not "not loaded yet" — the page gate waits for it.
-  const {
-    hosts,
-    fetched: hostsFetched,
-    fetchError: hostsFetchError,
-    refetch: refetchHosts,
-  } = useHostsQuery();
-  const hostsError = hosts.length > 0 ? '' : hostsFetchError;
-
   const [togglingEmail, setTogglingEmail] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<'add' | 'edit'>('add');
   const [editingClient, setEditingClient] = useState<ClientRecord | null>(null);
   const [editingAttachedIds, setEditingAttachedIds] = useState<number[]>([]);
-  const [editingExternalLinks, setEditingExternalLinks] = useState<ExternalLink[]>([]);
-  const [editingTunnelAllowedIPs, setEditingTunnelAllowedIPs] = useState<Record<number, string>>(
-    {},
-  );
   const [infoOpen, setInfoOpen] = useState(false);
   const [infoClient, setInfoClient] = useState<ClientRecord | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [qrClient, setQrClient] = useState<ClientRecord | null>(null);
-  const [viewingTunnelAllowedIPs, setViewingTunnelAllowedIPs] = useState<Record<number, string>>(
-    {},
-  );
   const [bulkAddOpen, setBulkAddOpen] = useState(false);
   const [bulkAdjustOpen, setBulkAdjustOpen] = useState(false);
-  const [subLinksOpen, setSubLinksOpen] = useState(false);
-  const [bulkGroupOpen, setBulkGroupOpen] = useState(false);
   const [bulkAttachOpen, setBulkAttachOpen] = useState(false);
   const [bulkDetachOpen, setBulkDetachOpen] = useState(false);
   const [selectedRowKeys, setSelectedRowKeys] = useState<string[]>([]);
@@ -439,22 +353,12 @@ export default function ClientsPage() {
   const [filters, setFilters] = useState<ClientFilters>(initial.filters);
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
-  const initialSort = SORT_OPTIONS.find((o) => o.value === initial.sort) ?? DEFAULT_SORT;
+  const initialSort = SORT_OPTIONS.find((o) => o.value === initial.sortBy) ?? DEFAULT_SORT;
   const [sortColumn, setSortColumn] = useState<string | null>(initialSort.column);
   const [sortOrder, setSortOrder] = useState<'ascend' | 'descend' | null>(initialSort.order);
   const [currentPage, setCurrentPage] = useState(1);
-  // Derived, not mirrored into state by an effect: an effect lags one render
-  // behind the settings arriving, and that lag is what made the page fetch the
-  // list once with the placeholder size and again with the real one.
-  const [pageSizeChoice, setPageSizeChoice] = useState<number | null>(null);
-  const settingsPageSize = settingsReady ? (pageSize > 0 ? pageSize : DISABLED_PAGE_SIZE) : null;
-  // Last visit's resolved size stands in until the settings land, so the list
-  // request goes out with the page mount instead of queueing behind them. If the
-  // admin has since changed the setting the authoritative value replaces it and
-  // costs one refetch — only on the load that follows the change. Null means
-  // nothing is known yet, which is the one case worth waiting for.
-  const resolvedPageSize = pageSizeChoice ?? settingsPageSize ?? initial.pageSize;
-  const tablePageSize = resolvedPageSize ?? DEFAULT_TABLE_PAGE_SIZE;
+  const [pageSizeChoice, setPageSizeChoice] = useState<number | null>(initial.pageSize);
+  const tablePageSize = pageSizeChoice ?? DEFAULT_TABLE_PAGE_SIZE;
   // debouncedSearch lags behind the input so we don't spam the server on every
   // keystroke; the search box still feels instant locally.
   const [debouncedSearch, setDebouncedSearch] = useState(searchKey);
@@ -474,12 +378,11 @@ export default function ClientsPage() {
       JSON.stringify({
         searchKey,
         filters,
-        sort: sortValueFor(sortColumn, sortOrder),
-        // Only ever persist a size we actually resolved, never the render fallback.
-        pageSize: resolvedPageSize,
+        sortBy: sortValueFor(sortColumn, sortOrder),
+        pageSize: pageSizeChoice,
       }),
     );
-  }, [searchKey, filters, sortColumn, sortOrder, resolvedPageSize]);
+  }, [searchKey, filters, sortColumn, sortOrder, pageSizeChoice]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => setDebouncedSearch(searchKey), 300);
@@ -492,57 +395,40 @@ export default function ClientsPage() {
     setCurrentPage(1);
   }, [debouncedSearch, filters, sortColumn, sortOrder]);
 
-  // The node filter maps onto inbound ids client-side (#4997): the paging API
-  // already accepts an inbound CSV, so nodes never have to reach the backend.
-  // Sentinel 0 = "local panel" (inbounds without a nodeId).
-  const effectiveInboundCsv = useMemo(() => {
-    if (!filters.nodeIds.length) return filters.inboundIds.join(',');
-    const nodeSet = new Set(filters.nodeIds);
-    const nodeInboundIds = inbounds.filter((ib) => nodeSet.has(ib.nodeId ?? 0)).map((ib) => ib.id);
-    const pool = filters.inboundIds.length
-      ? nodeInboundIds.filter((id) => filters.inboundIds.includes(id))
-      : nodeInboundIds;
-    // Nothing matches the selected nodes: send an impossible id so the filter
-    // yields an honest empty result instead of being silently ignored.
-    return pool.length ? pool.join(',') : '-1';
-  }, [filters.nodeIds, filters.inboundIds, inbounds]);
+  // Bulk actions must never reach a client the new search or filter hides.
+  useEffect(() => {
+    setSelectedRowKeys([]);
+  }, [debouncedSearch, filters]);
 
   useEffect(() => {
-    // With no remembered size and no settings yet, any query we build would be a
-    // guess, and issuing it costs a full server round trip that is thrown away as
-    // soon as the real size arrives.
-    if (resolvedPageSize === null) return;
+    // The server returns an empty list for a page past the end, e.g. after a delete.
+    if (!fetched || fetchError || transitioning) return;
+    const lastPage = Math.max(1, Math.ceil(filtered / tablePageSize));
+    if (currentPage > lastPage) setCurrentPage(lastPage);
+  }, [fetched, fetchError, transitioning, filtered, tablePageSize, currentPage]);
+
+  useEffect(() => {
     setQuery({
       page: currentPage,
       pageSize: tablePageSize,
       search: debouncedSearch,
       filter: filters.buckets.join(','),
       protocol: filters.protocols.join(','),
-      inbound: effectiveInboundCsv,
+      inbound: filters.inboundIds.join(','),
       expiryFrom: filters.expiryFrom,
       expiryTo: filters.expiryTo,
       usageFrom: gbToBytes(filters.usageFromGB),
       usageTo: gbToBytes(filters.usageToGB),
       autoRenew: filters.autoRenew || undefined,
-      hasTgId: filters.hasTgId || undefined,
       hasComment: filters.hasComment || undefined,
-      group: filters.groups.join(',') || undefined,
       sort: sortColumn || undefined,
       order: sortOrder || undefined,
     });
-  }, [
-    setQuery,
-    resolvedPageSize,
-    currentPage,
-    tablePageSize,
-    debouncedSearch,
-    filters,
-    effectiveInboundCsv,
-    sortColumn,
-    sortOrder,
-  ]);
+  }, [setQuery, currentPage, tablePageSize, debouncedSearch, filters, sortColumn, sortOrder]);
 
   const activeCount = activeFilterCount(filters);
+  const grouped = sortColumn === 'owner';
+  const showFilterTools = total > FILTER_TOOLS_MIN_CLIENTS || activeCount > 0 || !grouped;
 
   // Row handlers take an email and look the row up here at call time. Keying
   // them on the record object instead would defeat the memoised cells: every
@@ -569,12 +455,6 @@ export default function ClientsPage() {
     );
     return [...values].sort();
   }, [inbounds]);
-
-  const groupOptions = useMemo(() => {
-    const values = new Set<string>(allGroups);
-    for (const g of filters.groups) values.add(g);
-    return [...values].sort((a, b) => a.localeCompare(b));
-  }, [allGroups, filters.groups]);
 
   const isOnline = useCallback((email: string) => !!email && onlineSet.has(email), [onlineSet]);
 
@@ -622,9 +502,36 @@ export default function ClientsPage() {
   // a rename.
   const filteredClients = clients;
 
-  // Sort is server-side now; the page already arrives in the requested
-  // order, so we just hand it through.
-  const sortedClients = filteredClients;
+  const split = useSplitPerson(query, clients, filtered, grouped && !transitioning);
+  const hidesDevices = activeCount > 0 || debouncedSearch.trim().length > 0;
+  const rows = useMemo<ClientRow[]>(
+    () =>
+      grouped
+        ? withPersonRows(clients, {
+            fromPrevious: split.fromPrevious,
+            toNext: split.toNext,
+            isConnected: hidesDevices ? undefined : (c) => !!c.enable && isOnline(c.email),
+          })
+        : clients,
+    [grouped, clients, split.fromPrevious, split.toNext, hidesDevices, isOnline],
+  );
+
+  function personLine(person: PersonLine) {
+    return (
+      <div className="person-row">
+        <span>{person.name}</span>
+        {person.connected !== undefined && (
+          <span className="person-note">
+            {t('pages.clients.connectedOf', { count: person.connected, total: person.devices })}
+          </span>
+        )}
+        {person.fromPrevious && (
+          <span className="person-note">{t('pages.clients.continuedFrom')}</span>
+        )}
+        {person.toNext && <span className="person-note">{t('pages.clients.continuesOn')}</span>}
+      </div>
+    );
+  }
 
   function remainingLabel(row: ClientRecord) {
     const total = row.totalGB || 0;
@@ -650,7 +557,7 @@ export default function ClientsPage() {
       const days = Math.round(row.expiryTime / -86400000);
       return `${t('pages.clients.delayedStart')}: ${days}d`;
     }
-    return IntlUtil.formatDate(row.expiryTime, datepicker);
+    return IntlUtil.formatDate(row.expiryTime);
   }
 
   function expiryRelative(row: ClientRecord) {
@@ -687,8 +594,6 @@ export default function ClientsPage() {
     setFormMode('add');
     setEditingClient(null);
     setEditingAttachedIds([]);
-    setEditingExternalLinks([]);
-    setEditingTunnelAllowedIPs({});
     setFormOpen(true);
   }
 
@@ -696,16 +601,14 @@ export default function ClientsPage() {
     async (email: string) => {
       const row = rowsByEmail.current.get(email);
       if (!row) return;
-      setFormMode('edit');
-      // Paged list omits per-client secrets to keep the row payload tiny;
-      // edit needs them, so fetch the full record first.
+      // The paged row lacks fields Save writes back, so never edit from it alone.
+      // HttpUtil has already shown the error when the fetch fails.
       const full = await hydrate(row.email);
-      const merged: ClientRecord = full ? { ...row, ...full.client } : { ...row };
-      setEditingClient(merged);
-      const ids = full?.inboundIds ?? (Array.isArray(row.inboundIds) ? row.inboundIds : []);
+      if (!full) return;
+      setFormMode('edit');
+      setEditingClient({ ...row, ...full.client });
+      const ids = full.inboundIds ?? (Array.isArray(row.inboundIds) ? row.inboundIds : []);
       setEditingAttachedIds([...ids]);
-      setEditingExternalLinks(Array.isArray(full?.externalLinks) ? [...full.externalLinks] : []);
-      setEditingTunnelAllowedIPs(full?.tunnelAllowedIPs ?? {});
       setFormOpen(true);
     },
     [hydrate],
@@ -723,7 +626,9 @@ export default function ClientsPage() {
         cancelText: t('cancel'),
         onOk: async () => {
           const msg = await remove(row.email);
-          if (msg?.success) messageApi.success(t('pages.clients.toasts.deleted'));
+          if (!msg?.success) return;
+          setSelectedRowKeys((prev) => prev.filter((key) => key !== row.email));
+          messageApi.success(t('pages.clients.toasts.deleted'));
         },
       });
     },
@@ -757,7 +662,6 @@ export default function ClientsPage() {
       if (!row) return;
       const full = await hydrate(row.email);
       setInfoClient(full ? { ...row, ...full.client, inboundIds: full.inboundIds } : row);
-      setViewingTunnelAllowedIPs(full?.tunnelAllowedIPs ?? {});
       setInfoOpen(true);
     },
     [hydrate],
@@ -769,7 +673,6 @@ export default function ClientsPage() {
       if (!row) return;
       const full = await hydrate(row.email);
       setQrClient(full ? { ...row, ...full.client, inboundIds: full.inboundIds } : row);
-      setViewingTunnelAllowedIPs(full?.tunnelAllowedIPs ?? {});
       setQrOpen(true);
     },
     [hydrate],
@@ -779,11 +682,11 @@ export default function ClientsPage() {
   const onRefreshClick = useCallback(async () => {
     setRefreshing(true);
     try {
-      await Promise.all([refresh(), refetchHosts()]);
+      await refresh();
     } finally {
       setRefreshing(false);
     }
-  }, [refresh, refetchHosts]);
+  }, [refresh]);
 
   const openText = useCallback((opts: { title: string; content: string; fileName?: string }) => {
     setTextTitle(opts.title);
@@ -908,27 +811,6 @@ export default function ClientsPage() {
     });
   }
 
-  function onBulkUngroup() {
-    const emails = [...selectedRowKeys];
-    if (emails.length === 0) return;
-    modal.confirm({
-      title: t('pages.clients.ungroupConfirmTitle', { count: emails.length }),
-      content: t('pages.clients.ungroupConfirmContent'),
-      okText: t('confirm'),
-      okType: 'danger',
-      cancelText: t('cancel'),
-      onOk: async () => {
-        const msg = await bulkRemoveFromGroup(emails);
-        if (msg?.success) {
-          setSelectedRowKeys([]);
-          const affected =
-            (msg.obj as { affected?: number } | undefined)?.affected ?? emails.length;
-          messageApi.success(t('pages.clients.ungroupSuccessToast', { count: affected }));
-        }
-      },
-    });
-  }
-
   function onBulkSetEnable(enable: boolean) {
     const emails = [...selectedRowKeys];
     if (emails.length === 0) return;
@@ -1004,43 +886,36 @@ export default function ClientsPage() {
     async (
       payload: Record<string, unknown> | { client: Record<string, unknown>; inboundIds: number[] },
       meta:
-        | { isEdit: false; email: string; externalLinks: ExternalLinkInput[] }
-        | {
-            isEdit: true;
-            email: string;
-            attach: number[];
-            detach: number[];
-            externalLinks: ExternalLinkInput[];
-          },
+        | { isEdit: false; email: string }
+        | { isEdit: true; email: string; attach: number[]; detach: number[] },
     ) => {
       if (!meta.isEdit) {
         const createMsg = await create(payload);
         if (!createMsg?.success) return createMsg;
-        if (meta.email && meta.externalLinks.length > 0) {
-          const r = await setExternalLinks(meta.email, meta.externalLinks);
-          if (!r?.success) return r;
-        }
         return createMsg;
       }
+      // Attach first: the update writes flow to the inbounds attached at that moment.
+      if (Array.isArray(meta.attach) && meta.attach.length > 0) {
+        const r = await attach(meta.email, meta.attach);
+        if (!r?.success) return r;
+      }
       const updateMsg = await update(meta.email, payload);
-      if (!updateMsg?.success) return updateMsg;
+      if (!updateMsg?.success) {
+        // A save reported as failed must not leave the client with new access.
+        if (meta.attach.length > 0) await detach(meta.email, meta.attach);
+        return updateMsg;
+      }
       const rawEmail = (payload as { email?: unknown }).email;
       const emailKey =
         typeof rawEmail === 'string' && rawEmail.trim() ? rawEmail.trim() : meta.email;
-      if (Array.isArray(meta.attach) && meta.attach.length > 0) {
-        const r = await attach(emailKey, meta.attach);
-        if (!r?.success) return r;
-      }
+      setSelectedRowKeys((prev) => prev.map((key) => (key === meta.email ? emailKey : key)));
       if (Array.isArray(meta.detach) && meta.detach.length > 0) {
         const r = await detach(emailKey, meta.detach);
         if (!r?.success) return r;
       }
-      // Always replace the client's external links (an empty set clears them).
-      const r = await setExternalLinks(emailKey, meta.externalLinks);
-      if (!r?.success) return r;
       return updateMsg;
     },
-    [create, update, attach, detach, setExternalLinks],
+    [create, update, attach, detach],
   );
 
   const pageClass = useMemo(() => {
@@ -1050,17 +925,12 @@ export default function ClientsPage() {
     return classes.join(' ');
   }, [isDark, isUltra]);
 
-  const onTableChange: NonNullable<TableProps<ClientRecord>['onChange']> = (pag) => {
-    if (pag?.current) setCurrentPage(pag.current);
-    if (pag?.pageSize) setPageSizeChoice(pag.pageSize);
-  };
-
   const columns = useMemo<ColumnsType<ClientRecord>>(
     () => [
       {
         title: t('pages.clients.actions'),
         key: 'actions',
-        width: 200,
+        width: 90,
         render: (_v, record) => (
           <ClientRowActions
             email={record.email}
@@ -1073,7 +943,7 @@ export default function ClientsPage() {
         ),
       },
       {
-        title: t('pages.clients.enabled'),
+        title: t('enabled'),
         key: 'enable',
         width: 80,
         render: (_v, record) => (
@@ -1081,7 +951,7 @@ export default function ClientsPage() {
             checked={!!record.enable}
             size="small"
             loading={togglingEmail === record.email}
-            aria-label={t('pages.clients.enabled')}
+            aria-label={t('enabled')}
             onChange={(next) => onToggleEnable(record, next)}
           />
         ),
@@ -1093,8 +963,7 @@ export default function ClientsPage() {
         render: (_v, record) => {
           const bucket = clientBucket(record);
           const lastOnline = record.traffic?.lastOnline ?? 0;
-          const lastSubFetch = record.traffic?.lastSubFetch ?? 0;
-          const lastOnlineTitle = `${t('lastOnline')}: ${lastOnline > 0 ? IntlUtil.formatDate(lastOnline, datepicker) : '-'}\n${t('lastSubFetch')}: ${lastSubFetch > 0 ? IntlUtil.formatDate(lastSubFetch, datepicker) : '-'}`;
+          const lastOnlineTitle = `${t('lastOnline')}: ${lastOnline > 0 ? IntlUtil.formatDate(lastOnline) : '-'}`;
           if (bucket === 'depleted')
             return (
               <Tooltip title={lastOnlineTitle}>
@@ -1117,13 +986,23 @@ export default function ClientsPage() {
           );
         },
       },
+      ...(grouped
+        ? []
+        : [
+            {
+              title: t('pages.clients.person'),
+              key: 'person',
+              width: 200,
+              render: (_v: unknown, record: ClientRecord) => record.ownerEmail || record.email,
+            },
+          ]),
       {
-        title: t('pages.clients.client'),
+        title: t(grouped ? 'pages.clients.personOrDevice' : 'pages.clients.device'),
         key: 'email',
         width: 220,
         render: (_v, record) => (
-          <div className="email-cell">
-            <span className="email">{record.email}</span>
+          <div className={grouped && record.deviceName ? 'email-cell is-device' : 'email-cell'}>
+            <span className="email">{record.deviceName || (grouped ? record.email : '—')}</span>
             {record.subId && (
               <span className="sub" title={record.subId}>
                 {record.subId}
@@ -1132,34 +1011,6 @@ export default function ClientsPage() {
             <ClientCardComment comment={record.comment} className="sub" />
           </div>
         ),
-      },
-      {
-        title: t('pages.clients.group'),
-        key: 'group',
-        width: 130,
-        hidden: allGroups.length === 0,
-        render: (_v, record) => {
-          if (!record.group) return <Typography.Text type="secondary">—</Typography.Text>;
-          const isActive = filters.groups.includes(record.group);
-          const filterByGroup = () => {
-            if (!isActive) setFilters({ ...filters, groups: [...filters.groups, record.group!] });
-          };
-          return (
-            <Tag
-              color="geekblue"
-              style={{ margin: 0, cursor: 'pointer', opacity: isActive ? 0.6 : 1 }}
-              role="button"
-              tabIndex={0}
-              onClick={(e) => {
-                e.stopPropagation();
-                filterByGroup();
-              }}
-              onKeyDown={activateOnKey(filterByGroup)}
-            >
-              {record.group}
-            </Tag>
-          );
-        },
       },
       {
         title: t('pages.clients.attachedInbounds'),
@@ -1179,6 +1030,7 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.traffic'),
         key: 'traffic',
+        align: 'right',
         width: 300,
         render: (_v, record) => (
           <ClientTrafficCell
@@ -1194,7 +1046,7 @@ export default function ClientsPage() {
         title: t('pages.clients.speed'),
         key: 'speed',
         width: SPEED_COLUMN_WIDTH,
-        align: 'center',
+        align: 'right',
         render: (_v, record) => {
           const speed = clientSpeed[record.email];
           if (!isActiveSpeed(speed)) {
@@ -1210,12 +1062,14 @@ export default function ClientsPage() {
       {
         title: t('pages.clients.remaining'),
         key: 'remaining',
+        align: 'right',
         width: 130,
         render: (_v, record) => <Tag color={remainingColor(record)}>{remainingLabel(record)}</Tag>,
       },
       {
         title: t('pages.clients.duration'),
         key: 'expiryTime',
+        align: 'right',
         width: 130,
         render: (_v, record) => (
           <Tooltip title={expiryLabel(record)}>
@@ -1234,12 +1088,28 @@ export default function ClientsPage() {
       isOnline,
       inboundsById,
       filters,
-      allGroups,
-      datepicker,
       trafficDiff,
       clientSpeed,
+      grouped,
     ],
   );
+
+  // A person line leaves the columns before the name empty and spans the rest.
+  const tableColumns = useMemo<ColumnsType<ClientRow>>(() => {
+    const nameAt = columns.findIndex((c) => c.key === 'email');
+    return columns.map((column, index) => ({
+      ...column,
+      onCell: (row: ClientRow) => {
+        if (!row.personRow || index < nameAt) return {};
+        return { colSpan: index === nameAt ? columns.length - nameAt : 0 };
+      },
+      render: (value: unknown, row: ClientRow, rowIndex: number) => {
+        if (row.personRow) return index === nameAt ? personLine(row.personRow) : null;
+        return (column as ColumnType<ClientRecord>).render?.(value, row, rowIndex);
+      },
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columns]);
 
   const tablePagination = {
     current: currentPage,
@@ -1251,9 +1121,18 @@ export default function ClientsPage() {
     showTotal: (n: number) => `${n}`,
   };
 
+  function onPageChange(page: number, size: number) {
+    setCurrentPage(page);
+    if (size !== tablePageSize) setPageSizeChoice(size);
+  }
+
   const rowSelection = {
     selectedRowKeys,
+    preserveSelectedRowKeys: true,
     onChange: (keys: React.Key[]) => setSelectedRowKeys(keys as string[]),
+    getCheckboxProps: (row: ClientRow) => ({ disabled: !!row.personRow }),
+    renderCell: (_checked: boolean, row: ClientRow, _index: number, checkbox: ReactNode) =>
+      row.personRow ? null : checkbox,
   };
 
   function toggleSelect(email: string, checked: boolean) {
@@ -1266,13 +1145,17 @@ export default function ClientsPage() {
   }
 
   function selectAll(checked: boolean) {
-    setSelectedRowKeys(checked ? filteredClients.map((c) => c.email) : []);
+    const onPage = filteredClients.map((c) => c.email);
+    setSelectedRowKeys((prev) =>
+      checked
+        ? Array.from(new Set([...prev, ...onPage]))
+        : prev.filter((email) => !onPage.includes(email)),
+    );
   }
 
-  const allSelected =
-    filteredClients.length > 0 && selectedRowKeys.length === filteredClients.length;
-  const someSelected =
-    selectedRowKeys.length > 0 && selectedRowKeys.length < filteredClients.length;
+  const selectedOnPage = filteredClients.filter((c) => selectedRowKeys.includes(c.email)).length;
+  const allSelected = filteredClients.length > 0 && selectedOnPage === filteredClients.length;
+  const someSelected = selectedOnPage > 0 && !allSelected;
 
   const isOnlyBucket = (bucket: string) =>
     filters.buckets.length === 1 && filters.buckets[0] === bucket;
@@ -1304,19 +1187,14 @@ export default function ClientsPage() {
 
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
-            <Spin
-              spinning={!fetched || !hostsFetched}
-              delay={200}
-              description={t('loading')}
-              size="large"
-            >
-              {!fetched || !hostsFetched ? (
+            <Spin spinning={!fetched} delay={200} description={t('loading')} size="large">
+              {!fetched ? (
                 <div className="loading-spacer" />
-              ) : fetchError || hostsError ? (
+              ) : fetchError ? (
                 <Result
                   status="error"
                   title={t('somethingWentWrong')}
-                  subTitle={fetchError || hostsError}
+                  subTitle={fetchError}
                   extra={
                     <Button type="primary" loading={refreshing} onClick={onRefreshClick}>
                       {t('refresh')}
@@ -1326,9 +1204,12 @@ export default function ClientsPage() {
               ) : (
                 <Row gutter={[isMobile ? 8 : 16, isMobile ? 8 : 12]}>
                   <Col span={24}>
+                    <PageHeader title={t('menu.clients')} />
+                  </Col>
+                  <Col span={24}>
                     <Card size="small" hoverable className="summary-card">
                       <Row gutter={[16, 12]}>
-                        <Col xs={12} sm={8} md={4}>
+                        <Col xs={24} sm={8}>
                           <SummaryStat
                             title={t('clients')}
                             value={summary.total}
@@ -1336,7 +1217,7 @@ export default function ClientsPage() {
                             onSelect={() => selectBucket(null)}
                           />
                         </Col>
-                        <Col xs={12} sm={8} md={4}>
+                        <Col xs={24} sm={8}>
                           <SummaryStat
                             title={t('online')}
                             value={summary.onlineCount}
@@ -1346,27 +1227,7 @@ export default function ClientsPage() {
                             onSelect={() => selectBucket('online')}
                           />
                         </Col>
-                        <Col xs={12} sm={8} md={4}>
-                          <SummaryStat
-                            title={t('depleted')}
-                            value={summary.depletedCount}
-                            emails={summary.depleted}
-                            prefix={<span className="dot dot-red" />}
-                            selected={isOnlyBucket('depleted')}
-                            onSelect={() => selectBucket('depleted')}
-                          />
-                        </Col>
-                        <Col xs={12} sm={8} md={4}>
-                          <SummaryStat
-                            title={t('depletingSoon')}
-                            value={summary.expiringCount}
-                            emails={summary.expiring}
-                            prefix={<span className="dot dot-orange" />}
-                            selected={isOnlyBucket('expiring')}
-                            onSelect={() => selectBucket('expiring')}
-                          />
-                        </Col>
-                        <Col xs={12} sm={8} md={4}>
+                        <Col xs={24} sm={8}>
                           <SummaryStat
                             title={t('disabled')}
                             value={summary.deactiveCount}
@@ -1374,15 +1235,6 @@ export default function ClientsPage() {
                             prefix={<span className="dot dot-gray" />}
                             selected={isOnlyBucket('deactive')}
                             onSelect={() => selectBucket('deactive')}
-                          />
-                        </Col>
-                        <Col xs={12} sm={8} md={4}>
-                          <SummaryStat
-                            title={t('subscription.active')}
-                            value={summary.active}
-                            prefix={<span className="dot dot-green" />}
-                            selected={isOnlyBucket('active')}
-                            onSelect={() => selectBucket('active')}
                           />
                         </Col>
                       </Row>
@@ -1400,9 +1252,9 @@ export default function ClientsPage() {
                               type="primary"
                               icon={<PlusOutlined aria-hidden />}
                               onClick={onAdd}
-                              aria-label={t('pages.clients.addClients')}
+                              aria-label={t('pages.clients.addPerson')}
                             >
-                              {!isMobile && t('pages.clients.addClients')}
+                              {!isMobile && t('pages.clients.addPerson')}
                             </Button>
                           ) : (
                             <Tag
@@ -1434,19 +1286,6 @@ export default function ClientsPage() {
                                         danger: true,
                                         onClick: () => setBulkDetachOpen(true),
                                       },
-                                      {
-                                        key: 'addToGroup',
-                                        icon: <TagsOutlined aria-hidden />,
-                                        label: t('pages.clients.addToGroup'),
-                                        onClick: () => setBulkGroupOpen(true),
-                                      },
-                                      {
-                                        key: 'ungroup',
-                                        icon: <UngroupIcon />,
-                                        label: t('pages.clients.ungroup'),
-                                        danger: true,
-                                        onClick: onBulkUngroup,
-                                      },
                                       { type: 'divider' as const },
                                       {
                                         key: 'enable',
@@ -1466,12 +1305,6 @@ export default function ClientsPage() {
                                         icon: <ClockCircleOutlined aria-hidden />,
                                         label: t('pages.clients.adjust'),
                                         onClick: () => setBulkAdjustOpen(true),
-                                      },
-                                      {
-                                        key: 'subLinks',
-                                        icon: <LinkOutlined aria-hidden />,
-                                        label: t('pages.clients.subLinks'),
-                                        onClick: () => setSubLinksOpen(true),
                                       },
                                     ]
                                   : [
@@ -1521,6 +1354,70 @@ export default function ClientsPage() {
                               {!isMobile && t('more')}
                             </Button>
                           </Dropdown>
+                          <Button
+                            icon={<ApiOutlined aria-hidden />}
+                            size={isMobile ? 'small' : 'middle'}
+                            type={isOnlyBucket('online') ? 'primary' : 'default'}
+                            aria-pressed={isOnlyBucket('online')}
+                            aria-label={t('pages.clients.connectedOnly')}
+                            onClick={() => selectBucket('online')}
+                          >
+                            {!isMobile && t('pages.clients.connectedOnly')}
+                          </Button>
+                          <Input
+                            value={searchKey}
+                            onChange={(e) => setSearchKey(e.target.value)}
+                            placeholder={t('pages.clients.searchPlaceholder')}
+                            allowClear
+                            prefix={<SearchOutlined aria-hidden />}
+                            size={isMobile ? 'small' : 'middle'}
+                            style={{ maxWidth: 320 }}
+                            aria-label={t('search')}
+                          />
+                          {showFilterTools && (
+                            <>
+                              <Badge count={activeCount} size="small" offset={[-4, 4]}>
+                                <Button
+                                  icon={<FilterOutlined aria-hidden />}
+                                  size={isMobile ? 'small' : 'middle'}
+                                  onClick={() => setFilterDrawerOpen(true)}
+                                  type={activeCount > 0 ? 'primary' : 'default'}
+                                  aria-label={t('filter')}
+                                >
+                                  {!isMobile && t('filter')}
+                                </Button>
+                              </Badge>
+                              <Select
+                                value={sortValueFor(sortColumn, sortOrder)}
+                                aria-label={t('sort')}
+                                size={isMobile ? 'small' : 'middle'}
+                                suffix={<SortAscendingOutlined aria-hidden />}
+                                style={{ minWidth: isMobile ? 130 : 200 }}
+                                onChange={(value) => {
+                                  const opt = SORT_OPTIONS.find((o) => o.value === value);
+                                  setSortColumn(opt?.column ?? null);
+                                  setSortOrder(opt?.order ?? null);
+                                }}
+                                options={SORT_OPTIONS.map((o) => ({
+                                  value: o.value,
+                                  label: t(o.labelKey),
+                                }))}
+                              />
+                            </>
+                          )}
+                          {activeCount > 0 && (
+                            <Button
+                              size={isMobile ? 'small' : 'middle'}
+                              onClick={() => setFilters(emptyFilters())}
+                            >
+                              {t('pages.clients.clearAllFilters')}
+                            </Button>
+                          )}
+                          {(activeCount > 0 || debouncedSearch.trim().length > 0) && (
+                            <span className="filter-count">
+                              {t('pages.clients.showingCount', { shown: filtered, total })}
+                            </span>
+                          )}
                           {selectedRowKeys.length > 0 && (
                             <Button
                               danger
@@ -1535,59 +1432,6 @@ export default function ClientsPage() {
                         </div>
                       }
                     >
-                      <div className={isMobile ? 'filter-bar mobile' : 'filter-bar'}>
-                        <Input
-                          value={searchKey}
-                          onChange={(e) => setSearchKey(e.target.value)}
-                          placeholder={t('pages.clients.searchPlaceholder')}
-                          allowClear
-                          prefix={<SearchOutlined aria-hidden />}
-                          size={isMobile ? 'small' : 'middle'}
-                          style={{ maxWidth: 320 }}
-                          aria-label={t('search')}
-                        />
-                        <Badge count={activeCount} size="small" offset={[-4, 4]}>
-                          <Button
-                            icon={<FilterOutlined aria-hidden />}
-                            size={isMobile ? 'small' : 'middle'}
-                            onClick={() => setFilterDrawerOpen(true)}
-                            type={activeCount > 0 ? 'primary' : 'default'}
-                            aria-label={t('filter')}
-                          >
-                            {!isMobile && t('filter')}
-                          </Button>
-                        </Badge>
-                        <Select
-                          value={sortValueFor(sortColumn, sortOrder)}
-                          aria-label={t('sort')}
-                          size={isMobile ? 'small' : 'middle'}
-                          suffix={<SortAscendingOutlined aria-hidden />}
-                          style={{ minWidth: isMobile ? 130 : 200 }}
-                          onChange={(value) => {
-                            const opt = SORT_OPTIONS.find((o) => o.value === value);
-                            setSortColumn(opt?.column ?? null);
-                            setSortOrder(opt?.order ?? null);
-                          }}
-                          options={SORT_OPTIONS.map((o) => ({
-                            value: o.value,
-                            label: t(o.labelKey),
-                          }))}
-                        />
-                        {activeCount > 0 && (
-                          <Button
-                            size={isMobile ? 'small' : 'middle'}
-                            onClick={() => setFilters(emptyFilters())}
-                          >
-                            {t('pages.clients.clearAllFilters')}
-                          </Button>
-                        )}
-                        {(activeCount > 0 || debouncedSearch.trim().length > 0) && (
-                          <span className="filter-count">
-                            {t('pages.clients.showingCount', { shown: filtered, total })}
-                          </span>
-                        )}
-                      </div>
-
                       {activeCount > 0 && (
                         <div className="filter-chips">
                           {filters.buckets.map((b) => (
@@ -1634,21 +1478,6 @@ export default function ClientsPage() {
                               {inboundLabel(id)}
                             </Tag>
                           ))}
-                          {filters.groups.map((g) => (
-                            <Tag
-                              key={`g-${g}`}
-                              closable
-                              color="geekblue"
-                              onClose={() =>
-                                setFilters({
-                                  ...filters,
-                                  groups: filters.groups.filter((x) => x !== g),
-                                })
-                              }
-                            >
-                              {t('pages.clients.group')}: {g}
-                            </Tag>
-                          ))}
                           {(filters.expiryFrom || filters.expiryTo) && (
                             <Tag
                               closable
@@ -1656,13 +1485,9 @@ export default function ClientsPage() {
                               onClose={() => clearOneFilter('expiryFrom')}
                             >
                               {t('pages.clients.expiryTime')}:{' '}
-                              {filters.expiryFrom
-                                ? IntlUtil.formatDate(filters.expiryFrom, datepicker)
-                                : '…'}
+                              {filters.expiryFrom ? IntlUtil.formatDate(filters.expiryFrom) : '…'}
                               {' → '}
-                              {filters.expiryTo
-                                ? IntlUtil.formatDate(filters.expiryTo, datepicker)
-                                : '…'}
+                              {filters.expiryTo ? IntlUtil.formatDate(filters.expiryTo) : '…'}
                             </Tag>
                           )}
                           {(filters.usageFromGB || filters.usageToGB) && (
@@ -1681,14 +1506,6 @@ export default function ClientsPage() {
                               {filters.autoRenew === 'on' ? t('enabled') : t('disabled')}
                             </Tag>
                           )}
-                          {filters.hasTgId && (
-                            <Tag closable onClose={() => clearOneFilter('hasTgId')}>
-                              {t('pages.clients.telegramId')}:{' '}
-                              {filters.hasTgId === 'yes'
-                                ? t('pages.clients.has')
-                                : t('pages.clients.hasNot')}
-                            </Tag>
-                          )}
                           {filters.hasComment && (
                             <Tag closable onClose={() => clearOneFilter('hasComment')}>
                               {t('pages.clients.comment')}:{' '}
@@ -1701,28 +1518,37 @@ export default function ClientsPage() {
                       )}
 
                       {!isMobile ? (
-                        <Table<ClientRecord>
-                          columns={columns}
-                          dataSource={sortedClients}
-                          loading={transitioning}
-                          rowKey="email"
-                          rowSelection={rowSelection}
-                          pagination={tablePagination}
-                          size="small"
-                          scroll={{ x: 1200 }}
-                          onChange={onTableChange}
-                          locale={{
-                            emptyText: (
-                              <div className="clients-empty">
-                                <TeamOutlined
-                                  aria-hidden
-                                  style={{ fontSize: 32, marginBottom: 8 }}
-                                />
-                                <div>{t('noData')}</div>
-                              </div>
-                            ),
-                          }}
-                        />
+                        <>
+                          <Table<ClientRow>
+                            columns={tableColumns}
+                            dataSource={rows}
+                            loading={transitioning}
+                            rowKey="email"
+                            rowSelection={rowSelection}
+                            // Person lines add rows, so the table must not cut the page itself.
+                            pagination={false}
+                            size="small"
+                            scroll={{ x: 1200 }}
+                            locale={{
+                              emptyText: (
+                                <div className="clients-empty">
+                                  <TeamOutlined
+                                    aria-hidden
+                                    style={{ fontSize: 32, marginBottom: 8 }}
+                                  />
+                                  <div>{t('noData')}</div>
+                                </div>
+                              ),
+                            }}
+                          />
+                          <Pagination
+                            className="table-pagination"
+                            size="small"
+                            align="end"
+                            {...tablePagination}
+                            onChange={onPageChange}
+                          />
+                        </>
                       ) : (
                         <Spin spinning={transitioning}>
                           <div className="client-cards">
@@ -1757,14 +1583,13 @@ export default function ClientsPage() {
                                   hideOnSinglePage={filtered <= tablePageSize}
                                   size="small"
                                   showTotal={(n) => `${n}`}
-                                  onChange={(p, s) => {
-                                    setCurrentPage(p);
-                                    if (s && s !== tablePageSize) setPageSizeChoice(s);
-                                  }}
+                                  onChange={onPageChange}
                                 />
                               </div>
                             )}
-                            {filteredClients.map((row) => {
+                            {rows.map((row) => {
+                              if (row.personRow)
+                                return <div key={row.email}>{personLine(row.personRow)}</div>;
                               const bucket = clientBucket(row);
                               return (
                                 <div
@@ -1781,7 +1606,7 @@ export default function ClientsPage() {
                                     ) : (
                                       <Badge status={bucketBadgeStatus(bucket)} />
                                     )}
-                                    <span className="tag-name">{row.email}</span>
+                                    <span className="tag-name">{row.deviceName || row.email}</span>
                                     {bucket === 'depleted' && (
                                       <Tag color="red" className="status-tag">
                                         {t('depleted')}
@@ -1807,7 +1632,7 @@ export default function ClientsPage() {
                                         checked={!!row.enable}
                                         size="small"
                                         loading={togglingEmail === row.email}
-                                        aria-label={t('pages.clients.enabled')}
+                                        aria-label={t('enabled')}
                                         onChange={(next) => onToggleEnable(row, next)}
                                       />
                                       <Dropdown
@@ -1867,6 +1692,9 @@ export default function ClientsPage() {
                                       </Dropdown>
                                     </div>
                                   </div>
+                                  {!grouped && row.deviceName && (
+                                    <div className="person-note">{row.ownerEmail}</div>
+                                  )}
                                   <ClientCardComment comment={row.comment} />
                                   <ClientTrafficCell
                                     compact
@@ -1905,11 +1733,7 @@ export default function ClientsPage() {
             mode={formMode}
             client={editingClient}
             attachedIds={editingAttachedIds}
-            attachedExternalLinks={editingExternalLinks}
-            tunnelAllowedIPs={editingTunnelAllowedIPs}
             inbounds={inbounds}
-            tgBotEnable={tgBotEnable}
-            groups={allGroups}
             save={onSave}
             resetTraffic={resetTraffic}
             onOpenChange={setFormOpen}
@@ -1920,29 +1744,17 @@ export default function ClientsPage() {
             open={infoOpen}
             client={infoClient}
             inboundsById={inboundsById}
-            tunnelAllowedIPs={viewingTunnelAllowedIPs}
             isOnline={infoClient ? isOnline(infoClient.email) : false}
-            subSettings={subSettings}
-            hosts={hosts}
             onOpenChange={setInfoOpen}
           />
         </LazyMount>
         <LazyMount when={qrOpen}>
-          <ClientQrModal
-            open={qrOpen}
-            client={qrClient}
-            inboundsById={inboundsById}
-            tunnelAllowedIPs={viewingTunnelAllowedIPs}
-            subSettings={subSettings}
-            hosts={hosts}
-            onOpenChange={setQrOpen}
-          />
+          <ClientQrModal open={qrOpen} client={qrClient} onOpenChange={setQrOpen} />
         </LazyMount>
         <LazyMount when={bulkAddOpen}>
           <ClientBulkAddModal
             open={bulkAddOpen}
             inbounds={inbounds}
-            groups={allGroups}
             onOpenChange={setBulkAddOpen}
             onSaved={() => setBulkAddOpen(false)}
           />
@@ -1952,43 +1764,11 @@ export default function ClientsPage() {
             open={bulkAdjustOpen}
             count={selectedRowKeys.length}
             onOpenChange={setBulkAdjustOpen}
-            onSubmit={async (addDays, addBytes, flow, limitHwid, adTag) => {
-              const msg = await bulkAdjust(
-                [...selectedRowKeys],
-                addDays,
-                addBytes,
-                flow,
-                limitHwid,
-                adTag,
-              );
+            onSubmit={async (addDays, addBytes, flow) => {
+              const msg = await bulkAdjust([...selectedRowKeys], addDays, addBytes, flow);
               if (msg?.success) {
                 setSelectedRowKeys([]);
                 return msg.obj ?? { adjusted: 0 };
-              }
-              return null;
-            }}
-          />
-        </LazyMount>
-        <LazyMount when={subLinksOpen}>
-          <SubLinksModal
-            open={subLinksOpen}
-            emails={selectedRowKeys}
-            clients={clients}
-            subSettings={subSettings}
-            onOpenChange={setSubLinksOpen}
-          />
-        </LazyMount>
-        <LazyMount when={bulkGroupOpen}>
-          <BulkAddToGroupModal
-            open={bulkGroupOpen}
-            count={selectedRowKeys.length}
-            groups={allGroups}
-            onOpenChange={setBulkGroupOpen}
-            onSubmit={async (group) => {
-              const msg = await bulkAddToGroup([...selectedRowKeys], group);
-              if (msg?.success) {
-                setSelectedRowKeys([]);
-                return (msg.obj as { affected?: number } | undefined) ?? { affected: 0 };
               }
               return null;
             }}
@@ -2034,8 +1814,6 @@ export default function ClientsPage() {
             onChange={setFilters}
             inbounds={inbounds}
             protocols={protocolOptions}
-            groups={groupOptions}
-            nodes={nodes}
           />
         </LazyMount>
         <LazyMount when={textOpen}>

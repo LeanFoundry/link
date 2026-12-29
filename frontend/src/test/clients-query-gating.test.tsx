@@ -17,7 +17,6 @@ const emptyPage = {
   filtered: 0,
   page: 1,
   pageSize: 25,
-  groups: [],
   summary: {
     total: 0,
     active: 0,
@@ -32,7 +31,7 @@ const emptyPage = {
   },
 };
 
-function mockPanel(defaults: Record<string, unknown>) {
+function mockPanel() {
   const pagedUrls: string[] = [];
   vi.spyOn(HttpUtil, 'get').mockImplementation(async (url: string) => {
     if (url.includes('/clients/list/paged')) {
@@ -43,7 +42,7 @@ function mockPanel(defaults: Record<string, unknown>) {
     return new Msg(true, '', null);
   });
   vi.spyOn(HttpUtil, 'post').mockImplementation(async (url: string) => {
-    if (url.includes('/setting/defaultSettings')) return new Msg(true, '', defaults);
+    if (url.includes('/setting/defaultSettings')) return new Msg(true, '', {});
     if (url.includes('/clients/onlines')) return new Msg(true, '', []);
     return new Msg(true, '', null);
   });
@@ -58,23 +57,11 @@ function wrapperFor() {
 }
 
 describe('useClients query gating', () => {
-  it.each([
-    ['missing', {}, false],
-    ['false', { happLinkEnable: false }, false],
-    ['true', { happLinkEnable: true }, true],
-  ])('maps a %s Happ gate to a fail-closed client setting', async (_name, defaults, want) => {
-    mockPanel(defaults);
-    const { result } = renderHook(() => useClients(), { wrapper: wrapperFor() });
-
-    await waitFor(() => expect(result.current.settingsReady).toBe(true));
-    expect(result.current.subSettings.happLinkEnable).toBe(want);
-  });
-
   it('does not fetch the list until the page supplies a query', async () => {
-    const pagedUrls = mockPanel({ pageSize: 25 });
+    const pagedUrls = mockPanel();
     const { result } = renderHook(() => useClients(), { wrapper: wrapperFor() });
 
-    await waitFor(() => expect(result.current.settingsReady).toBe(true));
+    await act(async () => {});
     // The page has not called setQuery yet, so nothing should have gone out —
     // this is what used to cost a thrown-away round trip on every page load.
     expect(pagedUrls).toEqual([]);
@@ -82,10 +69,9 @@ describe('useClients query gating', () => {
   });
 
   it('issues exactly one request for a page load that settles on one query', async () => {
-    const pagedUrls = mockPanel({ pageSize: 50 });
+    const pagedUrls = mockPanel();
     const { result } = renderHook(() => useClients(), { wrapper: wrapperFor() });
 
-    await waitFor(() => expect(result.current.settingsReady).toBe(true));
     act(() => {
       result.current.setQuery({ page: 1, pageSize: 50, sort: 'createdAt', order: 'ascend' });
     });
@@ -96,45 +82,23 @@ describe('useClients query gating', () => {
     expect(pagedUrls[0]).toContain('sort=createdAt');
   });
 
-  it('fetches as soon as a query arrives, without waiting for the settings', async () => {
-    // The page remembers the previous visit's page size in localStorage, so on a
-    // return visit it can supply a query on the first render. The hook must not
-    // hold that back behind /setting/defaultSettings, or the two round trips
-    // serialise and the list lands ~160ms later than it needs to.
-    const pagedUrls = mockPanel({ pageSize: 25 });
-    const { result } = renderHook(() => useClients(), { wrapper: wrapperFor() });
-
-    act(() => {
-      result.current.setQuery({ page: 1, pageSize: 25, sort: 'createdAt', order: 'ascend' });
-    });
-    await waitFor(() => expect(pagedUrls).toHaveLength(1));
-  });
-
-  it('reports settingsReady even when the settings request fails, so the page can still render', async () => {
-    vi.spyOn(HttpUtil, 'get').mockImplementation(
-      async (url: string) => new Msg(true, '', url.includes('/inbounds/options') ? [] : emptyPage),
-    );
-    vi.spyOn(HttpUtil, 'post').mockResolvedValue(new Msg(false, 'boom', null));
-    const { result } = renderHook(() => useClients(), { wrapper: wrapperFor() });
-
-    await waitFor(() => expect(result.current.settingsReady).toBe(true));
-  });
-
   it('skips the list, options and onlines queries for mutation-only callers', async () => {
-    const pagedUrls = mockPanel({ pageSize: 25 });
+    const pagedUrls = mockPanel();
     const postSpy = vi.mocked(HttpUtil.post);
     const { result } = renderHook(() => useClients({ list: false }), { wrapper: wrapperFor() });
 
-    await waitFor(() => expect(result.current.settingsReady).toBe(true));
     act(() => {
       result.current.setQuery({ page: 1, pageSize: 25, sort: 'createdAt', order: 'ascend' });
     });
 
-    await waitFor(() => expect(result.current.settingsReady).toBe(true));
+    await waitFor(() =>
+      expect(
+        postSpy.mock.calls.some((c) => String(c[0]).includes('/setting/defaultSettings')),
+      ).toBe(true),
+    );
     expect(pagedUrls).toEqual([]);
-    // subSettings still needs defaultSettings; onlines must not be polled.
+    // The defaults feed the expiry thresholds; onlines must not be polled.
     const posted = postSpy.mock.calls.map((c) => String(c[0]));
-    expect(posted.some((u) => u.includes('/setting/defaultSettings'))).toBe(true);
     expect(posted.some((u) => u.includes('/clients/onlines'))).toBe(false);
     expect(vi.mocked(HttpUtil.get).mock.calls.map((c) => String(c[0]))).toEqual([]);
   });

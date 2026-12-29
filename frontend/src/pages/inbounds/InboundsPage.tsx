@@ -1,5 +1,6 @@
-import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 import {
   Button,
   Card,
@@ -15,32 +16,18 @@ import {
 } from 'antd';
 
 import { setMessageInstance } from '@/utils/messageBus';
-import {
-  ArrowUpOutlined,
-  ArrowDownOutlined,
-  PieChartOutlined,
-  BarsOutlined,
-} from '@ant-design/icons';
+import { PieChartOutlined } from '@ant-design/icons';
 
 import { HttpUtil, SizeFormatter, RandomUtil } from '@/utils';
 import { buildClonePayload } from '@/lib/xray/inbound-clone';
-import { NODE_ELIGIBLE_PROTOCOLS } from '@/lib/xray/node-protocols';
-import {
-  genAmneziaWGLinks,
-  genInboundLinks,
-  genWireguardLinks,
-  preferPublicHost,
-} from '@/lib/xray/inbound-link';
+import { genInboundLinks } from '@/lib/xray/inbound-link';
 import { inboundFromDb } from '@/lib/xray/inbound-from-db';
-import { Protocols } from '@/schemas/primitives';
 import { coerceInboundJsonField, type DBInbound } from '@/models/dbinbound';
 import { useTheme } from '@/hooks/useTheme';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useWebSocket } from '@/hooks/useWebSocket';
-import { useNodesQuery } from '@/api/queries/useNodesQuery';
-import { useHostsQuery } from '@/api/queries/useHostsQuery';
-import { withHostEndpoints } from '@/lib/hosts/host-link';
 import AppSidebar from '@/layouts/AppSidebar';
+import { PageHeader } from '@/components/ui';
 const TextModal = lazy(() => import('@/components/feedback/TextModal'));
 import type { TextModalTab } from '@/components/feedback/TextModal';
 const PromptModal = lazy(() => import('@/components/feedback/PromptModal'));
@@ -49,18 +36,15 @@ import { useInbounds } from './useInbounds';
 import { InboundList } from './list';
 import { LazyMount } from '@/components/utility';
 const InboundFormModal = lazy(() => import('./form/InboundFormModal'));
-const CloneInboundModal = lazy(() => import('./CloneInboundModal'));
 const InboundInfoModal = lazy(() => import('./info/InboundInfoModal'));
 const AttachClientsModal = lazy(() => import('./clients/AttachClientsModal'));
 const AttachExistingClientsModal = lazy(() => import('./clients/AttachExistingClientsModal'));
 const DetachClientsModal = lazy(() => import('./clients/DetachClientsModal'));
-const AddClientsToGroupModal = lazy(() => import('./clients/AddClientsToGroupModal'));
 
 type RowAction =
   | 'edit'
   | 'showInfo'
   | 'export'
-  | 'subs'
   | 'clipboard'
   | 'delete'
   | 'resetTraffic'
@@ -68,19 +52,19 @@ type RowAction =
   | 'attachClients'
   | 'attachExisting'
   | 'detachClients'
-  | 'addToGroup'
-  | 'clone';
+  | 'clone'
+  | 'connections';
 
-type GeneralAction = 'import' | 'export' | 'subs' | 'resetInbounds';
+type GeneralAction = 'import' | 'export' | 'resetInbounds';
 
 interface ClientMatchTarget {
   id?: string;
   email?: string;
-  password?: string;
 }
 
 export default function InboundsPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { isDark, isUltra, antdThemeConfig } = useTheme();
   const { isMobile } = useMediaQuery();
 
@@ -95,9 +79,6 @@ export default function InboundsPage() {
     totals,
     expireDiff,
     trafficDiff,
-    pageSize,
-    subSettings,
-    tgBotEnable,
     ipLimitEnable,
     refresh,
     hydrateInbound,
@@ -110,47 +91,6 @@ export default function InboundsPage() {
   useEffect(() => {
     setMessageInstance(messageApi);
   }, [messageApi]);
-
-  const { nodes: nodesList, fetched: nodesFetched } = useNodesQuery();
-  // MTProto share links are generated from this list, so an empty one must mean
-  // "no hosts" and not "not loaded yet" — the gate below waits for it.
-  const {
-    hosts,
-    fetched: hostsFetched,
-    fetchError: hostsFetchError,
-    refetch: refetchHosts,
-  } = useHostsQuery();
-  // A background refetch that fails while rows are still cached is not fatal.
-  const hostsError = hosts.length > 0 ? '' : hostsFetchError;
-  const nodesById = useMemo(() => {
-    const map = new Map<number, ReturnType<typeof useNodesQuery>['nodes'][number]>();
-    for (const n of nodesList || []) map.set(n.id, n);
-    return map;
-  }, [nodesList]);
-
-  const hasActiveNode = useMemo(
-    () => (nodesList || []).some((n) => n.enable && n.status === 'online'),
-    [nodesList],
-  );
-  const hasNodeAttachedInbound = useMemo(
-    () => (dbInbounds || []).some((ib) => ib?.nodeId != null),
-    [dbInbounds],
-  );
-  const showNodeInfo = hasNodeAttachedInbound || hasActiveNode;
-
-  // Ports already bound per clone target (0 = local panel, matching the
-  // clients page node-filter sentinel), for the clone dialog's client-side
-  // conflict pre-check.
-  const clonePortsInUse = useMemo(() => {
-    const map = new Map<number, Set<number>>();
-    for (const ib of dbInbounds || []) {
-      const key = ib.nodeId ?? 0;
-      const ports = map.get(key) ?? new Set<number>();
-      ports.add(ib.port);
-      map.set(key, ports);
-    }
-    return map;
-  }, [dbInbounds]);
 
   useWebSocket({
     traffic: applyTrafficEvent,
@@ -172,12 +112,6 @@ export default function InboundsPage() {
   const [detachOpen, setDetachOpen] = useState(false);
   const [detachSource, setDetachSource] = useState<DBInbound | null>(null);
 
-  const [groupOpen, setGroupOpen] = useState(false);
-  const [groupSource, setGroupSource] = useState<DBInbound | null>(null);
-
-  const [cloneOpen, setCloneOpen] = useState(false);
-  const [cloneSource, setCloneSource] = useState<DBInbound | null>(null);
-
   const [textOpen, setTextOpen] = useState(false);
   const [textTitle, setTextTitle] = useState('');
   const [textContent, setTextContent] = useState('');
@@ -195,19 +129,6 @@ export default function InboundsPage() {
   const [promptHandler, setPromptHandler] = useState<
     ((value: string) => Promise<boolean | void> | boolean | void) | null
   >(null);
-
-  const hostOverrideFor = useCallback(
-    (dbInbound: DBInbound | null) => {
-      if (!dbInbound || dbInbound.nodeId == null) return '';
-      return nodesById.get(dbInbound.nodeId)?.address || '';
-    },
-    [nodesById],
-  );
-
-  const infoNodeAddress = useMemo(
-    () => hostOverrideFor(infoDbInbound),
-    [infoDbInbound, hostOverrideFor],
-  );
 
   const openText = useCallback(
     (opts: {
@@ -294,7 +215,7 @@ export default function InboundsPage() {
       if (!dbInbound?.listen?.startsWith?.('@')) return dbInbound;
       for (const candidate of dbInbounds) {
         if (candidate.id === dbInbound.id) continue;
-        if (!['trojan', 'vless'].includes(candidate.protocol)) continue;
+        if (candidate.protocol !== 'vless') continue;
         const candStream = coerceInboundJsonField(candidate.streamSettings) as { network?: string };
         if (candStream.network !== 'tcp') continue;
         const candSettings = coerceInboundJsonField(candidate.settings) as {
@@ -317,14 +238,7 @@ export default function InboundsPage() {
     const clients = settings.clients || [];
     const idx = clients.findIndex((c) => {
       if (!c) return false;
-      switch (dbInbound.protocol) {
-        case 'trojan':
-        case 'shadowsocks':
-        case 'masque':
-          return c.password === client.password && c.email === client.email;
-        default:
-          return c.id === client.id && c.email === client.email;
-      }
+      return c.id === client.id && c.email === client.email;
     });
     return idx >= 0 ? idx : 0;
   }, []);
@@ -332,48 +246,20 @@ export default function InboundsPage() {
   const exportInboundLinks = useCallback(
     (dbInbound: DBInbound) => {
       const projected = checkFallback(dbInbound);
-      const hostOverride = hostOverrideFor(dbInbound);
-      const fallbackHostname = preferPublicHost(window.location.hostname, subSettings.publicHost);
+      const fallbackHostname = window.location.hostname;
       const genInput = {
-        inbound: withHostEndpoints(
-          inboundFromDb(projected),
-          dbInbound.id,
-          hosts,
-          hostOverride,
-          fallbackHostname,
-        ),
+        inbound: inboundFromDb(projected),
         remark: projected.remark,
-        hostOverride,
         fallbackHostname,
       };
       const content = genInboundLinks(genInput);
-      const tabs: TextModalTab[] | undefined = projected.isWireguard
-        ? [
-            { key: 'config', label: t('pages.clients.config'), content },
-            {
-              key: 'links',
-              label: t('pages.clients.tabLinks'),
-              content: genWireguardLinks(genInput),
-            },
-          ]
-        : projected.protocol === Protocols.AMNEZIAWG
-          ? [
-              { key: 'config', label: t('pages.clients.config'), content },
-              {
-                key: 'links',
-                label: t('pages.clients.tabLinks'),
-                content: genAmneziaWGLinks(genInput),
-              },
-            ]
-          : undefined;
       openText({
         title: t('pages.inbounds.exportLinksTitle'),
         content,
         fileName: projected.remark || 'inbound',
-        tabs,
       });
     },
-    [checkFallback, hostOverrideFor, hosts, subSettings.publicHost, openText, t],
+    [checkFallback, openText, t],
   );
 
   const exportInboundClipboard = useCallback(
@@ -387,27 +273,6 @@ export default function InboundsPage() {
     [openText, t],
   );
 
-  const exportInboundSubs = useCallback(
-    (dbInbound: DBInbound) => {
-      const settings = coerceInboundJsonField(dbInbound.settings) as {
-        clients?: { subId?: string }[];
-      };
-      const clients = settings.clients || [];
-      const subLinks: string[] = [];
-      for (const c of clients) {
-        if (c.subId && subSettings.subURI) {
-          subLinks.push(subSettings.subURI + c.subId);
-        }
-      }
-      openText({
-        title: t('pages.inbounds.exportSubsTitle'),
-        content: [...new Set(subLinks)].join('\n'),
-        fileName: `${dbInbound.remark || 'inbound'}-Subs`,
-      });
-    },
-    [subSettings, openText, t],
-  );
-
   const exportAllLinks = useCallback(async () => {
     const msg = await HttpUtil.get('/panel/api/inbounds/allLinks');
     const links = msg?.success && Array.isArray(msg.obj) ? (msg.obj as string[]) : [];
@@ -417,27 +282,6 @@ export default function InboundsPage() {
       fileName: t('pages.inbounds.exportAllLinksFileName'),
     });
   }, [openText, t]);
-
-  const exportAllSubs = useCallback(async () => {
-    const hydrated = await Promise.all(
-      dbInbounds.map((ib) => hydrateInbound(ib.id).then((r) => r ?? ib)),
-    );
-    const out: string[] = [];
-    for (const ib of hydrated) {
-      const settings = coerceInboundJsonField(ib.settings) as { clients?: { subId?: string }[] };
-      const clients = settings.clients || [];
-      for (const c of clients) {
-        if (c.subId && subSettings.subURI) {
-          out.push(subSettings.subURI + c.subId);
-        }
-      }
-    }
-    openText({
-      title: t('pages.inbounds.exportAllSubsTitle'),
-      content: [...new Set(out)].join('\r\n'),
-      fileName: t('pages.inbounds.exportAllSubsFileName'),
-    });
-  }, [dbInbounds, hydrateInbound, subSettings, openText, t]);
 
   const importInbound = useCallback(() => {
     openPrompt({
@@ -566,16 +410,6 @@ export default function InboundsPage() {
 
   const confirmClone = useCallback(
     (dbInbound: DBInbound) => {
-      // Node-eligible protocol with at least one deployable node → open the
-      // target picker; anything else keeps the original one-click local clone.
-      if (
-        NODE_ELIGIBLE_PROTOCOLS[dbInbound.protocol] &&
-        (nodesList || []).some((n) => n.enable && n.status === 'online')
-      ) {
-        setCloneSource(dbInbound);
-        setCloneOpen(true);
-        return;
-      }
       modal.confirm({
         title: t('pages.inbounds.cloneConfirmTitle', { remark: dbInbound.remark }),
         content: t('pages.inbounds.cloneConfirmContent'),
@@ -584,13 +418,13 @@ export default function InboundsPage() {
         onOk: async () => {
           const msg = await HttpUtil.post(
             '/panel/api/inbounds/add',
-            buildClonePayload(dbInbound, RandomUtil.randomInteger(10000, 60000), null),
+            buildClonePayload(dbInbound, RandomUtil.randomInteger(10000, 60000)),
           );
           if (msg?.success) await refresh();
         },
       });
     },
-    [modal, nodesList, refresh, t],
+    [modal, refresh, t],
   );
 
   const onGeneralAction = useCallback(
@@ -601,9 +435,6 @@ export default function InboundsPage() {
           break;
         case 'export':
           exportAllLinks();
-          break;
-        case 'subs':
-          exportAllSubs();
           break;
         case 'resetInbounds':
           modal.confirm({
@@ -616,27 +447,23 @@ export default function InboundsPage() {
             },
           });
           break;
-        default:
-          messageApi.info(`General action "${key}" — coming in a later 5f subphase`);
       }
     },
-    [modal, importInbound, exportAllLinks, exportAllSubs, refresh, messageApi, t],
+    [modal, importInbound, exportAllLinks, refresh, t],
   );
 
   const onRowAction = useCallback(
     async ({ key, dbInbound }: { key: RowAction; dbInbound: DBInbound }) => {
-      // Actions that touch per-client secrets (uuid, password, flow, ...) need
+      // Actions that touch per-client secrets (uuid, flow, ...) need
       // the full payload that the slim list view does not ship. Hydrate first
       // and then operate on the rehydrated record.
       const hydratingKeys: RowAction[] = [
         'edit',
         'showInfo',
         'export',
-        'subs',
         'clipboard',
         'clone',
         'attachClients',
-        'addToGroup',
       ];
       let target = dbInbound;
       if (hydratingKeys.includes(key)) {
@@ -654,9 +481,6 @@ export default function InboundsPage() {
           break;
         case 'export':
           exportInboundLinks(target);
-          break;
-        case 'subs':
-          exportInboundSubs(target);
           break;
         case 'clipboard':
           exportInboundClipboard(target);
@@ -682,15 +506,12 @@ export default function InboundsPage() {
           setDetachSource(target);
           setDetachOpen(true);
           break;
-        case 'addToGroup':
-          setGroupSource(target);
-          setGroupOpen(true);
-          break;
         case 'clone':
           confirmClone(target);
           break;
-        default:
-          messageApi.info(`Action "${key}" — coming in a later 5f subphase`);
+        case 'connections':
+          navigate('/settings#connections');
+          break;
       }
     },
     [
@@ -699,13 +520,12 @@ export default function InboundsPage() {
       checkFallback,
       findClientIndex,
       exportInboundLinks,
-      exportInboundSubs,
       exportInboundClipboard,
       confirmDelete,
       confirmResetTraffic,
       confirmDelAllClients,
       confirmClone,
-      messageApi,
+      navigate,
     ],
   );
 
@@ -718,27 +538,16 @@ export default function InboundsPage() {
 
         <Layout className="content-shell">
           <Layout.Content id="content-layout" className="content-area">
-            <Spin
-              spinning={!fetched || !hostsFetched}
-              delay={200}
-              description={t('loading')}
-              size="large"
-            >
-              {!fetched || !hostsFetched ? (
+            <Spin spinning={!fetched} delay={200} description={t('loading')} size="large">
+              {!fetched ? (
                 <div className="loading-spacer" />
-              ) : fetchError || hostsError ? (
+              ) : fetchError ? (
                 <Result
                   status="error"
                   title={t('somethingWentWrong')}
-                  subTitle={fetchError || hostsError}
+                  subTitle={fetchError}
                   extra={
-                    <Button
-                      type="primary"
-                      onClick={() => {
-                        void refresh();
-                        void refetchHosts();
-                      }}
-                    >
+                    <Button type="primary" onClick={() => void refresh()}>
                       {t('refresh')}
                     </Button>
                   }
@@ -746,35 +555,16 @@ export default function InboundsPage() {
               ) : (
                 <Row gutter={[isMobile ? 8 : 16, 12]}>
                   <Col span={24}>
+                    <PageHeader title={t('menu.inbounds')} />
+                  </Col>
+                  <Col span={24}>
                     <Card size="small" hoverable className="summary-card">
                       <Row gutter={[16, 12]}>
-                        <Col xs={12} sm={12} md={8}>
-                          <Statistic
-                            title={t('pages.inbounds.totalDownUp')}
-                            value={0}
-                            formatter={() => (
-                              <span>
-                                <ArrowUpOutlined aria-hidden />{' '}
-                                {SizeFormatter.sizeFormat(totals.up)}
-                                {' / '}
-                                <ArrowDownOutlined aria-hidden />{' '}
-                                {SizeFormatter.sizeFormat(totals.down)}
-                              </span>
-                            )}
-                          />
-                        </Col>
-                        <Col xs={12} sm={12} md={8}>
+                        <Col span={24}>
                           <Statistic
                             title={t('pages.inbounds.totalUsage')}
                             value={SizeFormatter.sizeFormat(totals.up + totals.down)}
                             prefix={<PieChartOutlined aria-hidden />}
-                          />
-                        </Col>
-                        <Col xs={24} sm={24} md={8}>
-                          <Statistic
-                            title={t('pages.inbounds.inboundCount')}
-                            value={String(dbInbounds.length)}
-                            prefix={<BarsOutlined aria-hidden />}
                           />
                         </Col>
                       </Row>
@@ -790,12 +580,7 @@ export default function InboundsPage() {
                       inboundSpeed={inboundSpeed}
                       expireDiff={expireDiff}
                       trafficDiff={trafficDiff}
-                      pageSize={pageSize}
                       isMobile={isMobile}
-                      subEnable={subSettings.enable}
-                      nodesById={nodesById}
-                      hasActiveNode={showNodeInfo}
-                      hosts={hosts}
                       onAddInbound={onAddInbound}
                       onGeneralAction={onGeneralAction}
                       onRowAction={({ key, dbInbound }) =>
@@ -818,8 +603,6 @@ export default function InboundsPage() {
             mode={formMode}
             dbInbound={formDbInbound}
             dbInbounds={dbInbounds}
-            availableNodes={nodesList}
-            availableNodesFetched={nodesFetched}
           />
         </LazyMount>
         <LazyMount when={infoOpen}>
@@ -831,11 +614,7 @@ export default function InboundsPage() {
             expireDiff={expireDiff}
             trafficDiff={trafficDiff}
             ipLimitEnable={ipLimitEnable}
-            tgBotEnable={tgBotEnable}
-            subSettings={subSettings}
-            hosts={hosts}
             lastOnlineMap={lastOnlineMap}
-            nodeAddress={infoNodeAddress}
           />
         </LazyMount>
         <LazyMount when={attachOpen}>
@@ -863,25 +642,6 @@ export default function InboundsPage() {
             source={detachSource}
           />
         </LazyMount>
-        <LazyMount when={groupOpen}>
-          <AddClientsToGroupModal
-            open={groupOpen}
-            onClose={() => setGroupOpen(false)}
-            onAdded={refresh}
-            source={groupSource}
-          />
-        </LazyMount>
-        <LazyMount when={cloneOpen}>
-          <CloneInboundModal
-            open={cloneOpen}
-            onClose={() => setCloneOpen(false)}
-            onCloned={refresh}
-            dbInbound={cloneSource}
-            nodes={nodesList || []}
-            portsInUse={clonePortsInUse}
-          />
-        </LazyMount>
-
         <LazyMount when={textOpen}>
           <TextModal
             open={textOpen}

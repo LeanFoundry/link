@@ -99,12 +99,6 @@ func TestAllAPIsPostgresScale(t *testing.T) {
 			run("GetClientTrafficByEmail", func() error { _, err := inboundSvc.GetClientTrafficByEmail(emails[n/2]); return err })
 			run("GetRecordByEmail", func() error { _, err := svc.GetRecordByEmail(nil, emails[n/2]); return err })
 
-			run("ListGroups", func() error { _, err := svc.ListGroups(); return err })
-			run("AddToGroup(M)", func() error { _, err := svc.AddToGroup(emailsM, "g1"); return err })
-			run("EmailsByGroup", func() error { _, err := svc.EmailsByGroup("g1"); return err })
-			run("RenameGroup", func() error { _, err := svc.RenameGroup("g1", "g2"); return err })
-			run("DeleteGroup", func() error { _, err := svc.DeleteGroup("g2"); return err })
-
 			run("ResetInboundTraffic", func() error { return inboundSvc.ResetInboundTraffic(ib.Id) })
 			run("Inbound.ResetAllTraffics", func() error { return inboundSvc.ResetAllTraffics() })
 			run("Client.ResetAllTraffics", func() error { _, err := svc.ResetAllTraffics(); return err })
@@ -113,7 +107,7 @@ func TestAllAPIsPostgresScale(t *testing.T) {
 			run("UpdateByEmail", func() error {
 				upd := clients[n/3]
 				upd.Comment = "touched"
-				_, err := svc.UpdateByEmail(inboundSvc, upd.Email, upd, 0)
+				_, err := svc.UpdateByEmail(inboundSvc, upd.Email, upd)
 				return err
 			})
 			run("AttachByEmail", func() error { _, err := svc.AttachByEmail(inboundSvc, emails[n/3], []int{ib2.Id}); return err })

@@ -130,10 +130,9 @@ func (s *InboundService) emailUsedByOtherInbounds(db *gorm.DB, email string, exc
 		return false, nil
 	}
 	var count int64
-	err := db.Table("client_inbounds").
+	err := whereEmailIn(db.Table("client_inbounds"), []string{strings.TrimSpace(email)}).
 		Joins("JOIN clients ON clients.id = client_inbounds.client_id").
-		Where("client_inbounds.inbound_id != ? AND LOWER(clients.email) = ?",
-			exceptInboundId, strings.ToLower(strings.TrimSpace(email))).
+		Where("client_inbounds.inbound_id != ?", exceptInboundId).
 		Count(&count).Error
 	if err != nil {
 		return false, err
@@ -145,7 +144,7 @@ func (s *InboundService) emailsUsedByOtherInbounds(db *gorm.DB, emails []string,
 	shared := make(map[string]bool, len(emails))
 	want := make(map[string]struct{}, len(emails))
 	for _, e := range emails {
-		e = strings.ToLower(strings.TrimSpace(e))
+		e = strings.TrimSpace(e)
 		if e != "" {
 			want[e] = struct{}{}
 		}
@@ -153,22 +152,22 @@ func (s *InboundService) emailsUsedByOtherInbounds(db *gorm.DB, emails []string,
 	if len(want) == 0 {
 		return shared, nil
 	}
-	lowered := make([]string, 0, len(want))
+	distinct := make([]string, 0, len(want))
 	for e := range want {
-		lowered = append(lowered, e)
+		distinct = append(distinct, e)
 	}
-	for _, batch := range chunkStrings(lowered, sqlInChunk) {
+	for _, batch := range chunkStrings(distinct, sqlInChunk) {
 		var rows []struct{ Email string }
-		err := db.Table("client_inbounds").
+		err := whereEmailIn(db.Table("client_inbounds"), batch).
 			Joins("JOIN clients ON clients.id = client_inbounds.client_id").
-			Select("DISTINCT LOWER(clients.email) AS email").
-			Where("client_inbounds.inbound_id != ? AND LOWER(clients.email) IN ?", exceptInboundId, batch).
+			Select("DISTINCT clients.email AS email").
+			Where("client_inbounds.inbound_id != ?", exceptInboundId).
 			Scan(&rows).Error
 		if err != nil {
 			return nil, err
 		}
 		for _, r := range rows {
-			shared[r.Email] = true
+			shared[strings.ToLower(r.Email)] = true
 		}
 	}
 	return shared, nil
@@ -195,15 +194,6 @@ func (s *InboundService) writeBackClientSubID(sourceInboundID int, client model.
 	return s.clientService.UpdateInboundClient(s, updatePayload, client.Email)
 }
 
-func (s *InboundService) generateRandomCredential(targetProtocol model.Protocol) string {
-	switch targetProtocol {
-	case model.VMESS, model.VLESS:
-		return uuid.NewString()
-	default:
-		return strings.ReplaceAll(uuid.NewString(), "-", "")
-	}
-}
-
 func (s *InboundService) buildTargetClientFromSource(source model.Client, targetInbound *model.Inbound, email string, flow string) (model.Client, error) {
 	nowTs := time.Now().UnixMilli()
 	target := source
@@ -212,33 +202,13 @@ func (s *InboundService) buildTargetClientFromSource(source model.Client, target
 	target.UpdatedAt = nowTs
 
 	target.ID = ""
-	target.Password = ""
-	target.Auth = ""
 	target.Flow = ""
-	target.Secret = ""
 
-	targetProtocol := targetInbound.Protocol
-	switch targetProtocol {
-	case model.VMESS:
-		target.ID = s.generateRandomCredential(targetProtocol)
-	case model.VLESS:
-		target.ID = s.generateRandomCredential(targetProtocol)
-		if (flow == "xtls-rprx-vision" || flow == "xtls-rprx-vision-udp443") &&
-			!targetInbound.DisableFlow &&
-			inboundCanEnableTlsFlow(string(targetProtocol), targetInbound.StreamSettings, targetInbound.Settings) {
-			target.Flow = flow
-		}
-	case model.Trojan, model.Shadowsocks, model.MASQUE:
-		target.Password = s.generateRandomCredential(targetProtocol)
-	case model.Hysteria:
-		target.Auth = s.generateRandomCredential(targetProtocol)
-	case model.MTProto:
-		target.Secret = model.GenerateFakeTLSSecret(mtprotoDomainFromSettings(targetInbound.Settings))
-	case model.TUIC:
-		target.ID = uuid.NewString()
-		target.Password = s.generateRandomCredential(targetProtocol)
-	default:
-		target.ID = s.generateRandomCredential(targetProtocol)
+	target.ID = uuid.NewString()
+	if (flow == "xtls-rprx-vision" || flow == "xtls-rprx-vision-udp443") &&
+		!targetInbound.DisableFlow &&
+		inboundCanEnableTlsFlow(string(targetInbound.Protocol), targetInbound.StreamSettings, targetInbound.Settings) {
+		target.Flow = flow
 	}
 
 	return target, nil
@@ -363,34 +333,6 @@ func (s *InboundService) CopyInboundClients(targetInboundID int, sourceInboundID
 	}
 
 	return result, needRestart, nil
-}
-
-func (s *InboundService) GetClientInboundByTrafficID(trafficId int) (traffic *xray.ClientTraffic, inbound *model.Inbound, err error) {
-	db := database.GetDB()
-	var traffics []*xray.ClientTraffic
-	err = db.Model(xray.ClientTraffic{}).Where("id = ?", trafficId).Find(&traffics).Error
-	if err != nil {
-		logger.Warningf("Error retrieving ClientTraffic with trafficId %d: %v", trafficId, err)
-		return nil, nil, err
-	}
-	if len(traffics) == 0 {
-		return nil, nil, nil
-	}
-	traffic = traffics[0]
-
-	inbound, err = s.GetInbound(traffic.InboundId)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// client_traffics.inbound_id goes stale when an inbound is deleted and
-		// recreated; fall back to the authoritative client_inbounds link by email.
-		ids, idErr := s.clientService.GetInboundIdsForEmail(db, traffic.Email)
-		if idErr != nil {
-			return traffic, nil, idErr
-		}
-		if len(ids) > 0 {
-			inbound, err = s.GetInbound(ids[0])
-		}
-	}
-	return traffic, inbound, err
 }
 
 func (s *InboundService) GetClientInboundByEmail(email string) (traffic *xray.ClientTraffic, inbound *model.Inbound, err error) {

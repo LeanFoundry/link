@@ -12,7 +12,6 @@ const initial = {
     domainStrategy: 'AsIs',
     rules: [
       { type: 'field', outboundTag: 'a', enabled: true },
-      { type: 'field', inboundTag: ['_bl_bal1'], outboundTag: 'hidden', enabled: true },
       { type: 'field', outboundTag: 'b', enabled: true },
       { type: 'field', outboundTag: 'c', enabled: true },
     ],
@@ -74,28 +73,28 @@ describe.each([false, true])('Routing reorder (mobile=%s)', (mobile) => {
   beforeEach(installPointerEvents);
   afterEach(() => vi.unstubAllGlobals());
 
-  it('maps visible positions through hidden loopback rules when moving upward', () => {
+  it('moves a rule upward', () => {
     const view = openRouting(mobile);
     expect(view.rows()).toHaveLength(3);
     gesture(view.rows(), 1, 0, false, mobile);
-    expect(ruleOrder()).toEqual(['b', 'a', 'hidden', 'c']);
+    expect(ruleOrder()).toEqual(['b', 'a', 'c']);
   });
 
   it('retains the old splice destination when moving downward', () => {
     const view = openRouting(mobile);
     gesture(view.rows(), 0, 2, false, mobile);
-    expect(ruleOrder()).toEqual(['hidden', 'b', 'c', 'a']);
+    expect(ruleOrder()).toEqual(['b', 'c', 'a']);
   });
 
-  it('maps a drop target after a hidden loopback back to the intended rule', () => {
+  it('drops a rule onto the next row', () => {
     const view = openRouting(mobile);
     gesture(view.rows(), 0, 1, false, mobile);
-    expect(ruleOrder()).toEqual(['hidden', 'b', 'a', 'c']);
+    expect(ruleOrder()).toEqual(['b', 'a', 'c']);
   });
 
   it('never moves rules when the active pointer is cancelled', () => {
     const view = openRouting(mobile);
     gesture(view.rows(), 1, 0, true, mobile);
-    expect(ruleOrder()).toEqual(['a', 'hidden', 'b', 'c']);
+    expect(ruleOrder()).toEqual(['a', 'b', 'c']);
   });
 });

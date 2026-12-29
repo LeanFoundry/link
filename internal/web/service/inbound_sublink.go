@@ -1,63 +1,36 @@
 package service
 
 import (
-	"sync"
-
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 )
 
-type SubLinkProvider interface {
-	SubLinksForSubId(host, subId string) ([]string, error)
-	LinksForClient(host string, inbound *model.Inbound, email string) []string
-	LinksForInbounds(host string, inbounds []*model.Inbound) []string
-}
-
-var (
-	subLinkProviderMu         sync.RWMutex
-	registeredSubLinkProvider SubLinkProvider
-)
-
-func RegisterSubLinkProvider(p SubLinkProvider) {
-	subLinkProviderMu.Lock()
-	defer subLinkProviderMu.Unlock()
-	registeredSubLinkProvider = p
-}
-
-// subLinkProvider guards the registry: startup writes it while link requests read it.
-func subLinkProvider() SubLinkProvider {
-	subLinkProviderMu.RLock()
-	defer subLinkProviderMu.RUnlock()
-	return registeredSubLinkProvider
-}
-
 func (s *InboundService) GetSubLinks(host, subId string) ([]string, error) {
-	provider := subLinkProvider()
-	if provider == nil {
-		return nil, common.NewError("sub link provider not registered")
-	}
-	return provider.SubLinksForSubId(host, subId)
+	return newVlessLinkBuilder(host).subLinks(subId)
 }
 
 func (s *InboundService) GetAllInboundLinks(host string, userId int) ([]string, error) {
-	provider := subLinkProvider()
-	if provider == nil {
-		return nil, common.NewError("sub link provider not registered")
-	}
 	inbounds, err := s.GetInbounds(userId)
 	if err != nil {
 		return nil, err
 	}
-	return provider.LinksForInbounds(host, inbounds), nil
+	builder := newVlessLinkBuilder(host)
+	var links []string
+	for _, inbound := range inbounds {
+		links = append(links, builder.inboundLinks(inbound)...)
+	}
+	return links, nil
+}
+
+// GetInboundClientLinks returns the client's links on this inbound only; it may rewrite the
+// passed inbound to its fallback master's endpoint.
+func (s *InboundService) GetInboundClientLinks(host string, inbound *model.Inbound, email string) []string {
+	return newVlessLinkBuilder(host).clientLinks(inbound, email)
 }
 
 func (s *InboundService) GetAllClientLinks(host string, email string) ([]string, error) {
 	if email == "" {
 		return nil, common.NewError("client email is required")
-	}
-	provider := subLinkProvider()
-	if provider == nil {
-		return nil, common.NewError("sub link provider not registered")
 	}
 	rec, err := s.clientService.GetRecordByEmail(nil, email)
 	if err != nil {
@@ -67,13 +40,14 @@ func (s *InboundService) GetAllClientLinks(host string, email string) ([]string,
 	if err != nil {
 		return nil, err
 	}
+	builder := newVlessLinkBuilder(host)
 	var links []string
 	for _, ibId := range inboundIds {
 		inbound, getErr := s.GetInbound(ibId)
 		if getErr != nil {
 			return nil, getErr
 		}
-		links = append(links, provider.LinksForClient(host, inbound, email)...)
+		links = append(links, builder.clientLinks(inbound, email)...)
 	}
 	return links, nil
 }

@@ -26,18 +26,21 @@ export default function LogModal({ open, onClose }: LogModalProps) {
   const [loading, setLoading] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
 
+  const latestRequest = useRef(0);
   const runRefresh = useCallback(async () => {
+    const request = ++latestRequest.current;
     try {
       const msg = await HttpUtil.post<string[]>(`/panel/api/server/logs/${rows}`, {
         level,
         syslog,
       });
+      if (request !== latestRequest.current) return;
       if (msg?.success) {
         setLogs(msg.obj || []);
       }
       await PromiseUtil.sleep(300);
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
   }, [rows, level, syslog]);
 
@@ -73,7 +76,7 @@ export default function LogModal({ open, onClose }: LogModalProps) {
   const parsedLogs = useMemo(() => logs.map(parseLogLine), [logs]);
 
   function download() {
-    FileManager.downloadTextFile(logs.join('\n'), 'x-ui.log');
+    FileManager.downloadTextFile(logs.join('\n'), 'link.log');
   }
 
   const titleNode = (
@@ -86,7 +89,7 @@ export default function LogModal({ open, onClose }: LogModalProps) {
         tabIndex={0}
         aria-label={t('refresh')}
         onClick={refresh}
-        onKeyDown={activateOnKey(refresh)}
+        onKeyDown={(e) => activateOnKey(refresh)(e)}
       />
     </>
   );

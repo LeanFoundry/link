@@ -39,10 +39,6 @@ var defaultRealityScanCandidates = []string{
 	"dl.google.com:443",
 }
 
-// DefaultRealityScanCandidatesCSV is the shipped default for the
-// realityScanCandidates setting (comma-separated host:port list).
-var DefaultRealityScanCandidatesCSV = strings.Join(defaultRealityScanCandidates, ",")
-
 type RealityScanResult struct {
 	Target   string `json:"target" example:"www.cloudflare.com:443"`
 	Host     string `json:"host" example:"www.cloudflare.com"`
@@ -345,22 +341,10 @@ func parseRealityScanCandidateCSV(csv string) []string {
 	return tokens
 }
 
-// realityScanCandidateTokens returns the operator-configured candidate list,
-// falling back to the shipped defaults when the setting is empty or unreadable.
-func (s *ServerService) realityScanCandidateTokens() []string {
-	csv, err := s.settingService.GetRealityScanCandidates()
-	if err != nil {
-		logger.Warning("reality scan: reading candidates setting failed:", err)
-	} else if tokens := parseRealityScanCandidateCSV(csv); len(tokens) > 0 {
-		return tokens
-	}
-	return append([]string(nil), defaultRealityScanCandidates...)
-}
-
 func (s *ServerService) ScanRealityTargets(targetsCSV string) ([]*RealityScanResult, error) {
 	tokens := parseRealityScanCandidateCSV(targetsCSV)
 	if len(tokens) == 0 {
-		tokens = s.realityScanCandidateTokens()
+		tokens = defaultRealityScanCandidates
 	}
 
 	var tasks []realityProbeTask

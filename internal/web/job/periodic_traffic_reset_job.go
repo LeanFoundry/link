@@ -68,27 +68,35 @@ func forEachResetBounded(n int, reset func(i int)) {
 // Run resets traffic statistics for all inbounds that match the configured reset
 // period, then for the clients carrying that period on their own (#5497).
 func (j *PeriodicTrafficResetJob) Run() {
-	j.resetInboundsOnSchedule()
+	j.resetInboundsOnSchedule(false)
 	j.resetClientsOnTheirOwnCycle()
 }
 
-func (j *PeriodicTrafficResetJob) resetInboundsOnSchedule() {
+// resetInboundsOnSchedule resets on a cron tick, or when catching up on any
+// inbound whose marker predates the latest boundary.
+func (j *PeriodicTrafficResetJob) resetInboundsOnSchedule(catchUp bool) {
 	inbounds, err := j.inboundService.GetInboundsByTrafficReset(string(j.period))
 	if err != nil {
 		logger.Warning("Failed to get inbounds for traffic reset:", err)
 		return
 	}
 
-	if j.period == "monthly" {
-		now := time.Now().In(j.location)
-		due := inbounds[:0]
-		for _, inbound := range inbounds {
-			if monthlyResetDue(inbound.TrafficResetDay, now) {
-				due = append(due, inbound)
-			}
+	now := time.Now().In(j.location)
+	due := inbounds[:0]
+	for _, inbound := range inbounds {
+		if !catchUp && j.period == "monthly" && !monthlyResetDue(inbound.TrafficResetDay, now) {
+			continue
 		}
-		inbounds = due
+		// Moving the marker claims the period, so a tick and a catch-up never both reset.
+		boundary := latestResetBoundary(j.period, inbound.TrafficResetDay, now)
+		claimed, err := j.inboundService.MoveScheduledResetMarker(inbound.Id, boundary.UnixMilli(), now.UnixMilli())
+		if err != nil {
+			logger.Warning("Failed to claim traffic reset for inbound", inbound.Id, ":", err)
+		} else if claimed {
+			due = append(due, inbound)
+		}
 	}
+	inbounds = due
 	if len(inbounds) == 0 {
 		return
 	}
@@ -103,6 +111,10 @@ func (j *PeriodicTrafficResetJob) resetInboundsOnSchedule() {
 		resetInboundErr := j.inboundService.ResetInboundTraffic(inbound.Id)
 		if resetInboundErr != nil {
 			logger.Warning("Failed to reset traffic for inbound", inbound.Id, ":", resetInboundErr)
+			// Give the period back so the next catch-up retries it.
+			if err := j.inboundService.SetScheduledResetMarker(inbound.Id, inbound.LastScheduledResetTime); err != nil {
+				logger.Warning("Failed to restore traffic reset marker of inbound", inbound.Id, ":", err)
+			}
 		} else if quotaOff {
 			nr, err := j.inboundService.SetInboundEnable(inbound.Id, true)
 			if err != nil {
@@ -170,7 +182,7 @@ func (j *PeriodicTrafficResetJob) resetClientsOnTheirOwnCycle() {
 	forEachResetBounded(len(due), func(i int) {
 		c := due[i]
 		// ResetTrafficByEmail rather than a bulk UPDATE: it is the path that also
-		// propagates to the client's node and clears the MTProto sidecar quota.
+		// propagates to the client's node.
 		nr, resetErr := j.clientService.ResetTrafficByEmail(&j.inboundService, c.Email)
 		if resetErr != nil {
 			logger.Warning("Failed to reset traffic for client", c.Email, ":", resetErr)

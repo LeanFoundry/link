@@ -27,7 +27,6 @@ func TestGetFactoryDefaultsExposesBrowserSafeKeys(t *testing.T) {
 		want string
 	}{
 		{key: "webPort", want: "2053"},
-		{key: "subPort", want: "2096"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.key, func(t *testing.T) {
@@ -48,17 +47,8 @@ func TestGetFactoryDefaultsOmitsSensitiveMaterial(t *testing.T) {
 	for _, key := range []string{
 		"secret",
 		"panelGuid",
-		"nodeMtlsCaCertPem",
-		"nodeMtlsCaKeyPem",
-		"nodeMtlsClientCertPem",
-		"nodeMtlsClientKeyPem",
-		"nodeMtlsClientCertSha256",
 		"xrayTemplateConfig",
-		"tgBotToken",
 		"twoFactorToken",
-		"ldapPassword",
-		"smtpPassword",
-		"discordBotToken",
 	} {
 		t.Run(key, func(t *testing.T) {
 			if _, ok := defaults[key]; ok {

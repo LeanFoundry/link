@@ -92,7 +92,7 @@ func (s *InboundService) MigrationRequirements() (err error) {
 					END IF;
 				END $$;`, table, col, table, col, col)).Error
 		}
-		for _, column := range [][2]string{{"inbounds", "enable"}, {"client_traffics", "enable"}, {"nodes", "enable"}, {"clients", "enable"}, {"api_tokens", "enabled"}, {"outbound_subscriptions", "enabled"}} {
+		for _, column := range [][2]string{{"inbounds", "enable"}, {"client_traffics", "enable"}, {"clients", "enable"}} {
 			if err = normalizeBool(column[0], column[1]); err != nil {
 				return
 			}
@@ -101,7 +101,7 @@ func (s *InboundService) MigrationRequirements() (err error) {
 
 	// Fix inbounds based problems
 	var inbounds []*model.Inbound
-	err = tx.Model(model.Inbound{}).Where("protocol IN (?)", []string{"vmess", "vless", "trojan", "shadowsocks", "hysteria"}).Find(&inbounds).Error
+	err = tx.Model(model.Inbound{}).Where("protocol = ?", model.VLESS).Find(&inbounds).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return
 	}
@@ -114,6 +114,7 @@ func (s *InboundService) MigrationRequirements() (err error) {
 		clients, ok := settings["clients"].([]any)
 		if ok {
 			// Fix Client configuration problems
+			clients = clientObjects(inbounds[inbound_index].Id, clients)
 			newClients := make([]any, 0, len(clients))
 			hasVisionFlow := false
 			for client_index := range clients {
@@ -200,11 +201,6 @@ func (s *InboundService) MigrationRequirements() (err error) {
 		return
 	}
 
-	// Remove orphaned traffics
-	if err = tx.Where("inbound_id = 0").Delete(xray.ClientTraffic{}).Error; err != nil {
-		return
-	}
-
 	// Migrate old MultiDomain to External Proxy
 	var externalProxy []struct {
 		Id             int
@@ -213,13 +209,13 @@ func (s *InboundService) MigrationRequirements() (err error) {
 	}
 	externalProxyQuery := `select id, port, stream_settings
 	from inbounds
-	WHERE protocol in ('vmess','vless','trojan')
-	  AND json_extract(stream_settings, '$.security') = 'tls'
-	  AND json_extract(stream_settings, '$.tlsSettings.settings.domains') IS NOT NULL`
+	WHERE protocol = 'vless'
+	  AND json_extract(NULLIF(stream_settings, ''), '$.security') = 'tls'
+	  AND json_extract(NULLIF(stream_settings, ''), '$.tlsSettings.settings.domains') IS NOT NULL`
 	if database.IsPostgres() {
 		externalProxyQuery = `select id, port, stream_settings
 	from inbounds
-	WHERE protocol in ('vmess','vless','trojan')
+	WHERE protocol = 'vless'
 	  AND NULLIF(stream_settings, '')::jsonb #>> '{security}' = 'tls'
 	  AND NULLIF(stream_settings, '')::jsonb #> '{tlsSettings,settings,domains}' IS NOT NULL`
 	}

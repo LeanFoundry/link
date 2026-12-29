@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { Alert, Button, Input, InputNumber, Modal, Select, Space, Switch, Tabs } from 'antd';
 import {
   BarChartOutlined,
-  ClockCircleOutlined,
   FileTextOutlined,
   ReloadOutlined,
   SettingOutlined,
@@ -36,16 +35,12 @@ import {
 interface BasicsTabProps {
   templateSettings: XraySettingsValue | null;
   setTemplateSettings: SetTemplate;
-  outboundTestUrl: string;
-  onChangeOutboundTestUrl: (v: string) => void;
   onResetDefault: () => void;
 }
 
 export default function BasicsTab({
   templateSettings,
   setTemplateSettings,
-  outboundTestUrl,
-  onChangeOutboundTestUrl,
   onResetDefault,
 }: BasicsTabProps) {
   const { t } = useTranslation();
@@ -62,48 +57,6 @@ export default function BasicsTab({
       });
     },
     [setTemplateSettings],
-  );
-
-  const setLevel0 = useCallback(
-    (field: string, value: number | null) =>
-      mutate((tt) => {
-        if (!tt.policy) tt.policy = {};
-        if (!tt.policy.levels) tt.policy.levels = {};
-        if (!tt.policy.levels['0']) tt.policy.levels['0'] = {};
-        if (value === null || value === undefined) {
-          delete tt.policy.levels['0'][field];
-        } else {
-          tt.policy.levels['0'][field] = value;
-        }
-      }),
-    [mutate],
-  );
-
-  const metricsCfg = (templateSettings as { metrics?: { tag?: string; listen?: string } } | null)
-    ?.metrics;
-
-  const setMetrics = useCallback(
-    (field: 'tag' | 'listen', value: string) =>
-      mutate((tt) => {
-        const node = tt as {
-          metrics?: { tag?: string; listen?: string };
-          stats?: Record<string, unknown>;
-        };
-        const m: { tag?: string; listen?: string } = { ...(node.metrics ?? {}) };
-        if (value.trim() === '') {
-          delete m[field];
-        } else {
-          m[field] = value.trim();
-        }
-        if (!m.listen && !m.tag) {
-          delete node.metrics;
-        } else {
-          node.metrics = m;
-          // xray-core's metrics handler needs a stats object to populate.
-          if (!node.stats) node.stats = {};
-        }
-      }),
-    [mutate],
   );
 
   function confirmResetDefault() {
@@ -163,7 +116,6 @@ export default function BasicsTab({
   const routingScript = templateSettings?.routing?.script ?? '';
   const log = (templateSettings?.log || {}) as Record<string, unknown>;
   const policy = (templateSettings?.policy?.system || {}) as Record<string, boolean>;
-  const level0 = (templateSettings?.policy?.levels?.['0'] || {}) as Record<string, unknown>;
 
   const items = [
     {
@@ -171,12 +123,6 @@ export default function BasicsTab({
       label: catTabLabel(<SettingOutlined aria-hidden />, t('pages.xray.generalConfigs'), isMobile),
       children: (
         <>
-          <Alert
-            type="warning"
-            showIcon
-            className="mb-12 hint-alert"
-            title={t('pages.xray.generalConfigsDesc')}
-          />
           <SettingListItem
             title={t('pages.xray.FreedomStrategy')}
             description={t('pages.xray.FreedomStrategyDesc')}
@@ -260,37 +206,31 @@ export default function BasicsTab({
               />
             }
           />
-          <SettingListItem
-            title={t('pages.xray.routingScript')}
-            description={t('pages.xray.routingScriptDesc')}
-            paddings="small"
-            control={
-              <Input
-                value={routingScript}
-                placeholder="routing.lua"
-                onChange={(e) => {
-                  const next = e.target.value;
-                  mutate((tt) => {
-                    if (!tt.routing) return;
-                    if (next.trim() === '') delete tt.routing.script;
-                    else tt.routing.script = next;
-                  });
-                }}
-              />
-            }
-          />
-          <SettingListItem
-            title={t('pages.xray.outboundTestUrl')}
-            description={t('pages.xray.outboundTestUrlDesc')}
-            paddings="small"
-            control={
-              <Input
-                value={outboundTestUrl}
-                onChange={(e) => onChangeOutboundTestUrl(e.target.value)}
-                placeholder="https://www.google.com/generate_204"
-              />
-            }
-          />
+          {routingScript !== '' && (
+            <SettingListItem
+              title={t('pages.xray.routingScript')}
+              description={t('pages.xray.routingScriptDesc')}
+              paddings="small"
+              control={
+                <Space.Compact block>
+                  <Input
+                    value={routingScript}
+                    readOnly
+                    aria-label={t('pages.xray.routingScript')}
+                  />
+                  <Button
+                    onClick={() =>
+                      mutate((tt) => {
+                        delete tt.routing?.script;
+                      })
+                    }
+                  >
+                    {t('remove')}
+                  </Button>
+                </Space.Compact>
+              }
+            />
+          )}
         </>
       ),
     },
@@ -323,77 +263,6 @@ export default function BasicsTab({
               }
             />
           ))}
-          <SettingListItem
-            title={t('pages.xray.metricsListen')}
-            description={t('pages.xray.metricsListenDesc')}
-            paddings="small"
-            control={
-              <Input
-                value={metricsCfg?.listen ?? ''}
-                onChange={(e) => setMetrics('listen', e.target.value)}
-                placeholder="127.0.0.1:11111"
-              />
-            }
-          />
-          <SettingListItem
-            title={t('pages.xray.metricsTag')}
-            paddings="small"
-            control={
-              <Input
-                value={metricsCfg?.tag ?? ''}
-                onChange={(e) => setMetrics('tag', e.target.value)}
-                placeholder="metrics_out"
-              />
-            }
-          />
-        </>
-      ),
-    },
-    {
-      key: 'connection',
-      label: catTabLabel(
-        <ClockCircleOutlined aria-hidden />,
-        t('pages.xray.connectionLimits'),
-        isMobile,
-      ),
-      children: (
-        <>
-          <Alert
-            type="warning"
-            showIcon
-            className="mb-12 hint-alert"
-            title={t('pages.xray.connectionLimitsDesc')}
-          />
-          <SettingListItem
-            title={t('pages.xray.connIdle')}
-            description={t('pages.xray.connIdleDesc')}
-            paddings="small"
-            control={
-              <InputNumber
-                value={typeof level0.connIdle === 'number' ? level0.connIdle : undefined}
-                min={0}
-                style={{ width: '100%' }}
-                placeholder="300"
-                suffix={t('pages.xray.seconds')}
-                onChange={(v) => setLevel0('connIdle', v as number | null)}
-              />
-            }
-          />
-          <SettingListItem
-            title={t('pages.xray.bufferSize')}
-            description={t('pages.xray.bufferSizeDesc')}
-            paddings="small"
-            control={
-              <InputNumber
-                value={typeof level0.bufferSize === 'number' ? level0.bufferSize : undefined}
-                min={0}
-                style={{ width: '100%' }}
-                placeholder={t('pages.xray.bufferSizePlaceholder')}
-                suffix="KB"
-                onChange={(v) => setLevel0('bufferSize', v as number | null)}
-              />
-            }
-          />
         </>
       ),
     },

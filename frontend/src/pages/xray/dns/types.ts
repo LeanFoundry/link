@@ -1,7 +1,10 @@
 import type { DnsObject } from '@/schemas/dns';
 import type { DnsServerValue } from './DnsServerModal';
 
-export type DnsConfig = Omit<DnsObject, 'servers'> & { servers?: DnsServerValue[] };
+// Remapped, not Omit: Omit collapses a loose schema's known keys into its index signature.
+export type DnsConfig = {
+  [K in keyof DnsObject as K extends 'servers' ? never : K]: DnsObject[K];
+} & { servers?: DnsServerValue[] };
 
 export interface HostRow {
   domain: string;

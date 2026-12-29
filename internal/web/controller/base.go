@@ -21,8 +21,16 @@ func (a *BaseController) checkLogin(c *gin.Context) {
 		if isAjax(c) {
 			pureJsonMsg(c, http.StatusUnauthorized, false, I18nWeb(c, "pages.login.loginAgain"))
 		} else {
+			basePath := c.GetString("base_path")
+			if basePath == "" {
+				basePath = "/"
+			}
 			c.Header("Cache-Control", "no-store")
-			c.Redirect(http.StatusTemporaryRedirect, c.GetString("base_path"))
+			if oidcEmail, _ := session.GetOIDCIdentity(c); oidcEmail != "" {
+				c.Redirect(http.StatusFound, basePath+"me")
+			} else {
+				c.Redirect(http.StatusTemporaryRedirect, basePath)
+			}
 		}
 		c.Abort()
 	} else {

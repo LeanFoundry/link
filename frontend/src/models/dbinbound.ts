@@ -40,13 +40,11 @@ export type DBInboundInit = Partial<{
   tag: string;
   sniffing: RawJsonField;
   clientStats: ClientStats[];
-  nodeId: number | null;
   shareAddrStrategy: string;
   shareAddr: string;
   subSortIndex: number;
   excludeFromSub: boolean;
   disableFlow: boolean;
-  originNodeGuid: string;
   fallbackParent: FallbackParentRef | null;
 }>;
 
@@ -90,13 +88,11 @@ export class DBInbound {
   tag: string;
   sniffing: RawJsonField;
   clientStats: ClientStats[];
-  nodeId: number | null;
   shareAddrStrategy: string;
   shareAddr: string;
   subSortIndex: number;
   excludeFromSub: boolean;
   disableFlow: boolean;
-  originNodeGuid: string;
   fallbackParent: FallbackParentRef | null;
 
   private _clientStatsMap: Map<string, ClientStats> | null = null;
@@ -122,13 +118,11 @@ export class DBInbound {
     this.tag = '';
     this.sniffing = '';
     this.clientStats = [];
-    this.nodeId = null;
     this.shareAddrStrategy = 'node';
     this.shareAddr = '';
     this.subSortIndex = 1;
     this.excludeFromSub = false;
     this.disableFlow = false;
-    this.originNodeGuid = '';
     this.fallbackParent = null;
     if (data == null) {
       return;
@@ -144,48 +138,8 @@ export class DBInbound {
     this.total = NumberFormatter.toFixed(gb * SizeFormatter.ONE_GB, 0);
   }
 
-  get isVMess() {
-    return this.protocol === Protocols.VMESS;
-  }
-
   get isVLess() {
     return this.protocol === Protocols.VLESS;
-  }
-
-  get isTrojan() {
-    return this.protocol === Protocols.TROJAN;
-  }
-
-  get isSS() {
-    return this.protocol === Protocols.SHADOWSOCKS;
-  }
-
-  get isMixed() {
-    return this.protocol === Protocols.MIXED;
-  }
-
-  get isHTTP() {
-    return this.protocol === Protocols.HTTP;
-  }
-
-  get isWireguard() {
-    return this.protocol === Protocols.WIREGUARD;
-  }
-
-  get isAmneziawg() {
-    return this.protocol === Protocols.AMNEZIAWG;
-  }
-
-  get isHysteria() {
-    return this.protocol === Protocols.HYSTERIA;
-  }
-
-  get isTuic() {
-    return this.protocol === Protocols.TUIC;
-  }
-
-  get isTunnel() {
-    return this.protocol === Protocols.TUNNEL;
   }
 
   get address(): string {

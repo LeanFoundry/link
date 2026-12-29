@@ -30,9 +30,6 @@ import (
 // paths, conf.RouterConfig for ApplyRoutingConfig, conf.DNSConfig for the dns
 // section. A fixture xray-core refuses is a config the panel would let an
 // admin save and then fail to start the core with, taking every inbound down.
-//
-// mtproto is excluded: it is served by the bundled mtg-multi sidecar, not by
-// xray, so xray-core has no config id for it.
 
 func goldenFixtureDir(t *testing.T, category string) string {
 	t.Helper()
@@ -180,9 +177,6 @@ func buildGoldenInbound(t *testing.T, inbound map[string]any) error {
 // inbound and builds it.
 func TestGoldenInboundFixturesBuildInXray(t *testing.T) {
 	for name, fixture := range goldenFixtures(t, "inbound") {
-		if protocol, _ := fixture["protocol"].(string); protocol == string(model.MTProto) {
-			continue
-		}
 		t.Run(name, func(t *testing.T) {
 			inbound := map[string]any{
 				"tag":      "golden-in",
@@ -201,10 +195,6 @@ func TestGoldenInboundFixturesBuildInXray(t *testing.T) {
 // the live AddInbound paths use, and builds the result.
 func TestGoldenInboundFullFixturesBuildInXray(t *testing.T) {
 	for name, fixture := range goldenFixtures(t, "inbound-full") {
-		protocol, _ := fixture["protocol"].(string)
-		if protocol == string(model.MTProto) {
-			continue
-		}
 		t.Run(name, func(t *testing.T) {
 			section := func(key string) string {
 				value, ok := fixture[key]
@@ -221,6 +211,7 @@ func TestGoldenInboundFullFixturesBuildInXray(t *testing.T) {
 			if p, ok := fixture["port"].(float64); ok {
 				port = int(p)
 			}
+			protocol, _ := fixture["protocol"].(string)
 			listen, _ := fixture["listen"].(string)
 			tag, _ := fixture["tag"].(string)
 

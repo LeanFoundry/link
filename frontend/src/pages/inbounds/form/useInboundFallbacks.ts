@@ -4,12 +4,15 @@ import { HttpUtil } from '@/utils';
 import type { FallbackRow } from '@/schemas/forms/inbound-form';
 import { coerceInboundJsonField, type DBInbound } from '@/models/dbinbound';
 
-// Fallback rows for VLESS/Trojan TLS inbounds: state + the load/save/derive
+// Fallback rows for VLESS TLS inbounds: state + the load/save/derive
 // and add/update/remove/move handlers, plus the eligible-child option list.
 // Lifted out of InboundFormModal so the modal body stays focused on layout.
 export function useInboundFallbacks(dbInbound: DBInbound | null, dbInbounds: DBInbound[]) {
   const fallbackKeyRef = useRef(0);
   const [fallbacks, setFallbacks] = useState<FallbackRow[]>([]);
+  // False until the stored rules arrive: posting the list before that would delete them.
+  const [fallbacksLoaded, setFallbacksLoaded] = useState(false);
+  const loadSeqRef = useRef(0);
 
   const fallbackChildOptions = (dbInbounds || [])
     .filter((ib) => ib.id !== dbInbound?.id)
@@ -19,15 +22,13 @@ export function useInboundFallbacks(dbInbound: DBInbound | null, dbInbounds: DBI
     }));
 
   const loadFallbacks = async (masterId: number | null) => {
-    if (!masterId) {
-      setFallbacks([]);
-      return;
-    }
+    const seq = ++loadSeqRef.current;
+    setFallbacks([]);
+    setFallbacksLoaded(!masterId);
+    if (!masterId) return;
     const msg = await HttpUtil.get(`/panel/api/inbounds/${masterId}/fallbacks`);
-    if (!msg?.success || !Array.isArray(msg.obj)) {
-      setFallbacks([]);
-      return;
-    }
+    if (seq !== loadSeqRef.current || !msg?.success || !Array.isArray(msg.obj)) return;
+    setFallbacksLoaded(true);
     setFallbacks(
       (
         msg.obj as {
@@ -51,7 +52,7 @@ export function useInboundFallbacks(dbInbound: DBInbound | null, dbInbounds: DBI
   };
 
   const saveFallbacks = async (masterId: number) => {
-    if (!masterId) return true;
+    if (!masterId || !fallbacksLoaded) return true;
     const payload = {
       fallbacks: fallbacks
         .filter((c) => c.childId || (c.dest ?? '').trim())
@@ -181,6 +182,7 @@ export function useInboundFallbacks(dbInbound: DBInbound | null, dbInbounds: DBI
 
   return {
     fallbacks,
+    fallbacksLoaded,
     fallbackChildOptions,
     loadFallbacks,
     saveFallbacks,

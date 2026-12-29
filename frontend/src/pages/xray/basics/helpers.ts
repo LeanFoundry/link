@@ -1,5 +1,5 @@
 import type { XraySettingsValue } from '@/hooks/useXraySetting';
-import { freedomDomainStrategyFromWire } from '@/lib/xray/outbound-form-adapter';
+import { OutboundDomainStrategies, type OutboundDomainStrategy } from '@/schemas/primitives';
 import { blockedSettings, directSettings } from './constants';
 
 // Freedom resolves through the socket layer, so the outbound root and its own
@@ -7,6 +7,34 @@ import { blockedSettings, directSettings } from './constants';
 const LEGACY_FREEDOM_STRATEGY_KEYS = ['domainStrategy', 'targetStrategy'] as const;
 
 type Outbound = Record<string, unknown>;
+
+function asObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+// xray-core matches targetStrategy/domainStrategy case-insensitively;
+// normalize the wire value to the canonical spelling or '' (= AsIs).
+function targetStrategyFromWire(value: unknown): OutboundDomainStrategy | '' {
+  if (typeof value !== 'string' || !value) return '';
+  return OutboundDomainStrategies.find((v) => v.toLowerCase() === value.toLowerCase()) ?? '';
+}
+
+// Mirrors the order the loader migrates freedom's legacy strategy keys in:
+// root targetStrategy, settings targetStrategy, settings domainStrategy, sockopt.
+function freedomDomainStrategyFromWire(outbound: Outbound): OutboundDomainStrategy | '' {
+  const settings = asObject(outbound.settings);
+  const sockopt = asObject(asObject(outbound.streamSettings).sockopt);
+  const root = targetStrategyFromWire(outbound.targetStrategy);
+  const settingsKey =
+    typeof settings.targetStrategy === 'string' && settings.targetStrategy
+      ? settings.targetStrategy
+      : settings.domainStrategy;
+  const legacy = root && root !== 'AsIs' ? root : targetStrategyFromWire(settingsKey);
+  if (legacy && legacy !== 'AsIs') return legacy;
+  return targetStrategyFromWire(sockopt.domainStrategy);
+}
 
 // The core lowercases a protocol id before it resolves the handler, so matching
 // it exactly would append a second "direct" the core refuses to load.
@@ -50,6 +78,7 @@ export function setDirectFreedomStrategy(t: XraySettingsValue, next: string): vo
   // preferring the root key it resets over the sockopt value set here.
   const settings = (ob.settings ?? {}) as Outbound;
   for (const key of LEGACY_FREEDOM_STRATEGY_KEYS) delete settings[key];
+  delete (ob as Outbound).targetStrategy;
   ob.settings = settings;
   const stream = (ob.streamSettings ?? {}) as Outbound;
   const sockopt = (stream.sockopt ?? {}) as Outbound;
@@ -61,25 +90,45 @@ export function setDirectFreedomStrategy(t: XraySettingsValue, next: string): vo
   else ob.streamSettings = stream;
 }
 
+// Keys that describe a rule without narrowing what it matches.
+const NON_MATCHER_KEYS = new Set([
+  'type',
+  'enabled',
+  'comment',
+  'ruleTag',
+  'outboundTag',
+  'webhook',
+]);
+
+function isEmptyValue(value: unknown): boolean {
+  if (value == null || value === '') return true;
+  return typeof value === 'object' && Object.keys(value).length === 0;
+}
+
+// A Basics field owns only the enabled rules it can show in full.
+function basicRules(t: XraySettingsValue, outboundTag: string, property: string): Outbound[] {
+  const rules = (t.routing?.rules ?? []) as Outbound[];
+  return rules.filter((rule) => {
+    const values = rule?.[property];
+    return (
+      rule?.outboundTag === outboundTag &&
+      rule.enabled !== false &&
+      Array.isArray(values) &&
+      values.length > 0 &&
+      Object.entries(rule).every(
+        ([key, value]) => key === property || NON_MATCHER_KEYS.has(key) || isEmptyValue(value),
+      )
+    );
+  });
+}
+
 export function ruleGetter(
   t: XraySettingsValue | null,
   outboundTag: string,
   property: string,
 ): string[] {
-  if (!t?.routing?.rules) return [];
-  const out: string[] = [];
-  for (const rule of t.routing.rules) {
-    if (
-      rule &&
-      Object.prototype.hasOwnProperty.call(rule, property) &&
-      Object.prototype.hasOwnProperty.call(rule, 'outboundTag') &&
-      rule.outboundTag === outboundTag
-    ) {
-      const v = (rule as Record<string, unknown>)[property];
-      if (Array.isArray(v)) out.push(...(v as string[]));
-    }
-  }
-  return out;
+  if (!t) return [];
+  return basicRules(t, outboundTag, property).flatMap((rule) => rule[property] as string[]);
 }
 
 export function ruleSetter(
@@ -90,30 +139,22 @@ export function ruleSetter(
 ): void {
   if (!t.routing) return;
   if (!Array.isArray(t.routing.rules)) t.routing.rules = [];
-  const current = ruleGetter(t, outboundTag, property);
-  if (current.length === 0) {
-    t.routing.rules.push({ type: 'field', outboundTag, [property]: data });
+  const own = basicRules(t, outboundTag, property);
+  const present = new Set(ruleGetter(t, outboundTag, property));
+  const added = data.filter((value) => !present.has(value));
+  if (own.length === 0) {
+    if (added.length > 0) t.routing.rules.push({ type: 'field', outboundTag, [property]: added });
     return;
   }
-  const next: typeof t.routing.rules = [];
-  let inserted = false;
-  for (const rule of t.routing.rules) {
-    const matches =
-      rule &&
-      Object.prototype.hasOwnProperty.call(rule, property) &&
-      Object.prototype.hasOwnProperty.call(rule, 'outboundTag') &&
-      rule.outboundTag === outboundTag;
-    if (matches) {
-      if (!inserted && data.length > 0) {
-        (rule as Record<string, unknown>)[property] = data;
-        next.push(rule);
-        inserted = true;
-      }
-    } else {
-      next.push(rule);
-    }
-  }
-  t.routing.rules = next;
+  const wanted = new Set(data);
+  const emptied = new Set<unknown>();
+  own.forEach((rule, i) => {
+    const kept = (rule[property] as string[]).filter((value) => wanted.has(value));
+    if (i === 0) kept.push(...added);
+    rule[property] = kept;
+    if (kept.length === 0) emptied.add(rule);
+  });
+  t.routing.rules = t.routing.rules.filter((rule) => !emptied.has(rule));
 }
 
 export function syncOutbound(t: XraySettingsValue, tag: string, settings: Record<string, unknown>) {
@@ -121,7 +162,8 @@ export function syncOutbound(t: XraySettingsValue, tag: string, settings: Record
   const rules = t.routing.rules || [];
   const haveRules = rules.some((r) => r?.outboundTag === tag);
   const idx = t.outbounds.findIndex((o) => o?.tag === tag);
-  if (!haveRules && idx > 0) t.outbounds.splice(idx, 1);
+  // direct is never pruned: it carries the private-IP block the recreated stub would lack.
+  if (!haveRules && idx > 0 && tag !== 'direct') t.outbounds.splice(idx, 1);
   if (haveRules && idx < 0) t.outbounds.push(settings as never);
 }
 
@@ -144,38 +186,5 @@ export function setDefaultOutboundTag(t: XraySettingsValue, tag: string): void {
   } else if (idx > 0) {
     const [moved] = t.outbounds.splice(idx, 1);
     t.outbounds.unshift(moved);
-  }
-}
-
-export function propagateOutboundTagRename(
-  t: XraySettingsValue,
-  oldTag: string,
-  newTag: string,
-): void {
-  if (!oldTag || !newTag || oldTag === newTag) return;
-
-  const rules = t.routing?.rules;
-  if (Array.isArray(rules)) {
-    for (const rule of rules) {
-      if (rule?.outboundTag === oldTag) rule.outboundTag = newTag;
-    }
-  }
-
-  const balancers = t.routing?.balancers;
-  if (Array.isArray(balancers)) {
-    for (const balancer of balancers) {
-      if (balancer?.fallbackTag === oldTag) balancer.fallbackTag = newTag;
-      if (Array.isArray(balancer?.selector)) {
-        balancer.selector = balancer.selector.map((sel) => (sel === oldTag ? newTag : sel));
-      }
-    }
-  }
-
-  if (Array.isArray(t.outbounds)) {
-    for (const outbound of t.outbounds) {
-      const sockopt = (outbound as { streamSettings?: { sockopt?: { dialerProxy?: string } } })
-        ?.streamSettings?.sockopt;
-      if (sockopt?.dialerProxy === oldTag) sockopt.dialerProxy = newTag;
-    }
   }
 }

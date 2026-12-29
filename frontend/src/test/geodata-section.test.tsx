@@ -1,9 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { keys } from '@/api/queryKeys';
 import GeodataSection from '@/pages/index/GeodataSection';
 import { HttpUtil, Msg } from '@/utils';
+
+import { makeTestQueryClient, renderWithProviders } from './test-utils';
 
 const STANDARD_SOURCES = [
   {
@@ -55,7 +58,7 @@ describe('GeodataSection', () => {
     );
     const user = userEvent.setup();
 
-    render(<GeodataSection active onBusy={vi.fn()} onClose={vi.fn()} />);
+    renderWithProviders(<GeodataSection active onBusy={vi.fn()} onClose={vi.fn()} />);
 
     await screen.findByRole('button', {
       name: 'Use standard sources',
@@ -75,5 +78,27 @@ describe('GeodataSection', () => {
         expect(screen.getByDisplayValue(source.file)).toBeTruthy();
       }
     });
+  });
+
+  it('marks the cached Xray config stale once the new template is saved', async () => {
+    vi.spyOn(HttpUtil, 'post').mockResolvedValue(
+      new Msg(true, '', JSON.stringify({ xraySetting: { outbounds: [] } })),
+    );
+    const queryClient = makeTestQueryClient();
+    queryClient.setQueryData(keys.xray.config(), { xraySetting: {} });
+    const user = userEvent.setup();
+
+    renderWithProviders(<GeodataSection active onBusy={vi.fn()} onClose={vi.fn()} />, {
+      queryClient,
+    });
+
+    const save = screen.getByRole('button', { name: 'Save & Restart Xray' });
+    await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
+    await user.click(save);
+    await user.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(keys.xray.config())?.isInvalidated).toBe(true),
+    );
   });
 });

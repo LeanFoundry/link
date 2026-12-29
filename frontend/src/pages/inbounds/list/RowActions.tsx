@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Button, Dropdown, type MenuProps } from 'antd';
+import { Button, Dropdown, Tooltip, type MenuProps } from 'antd';
 import {
   MoreOutlined,
   EditOutlined,
@@ -9,38 +9,49 @@ import {
   BlockOutlined,
   DeleteOutlined,
   InfoCircleOutlined,
-  TagsOutlined,
+  ApiOutlined,
   UsergroupAddOutlined,
   UsergroupDeleteOutlined,
 } from '@ant-design/icons';
 
-import { isInboundMultiUser } from './helpers';
+import { isInboundEditable, isInboundMultiUser } from './helpers';
 import type { DBInboundRecord, RowAction } from './types';
 
 interface RowActionsMenuProps {
   record: DBInboundRecord;
-  subEnable: boolean;
   hasClients: boolean;
+  managed: boolean;
   onClick: (key: RowAction) => void;
   isMobile?: boolean;
 }
 
 export function buildRowActionsMenu({
   record,
-  subEnable,
   t,
   isMobile,
   hasClients,
+  managed,
 }: {
   record: DBInboundRecord;
-  subEnable: boolean;
   t: (k: string) => string;
   isMobile?: boolean;
   hasClients?: boolean;
+  managed?: boolean;
 }): MenuProps['items'] {
   const items: MenuProps['items'] = [];
-  if (isMobile) {
-    items.push({ key: 'edit', icon: <EditOutlined aria-hidden />, label: t('edit') });
+  if (isMobile && managed) {
+    items.push({
+      key: 'connections',
+      icon: <ApiOutlined aria-hidden />,
+      label: t('pages.inbounds.editInConnections'),
+    });
+  } else if (isMobile) {
+    items.push({
+      key: 'edit',
+      icon: <EditOutlined aria-hidden />,
+      label: t('edit'),
+      disabled: !isInboundEditable(record),
+    });
   }
   if (isInboundMultiUser(record)) {
     items.push({
@@ -48,13 +59,6 @@ export function buildRowActionsMenu({
       icon: <ExportOutlined aria-hidden />,
       label: t('pages.inbounds.export'),
     });
-    if (subEnable) {
-      items.push({
-        key: 'subs',
-        icon: <ExportOutlined aria-hidden />,
-        label: `${t('pages.inbounds.export')} — ${t('pages.settings.subSettings')}`,
-      });
-    }
   } else {
     items.push({
       key: 'showInfo',
@@ -72,11 +76,14 @@ export function buildRowActionsMenu({
     icon: <RetweetOutlined aria-hidden />,
     label: t('pages.inbounds.resetTraffic'),
   });
-  items.push({
-    key: 'clone',
-    icon: <BlockOutlined aria-hidden />,
-    label: t('pages.inbounds.clone'),
-  });
+  // A cloned Hysteria2 inbound would belong to no connection.
+  if (record.protocol !== 'hysteria') {
+    items.push({
+      key: 'clone',
+      icon: <BlockOutlined aria-hidden />,
+      label: t('pages.inbounds.clone'),
+    });
+  }
   if (isInboundMultiUser(record)) {
     items.push({
       key: 'attachExisting',
@@ -94,11 +101,6 @@ export function buildRowActionsMenu({
       key: 'detachClients',
       icon: <UsergroupDeleteOutlined aria-hidden />,
       label: t('pages.inbounds.detachClients'),
-    });
-    items.push({
-      key: 'addToGroup',
-      icon: <TagsOutlined aria-hidden />,
-      label: t('pages.inbounds.addClientsToGroup'),
     });
     items.push({ type: 'divider' });
     items.push({
@@ -119,22 +121,36 @@ export function buildRowActionsMenu({
   return items;
 }
 
-export function RowActionsCell({ record, subEnable, hasClients, onClick }: RowActionsMenuProps) {
+export function RowActionsCell({ record, hasClients, managed, onClick }: RowActionsMenuProps) {
   const { t } = useTranslation();
   return (
     <div className="action-buttons">
-      <Button
-        type="text"
-        size="small"
-        style={{ fontSize: 16 }}
-        icon={<EditOutlined aria-hidden />}
-        aria-label={t('edit')}
-        onClick={() => onClick('edit')}
-      />
+      {managed ? (
+        <Tooltip title={t('pages.inbounds.editInConnections')}>
+          <Button
+            type="text"
+            size="small"
+            style={{ fontSize: 16 }}
+            icon={<ApiOutlined aria-hidden />}
+            aria-label={t('pages.inbounds.editInConnections')}
+            onClick={() => onClick('connections')}
+          />
+        </Tooltip>
+      ) : (
+        <Button
+          type="text"
+          size="small"
+          style={{ fontSize: 16 }}
+          icon={<EditOutlined aria-hidden />}
+          aria-label={t('edit')}
+          disabled={!isInboundEditable(record)}
+          onClick={() => onClick('edit')}
+        />
+      )}
       <Dropdown
         trigger={['click']}
         menu={{
-          items: buildRowActionsMenu({ record, subEnable, t, hasClients }),
+          items: buildRowActionsMenu({ record, t, hasClients, managed }),
           onClick: ({ key }) => onClick(key as RowAction),
         }}
       >

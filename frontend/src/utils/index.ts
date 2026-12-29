@@ -1,4 +1,3 @@
-import i18next from 'i18next';
 import { httpRequest } from '@/api/http-init';
 import type { HttpResponse } from '@/api/http-init';
 import { getMessage } from './messageBus';
@@ -39,13 +38,6 @@ export class HttpUtil {
     if (msg.success) {
       if (!silentSuccess) {
         getMessage().success(msg.msg);
-      }
-      if (
-        msg.obj &&
-        typeof msg.obj === 'object' &&
-        (msg.obj as { nodePending?: unknown }).nodePending === true
-      ) {
-        getMessage().warning(i18next.t('pages.inbounds.toasts.savedNodeOfflineWillSync'));
       }
       return;
     }
@@ -249,23 +241,6 @@ export class RandomUtil {
     });
   }
 
-  static randomShadowsocksPassword(method: string = '2022-blake3-aes-256-gcm'): string {
-    const length = method === '2022-blake3-aes-128-gcm' ? 16 : 32;
-    const array = new Uint8Array(length);
-    window.crypto.getRandomValues(array);
-    return Base64.alternativeEncode(String.fromCharCode(...array));
-  }
-
-  static isShadowsocks2022Password(password: string, method: string): boolean {
-    if (!method || method.substring(0, 4) !== '2022') return true;
-    const expected = method === '2022-blake3-aes-128-gcm' ? 16 : 32;
-    try {
-      return window.atob(password).length === expected;
-    } catch {
-      return false;
-    }
-  }
-
   static randomBase64(length: number = 16): string {
     const array = new Uint8Array(length);
     window.crypto.getRandomValues(array);
@@ -440,196 +415,6 @@ export class ObjectUtil {
       if (ra[key] !== rb[key]) return false;
     }
     return true;
-  }
-}
-
-export class Wireguard {
-  static gf(init?: ArrayLike<number>): Float64Array {
-    const r = new Float64Array(16);
-    if (init) {
-      for (let i = 0; i < init.length; ++i) r[i] = init[i];
-    }
-    return r;
-  }
-
-  static pack(o: Uint8Array, n: Float64Array): void {
-    let b: number;
-    const m = this.gf();
-    const t = this.gf();
-    for (let i = 0; i < 16; ++i) t[i] = n[i];
-    this.carry(t);
-    this.carry(t);
-    this.carry(t);
-    for (let j = 0; j < 2; ++j) {
-      m[0] = t[0] - 0xffed;
-      for (let i = 1; i < 15; ++i) {
-        m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1);
-        m[i - 1] &= 0xffff;
-      }
-      m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1);
-      b = (m[15] >> 16) & 1;
-      m[14] &= 0xffff;
-      this.cswap(t, m, 1 - b);
-    }
-    for (let i = 0; i < 16; ++i) {
-      o[2 * i] = t[i] & 0xff;
-      o[2 * i + 1] = t[i] >> 8;
-    }
-  }
-
-  static carry(o: Float64Array): void {
-    for (let i = 0; i < 16; ++i) {
-      o[(i + 1) % 16] += (i < 15 ? 1 : 38) * Math.floor(o[i] / 65536);
-      o[i] &= 0xffff;
-    }
-  }
-
-  static cswap(p: Float64Array, q: Float64Array, b: number): void {
-    const c = ~(b - 1);
-    let t: number;
-    for (let i = 0; i < 16; ++i) {
-      t = c & (p[i] ^ q[i]);
-      p[i] ^= t;
-      q[i] ^= t;
-    }
-  }
-
-  static add(o: Float64Array, a: Float64Array, b: Float64Array): void {
-    for (let i = 0; i < 16; ++i) o[i] = (a[i] + b[i]) | 0;
-  }
-
-  static subtract(o: Float64Array, a: Float64Array, b: Float64Array): void {
-    for (let i = 0; i < 16; ++i) o[i] = (a[i] - b[i]) | 0;
-  }
-
-  static multmod(o: Float64Array, a: Float64Array, b: Float64Array): void {
-    const t = new Float64Array(31);
-    for (let i = 0; i < 16; ++i) {
-      for (let j = 0; j < 16; ++j) t[i + j] += a[i] * b[j];
-    }
-    for (let i = 0; i < 15; ++i) t[i] += 38 * t[i + 16];
-    for (let i = 0; i < 16; ++i) o[i] = t[i];
-    this.carry(o);
-    this.carry(o);
-  }
-
-  static invert(o: Float64Array, i: Float64Array): void {
-    const c = this.gf();
-    for (let a = 0; a < 16; ++a) c[a] = i[a];
-    for (let a = 253; a >= 0; --a) {
-      this.multmod(c, c, c);
-      if (a !== 2 && a !== 4) this.multmod(c, c, i);
-    }
-    for (let a = 0; a < 16; ++a) o[a] = c[a];
-  }
-
-  static clamp(z: Uint8Array): void {
-    z[31] = (z[31] & 127) | 64;
-    z[0] &= 248;
-  }
-
-  static generatePublicKey(privateKey: Uint8Array): Uint8Array {
-    let r: number;
-    const z = new Uint8Array(32);
-    const a = this.gf([1]);
-    const b = this.gf([9]);
-    const c = this.gf();
-    const d = this.gf([1]);
-    const e = this.gf();
-    const f = this.gf();
-    const _121665 = this.gf([0xdb41, 1]);
-    const _9 = this.gf([9]);
-    for (let i = 0; i < 32; ++i) z[i] = privateKey[i];
-    this.clamp(z);
-    for (let i = 254; i >= 0; --i) {
-      r = (z[i >>> 3] >>> (i & 7)) & 1;
-      this.cswap(a, b, r);
-      this.cswap(c, d, r);
-      this.add(e, a, c);
-      this.subtract(a, a, c);
-      this.add(c, b, d);
-      this.subtract(b, b, d);
-      this.multmod(d, e, e);
-      this.multmod(f, a, a);
-      this.multmod(a, c, a);
-      this.multmod(c, b, e);
-      this.add(e, a, c);
-      this.subtract(a, a, c);
-      this.multmod(b, a, a);
-      this.subtract(c, d, f);
-      this.multmod(a, c, _121665);
-      this.add(a, a, d);
-      this.multmod(c, c, a);
-      this.multmod(a, d, f);
-      this.multmod(d, b, _9);
-      this.multmod(b, e, e);
-      this.cswap(a, b, r);
-      this.cswap(c, d, r);
-    }
-    this.invert(c, c);
-    this.multmod(a, a, c);
-    this.pack(z, a);
-    return z;
-  }
-
-  static generatePresharedKey(): Uint8Array {
-    const privateKey = new Uint8Array(32);
-    window.crypto.getRandomValues(privateKey);
-    return privateKey;
-  }
-
-  static generatePrivateKey(): Uint8Array {
-    const privateKey = this.generatePresharedKey();
-    this.clamp(privateKey);
-    return privateKey;
-  }
-
-  static encodeBase64(dest: Uint8Array, src: Uint8Array): void {
-    const input = Uint8Array.from([
-      (src[0] >> 2) & 63,
-      ((src[0] << 4) | (src[1] >> 4)) & 63,
-      ((src[1] << 2) | (src[2] >> 6)) & 63,
-      src[2] & 63,
-    ]);
-    for (let i = 0; i < 4; ++i) {
-      dest[i] =
-        input[i] +
-        65 +
-        (((25 - input[i]) >> 8) & 6) -
-        (((51 - input[i]) >> 8) & 75) -
-        (((61 - input[i]) >> 8) & 15) +
-        (((62 - input[i]) >> 8) & 3);
-    }
-  }
-
-  static keyToBase64(key: Uint8Array): string {
-    let i: number;
-    const base64 = new Uint8Array(44);
-    for (i = 0; i < 32 / 3; ++i) {
-      this.encodeBase64(base64.subarray(i * 4), key.subarray(i * 3));
-    }
-    this.encodeBase64(base64.subarray(i * 4), Uint8Array.from([key[i * 3 + 0], key[i * 3 + 1], 0]));
-    base64[43] = 61;
-    return String.fromCharCode.apply(null, Array.from(base64));
-  }
-
-  static keyFromBase64(encoded: string): Uint8Array {
-    const binaryStr = atob(encoded);
-    const bytes = new Uint8Array(binaryStr.length);
-    for (let i = 0; i < binaryStr.length; i++) {
-      bytes[i] = binaryStr.charCodeAt(i);
-    }
-    return bytes;
-  }
-
-  static generateKeypair(secretKey: string = ''): { publicKey: string; privateKey: string } {
-    const privateKey =
-      secretKey.length > 0 ? this.keyFromBase64(secretKey) : this.generatePrivateKey();
-    const publicKey = this.generatePublicKey(privateKey);
-    return {
-      publicKey: this.keyToBase64(publicKey),
-      privateKey: secretKey.length > 0 ? secretKey : this.keyToBase64(privateKey),
-    };
   }
 }
 
@@ -991,19 +776,12 @@ export class FileManager {
   }
 }
 
-export type CalendarKind = 'gregorian' | 'jalalian';
-
 export class IntlUtil {
-  static formatDate(
-    date: string | number | Date | null | undefined,
-    calendar: CalendarKind = 'gregorian',
-    language?: string,
-  ): string {
+  static formatDate(date: string | number | Date | null | undefined, language?: string): string {
     if (date == null) return '';
     const d = new Date(date);
     if (!isFinite(d.getTime())) return '';
-    const resolvedLanguage = language ?? LanguageManager.getLanguage();
-    const locale = calendar === 'jalalian' ? 'fa-IR' : resolvedLanguage;
+    const locale = language ?? LanguageManager.getLanguage();
 
     const intlOptions: Intl.DateTimeFormatOptions = {
       year: 'numeric',

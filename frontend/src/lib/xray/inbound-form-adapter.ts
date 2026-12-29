@@ -1,22 +1,10 @@
-import { resolveTuicServerSettings } from '@/lib/tuic';
 import type {
   InboundFormValues,
   ShareAddrStrategy,
   TrafficReset,
 } from '@/schemas/forms/inbound-form';
 import type { InboundSettings } from '@/schemas/protocols/inbound';
-import {
-  AmneziawgClientSchema,
-  HysteriaClientSchema,
-  MasqueClientSchema,
-  MtprotoClientSchema,
-  ShadowsocksClientSchema,
-  TrojanClientSchema,
-  TuicClientSchema,
-  VlessClientSchema,
-  VmessClientSchema,
-  WireguardClientSchema,
-} from '@/schemas/protocols/inbound';
+import { VlessClientSchema } from '@/schemas/protocols/inbound';
 import type { StreamSettings } from '@/schemas/api/inbound';
 import type { Sniffing } from '@/schemas/primitives';
 import type { z } from 'zod';
@@ -24,9 +12,9 @@ import {
   dropEmptyFinalMask,
   normalizeStreamSettingsForWire,
 } from '@/lib/xray/stream-wire-normalize';
-import { canEnableSniffing } from '@/lib/xray/protocol-capabilities';
 import { tlsCertUsesFiles } from '@/schemas/protocols/security/tls';
 import { SockoptStreamSettingsSchema } from '@/schemas/protocols/stream/sockopt';
+import { aliasRealityKeys } from '@/schemas/protocols/security/reality';
 import { XHttpStreamSettingsSchema, XHttpXmuxSchema } from '@/schemas/protocols/stream/xhttp';
 import { liftLegacyXDriveService } from '@/schemas/protocols/stream/xdrive';
 
@@ -56,7 +44,6 @@ export interface RawInboundRow {
   trafficReset?: string;
   trafficResetDay?: number;
   lastTrafficResetTime?: number;
-  nodeId?: number | null;
   shareAddrStrategy?: string;
   shareAddr?: string;
   subSortIndex?: number;
@@ -86,7 +73,6 @@ export interface WireInboundPayload {
   sniffing: string;
   tag: string;
   clientStats?: unknown;
-  nodeId?: number;
   shareAddrStrategy: ShareAddrStrategy;
   shareAddr: string;
   subSortIndex: number;
@@ -140,9 +126,7 @@ const NETWORK_SETTINGS_KEY: Record<string, string> = {
   grpc: 'grpcSettings',
   httpupgrade: 'httpupgradeSettings',
   xhttp: 'xhttpSettings',
-  hysteria: 'hysteriaSettings',
   xdrive: 'xdriveSettings',
-  masque: 'masqueSettings',
 };
 
 function healStreamNetworkKey(stream: Record<string, unknown>): void {
@@ -174,11 +158,7 @@ function stripTlsCertUseFile(stream: Record<string, unknown>): void {
 export function rawInboundToFormValues(row: RawInboundRow): InboundFormValues {
   const protocol = (row.protocol || 'vless') as InboundSettings['protocol'];
   const rawSettings = coerceJsonObject(row.settings);
-  const settings = (
-    protocol === 'tuic'
-      ? { clients: rawSettings.clients, server: resolveTuicServerSettings(rawSettings) }
-      : rawSettings
-  ) as InboundSettings['settings'];
+  const settings = rawSettings as InboundSettings['settings'];
   const rawStream = coerceJsonObject(row.streamSettings);
   const streamSettings =
     Object.keys(rawStream).length > 0 ? (rawStream as StreamSettings) : undefined;
@@ -197,6 +177,9 @@ export function rawInboundToFormValues(row: RawInboundRow): InboundFormValues {
         xhttp.enableXmux = true;
         xhttp.xmux = { ...XMUX_DEFAULTS, ...(xmux as Record<string, unknown>) };
       }
+    }
+    if (streamRecord.realitySettings) {
+      streamRecord.realitySettings = aliasRealityKeys(streamRecord.realitySettings);
     }
     const so = streamRecord.sockopt;
     if (so && typeof so === 'object' && !Array.isArray(so)) {
@@ -231,7 +214,6 @@ export function rawInboundToFormValues(row: RawInboundRow): InboundFormValues {
     trafficReset: coerceTrafficReset(row.trafficReset),
     trafficResetDay: Math.min(31, Math.max(1, row.trafficResetDay ?? 1)),
     lastTrafficResetTime: row.lastTrafficResetTime ?? 0,
-    nodeId: row.nodeId ?? null,
     shareAddrStrategy: coerceShareAddrStrategy(row.shareAddrStrategy),
     shareAddr: row.shareAddr ?? '',
     subSortIndex: row.subSortIndex == null || row.subSortIndex === 0 ? 1 : row.subSortIndex,
@@ -246,7 +228,7 @@ export function rawInboundToFormValues(row: RawInboundRow): InboundFormValues {
 // and empty objects are PRESERVED — legacy XrayCommonClass.toJson() kept
 // shells like `tcpSettings: {}` so xray-core picks up its built-in
 // defaults, and stripping them led the FE to lose required-but-empty
-// arrays (vless clients, wireguard peers, etc.) which the Go side then
+// arrays (vless clients, etc.) which the Go side then
 // serialized back as `null`. Primitive values (including 0, false, '')
 // are kept verbatim.
 export function pruneEmpty(value: unknown): unknown {
@@ -265,39 +247,10 @@ export function pruneEmpty(value: unknown): unknown {
   return value;
 }
 
-// Per-protocol client field whitelist — the Zod schemas in
-// schemas/protocols/inbound/<proto>.ts define which keys a given
-// protocol's clients accept on the wire. When a global client is created
-// the panel may persist cross-protocol fields on the same row (`auth` for
-// hysteria, `password` for trojan, `security` for vmess, etc.); rendering
-// those inside a vless inbound's settings.clients is confusing and rides
-// dead weight in the wire payload. Parsing through the protocol's schema
-// gives us the canonical projection.
+// Projects each client through the VLESS schema so fields it does not define
+// don't ride in the payload.
 function clientSchemaForProtocol(protocol: string): z.ZodType | null {
-  switch (protocol) {
-    case 'vless':
-      return VlessClientSchema;
-    case 'vmess':
-      return VmessClientSchema;
-    case 'trojan':
-      return TrojanClientSchema;
-    case 'shadowsocks':
-      return ShadowsocksClientSchema;
-    case 'hysteria':
-      return HysteriaClientSchema;
-    case 'wireguard':
-      return WireguardClientSchema;
-    case 'mtproto':
-      return MtprotoClientSchema;
-    case 'amneziawg':
-      return AmneziawgClientSchema;
-    case 'tuic':
-      return TuicClientSchema;
-    case 'masque':
-      return MasqueClientSchema;
-    default:
-      return null;
-  }
+  return protocol === 'vless' ? VlessClientSchema : null;
 }
 
 export function normalizeClients(protocol: string, clients: unknown): unknown {
@@ -333,22 +286,11 @@ export function dropLegacyOptionalEmpties(
   settings: Record<string, unknown>,
   stream: Record<string, unknown> | undefined,
 ): void {
-  // VLESS/Trojan emit `fallbacks` only when non-empty.
+  // VLESS emits `fallbacks` only when non-empty.
   const fb = settings.fallbacks;
   if (Array.isArray(fb) && fb.length === 0) delete settings.fallbacks;
 
-  if (stream) {
-    dropEmptyFinalMask(stream);
-
-    // Hysteria's per-client auth lives in settings.clients[*].auth; the
-    // streamSettings.hysteriaSettings.auth slot is a holdover from older
-    // hysteria builds and serves no purpose on the inbound side, so an
-    // empty value shouldn't ride along in the JSON payload.
-    const hs = stream.hysteriaSettings as { auth?: string } | undefined;
-    if (hs && typeof hs === 'object' && (hs.auth === '' || hs.auth == null)) {
-      delete hs.auth;
-    }
-  }
+  if (stream) dropEmptyFinalMask(stream);
 }
 
 // An existing inbound's clients change only through the client endpoints, so
@@ -392,11 +334,7 @@ export function formValuesToWirePayload(
     protocol: values.protocol,
     settings: JSON.stringify(settingsPruned),
     streamSettings: streamPruned ? JSON.stringify(streamPruned) : '',
-    // mtproto is mtg-served, not Xray, so sniffing never applies — emit empty
-    // rather than the default { enabled: false } so the row carries no sniffing.
-    sniffing: canEnableSniffing({ protocol: values.protocol })
-      ? JSON.stringify(normalizeSniffing(values.sniffing))
-      : '',
+    sniffing: JSON.stringify(normalizeSniffing(values.sniffing)),
     tag: values.tag,
     shareAddrStrategy: values.shareAddrStrategy,
     shareAddr: values.shareAddr,
@@ -404,6 +342,5 @@ export function formValuesToWirePayload(
     excludeFromSub: values.excludeFromSub,
     disableFlow: values.disableFlow,
   };
-  if (values.nodeId != null) payload.nodeId = values.nodeId;
   return payload;
 }

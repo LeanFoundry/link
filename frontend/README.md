@@ -1,9 +1,8 @@
 # 3x-ui frontend
 
-React 19 + Ant Design 6 + TypeScript + Vite 8. Three SPA bundles —
-`index.html` (admin panel SPA, all `/panel/*` routes), `login.html`
-(login + 2FA), and `subpage.html` (public subscription viewer). All
-three are built into `../internal/web/dist/` and embedded into the Go binary
+React 19 + Ant Design 6 + TypeScript + Vite 8. Two SPA bundles —
+`index.html` (admin panel SPA, all `/panel/*` routes) and `login.html`
+(login + 2FA). Both are built into `../internal/web/dist/` and embedded into the Go binary
 via `embed.FS`.
 
 State is split between local `useState`, TanStack Query for server
@@ -40,12 +39,12 @@ production-style links work without round-tripping through Go.
 | `npm run test` | Vitest single run (schema fixtures, link parsers, …) |
 | `npm run test:watch` | Vitest watch mode |
 | `npm run storybook` | Storybook dev server on `:6006` (component workbench + autodocs) |
-| `npm run build-storybook` | Static Storybook build — CI compile-checks every story |
+| `npm run build-storybook` | Static Storybook build — compile-checks every story |
 | `npm run gen:api` | Build `public/openapi.json` from `pages/api-docs/endpoints.ts` |
 | `npm run gen:zod` | Run the Go-side openapigen tool → `src/generated/{zod,types,schemas,examples}.ts` |
 
-CI runs `typecheck`, `lint`, `format:check`, `test`, `build`, and
-`build-storybook` on every PR (see `../.github/workflows/ci.yml`).
+`make verify` runs `typecheck`, `lint`, `format:check`, `test`, `build`, and
+`build-storybook`; no CI job does.
 
 ### One-off: scan for deprecated APIs
 
@@ -87,7 +86,7 @@ normal network requests.
 
 ```
 frontend/
-├── index.html, login.html, subpage.html  # 3 Vite entries
+├── index.html, login.html                # 2 Vite entries
 ├── tsconfig.json
 ├── .oxlintrc.json                        # oxlint config (replaces the ESLint flat config)
 ├── .oxfmtrc.json                         # oxfmt config (Prettier-compatible settings)
@@ -105,8 +104,8 @@ frontend/
     ├── main.tsx         # Shared root for the admin SPA (index.html)
     ├── routes.tsx       # react-router routes mounted under /panel/
     ├── pages/           # One folder per route, page component + helpers
-    │   ├── index/, login/, inbounds/, clients/, xray/, nodes/,
-    │   ├── settings/, api-docs/, sub/
+    │   ├── index/, login/, inbounds/, clients/, xray/,
+    │   ├── settings/, api-docs/
     ├── layouts/         # AdminLayout (sidebar + header + outlet)
     ├── components/      # Cross-page React components (+ co-located *.stories.tsx)
     ├── hooks/           # useClients, useTheme, useWebSocket, …
@@ -141,8 +140,7 @@ schemas/
 ├── api/             # Backend response shapes (e.g. SlimInboundSchema)
 ├── forms/           # User-facing form shapes (narrower than api/)
 ├── protocols/
-│   ├── inbound/     # Per-protocol settings (vmess, vless, trojan, …)
-│   ├── outbound/
+│   ├── inbound/     # Per-protocol settings (vless)
 │   ├── stream/      # Network transports (tcp, ws, grpc, xhttp, kcp, …)
 │   └── security/    # TLS, Reality, none
 ├── client.ts, dns.ts, routing.ts, setting.ts, status.ts, xray.ts
@@ -213,10 +211,7 @@ via `import.meta.glob`.
 
 Reusable components in `src/components/` are developed and documented in
 **Storybook** (`@storybook/react-vite`). It is a component workbench, not part
-of the shipped panel — nothing here is embedded into the Go binary. The built
-Storybook is published with the docs site at
-[docs.sanaei.dev/storybook](https://docs.sanaei.dev/storybook/) by
-`.github/workflows/docs-deploy.yml`.
+of the shipped panel — nothing here is embedded into the Go binary.
 
 ```sh
 npm run storybook        # dev server on http://localhost:6006

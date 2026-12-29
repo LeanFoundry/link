@@ -11,6 +11,7 @@ import type { FallbackRow } from '@/schemas/forms/inbound-form';
 
 interface FallbacksCardProps {
   fallbacks: FallbackRow[];
+  loaded: boolean;
   fallbackChildOptions: { label: string; value: number }[];
   addFallback: () => void;
   updateFallback: (rowKey: string, patch: Partial<FallbackRow>) => void;
@@ -21,6 +22,7 @@ interface FallbacksCardProps {
 
 export default function FallbacksCard({
   fallbacks,
+  loaded,
   fallbackChildOptions,
   addFallback,
   updateFallback,
@@ -38,6 +40,7 @@ export default function FallbacksCard({
         size="small"
         icon={<PlusOutlined aria-hidden />}
         onClick={addFallback}
+        disabled={!loaded}
       >
         {t('pages.inbounds.fallbacks.add') || 'Add fallback'}
       </Button>
@@ -45,7 +48,9 @@ export default function FallbacksCard({
         size="small"
         onClick={addAllFallbacks}
         disabled={
-          fallbackChildOptions.length === 0 || fallbacks.length >= fallbackChildOptions.length
+          !loaded ||
+          fallbackChildOptions.length === 0 ||
+          fallbacks.length >= fallbackChildOptions.length
         }
         title={t('pages.inbounds.form.addAllFallbackTooltip')}
       >

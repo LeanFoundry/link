@@ -7,19 +7,6 @@ import type { InboundOption } from '@/hooks/useClients';
 import { formatInboundLabel } from '@/lib/inbounds/label';
 import type { BulkDetachResult } from '@/schemas/client';
 
-const MULTI_USER_PROTOCOLS = new Set([
-  'vmess',
-  'vless',
-  'trojan',
-  'hysteria',
-  'shadowsocks',
-  'wireguard',
-  'mtproto',
-  'amneziawg',
-  'tuic',
-  'masque',
-]);
-
 interface BulkDetachInboundsModalProps {
   open: boolean;
   count: number;
@@ -49,12 +36,10 @@ export default function BulkDetachInboundsModal({
   }
 
   const targetOptions = useMemo(() => {
-    return (inbounds || [])
-      .filter((ib) => MULTI_USER_PROTOCOLS.has((ib.protocol || '').toLowerCase()))
-      .map((ib) => ({
-        value: ib.id,
-        label: formatInboundLabel(ib.tag, ib.remark),
-      }));
+    return (inbounds || []).map((ib) => ({
+      value: ib.id,
+      label: formatInboundLabel(ib.tag, ib.remark),
+    }));
   }, [inbounds]);
 
   async function submit() {

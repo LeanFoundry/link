@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { formValuesToWirePayload } from '@/lib/xray/inbound-form-adapter';
-import { formValuesToWirePayload as outboundToWire } from '@/lib/xray/outbound-form-adapter';
 import {
   normalizeSockoptForWire,
   normalizeStreamSettingsForWire,
@@ -377,7 +376,7 @@ describe('normalizeStreamSettingsForWire tls', () => {
   it('drops empty uTLS fingerprints from inbound and outbound TLS shapes', () => {
     const out = normalizeStreamSettingsForWire(
       {
-        network: 'hysteria',
+        network: 'tcp',
         security: 'tls',
         tlsSettings: {
           fingerprint: '',
@@ -413,7 +412,6 @@ describe('inbound formValuesToWirePayload integration', () => {
       total: 0,
       trafficReset: 'never',
       lastTrafficResetTime: 0,
-      nodeId: null,
       protocol: 'vless',
       settings: {
         clients: [{ id: '7eeb09ed-ae97-400d-a1ce-2485fb904407', email: 'n' }],
@@ -461,13 +459,13 @@ describe('inbound formValuesToWirePayload integration', () => {
     expect(realitySettings.publicKey).toBe('pub');
   });
 
-  it('accepts Hysteria TLS with uTLS None and omits fingerprint on save', () => {
+  it('accepts VLESS TLS with uTLS None and omits fingerprint on save', () => {
     const values = {
-      remark: 'hy2',
+      remark: 'vless-tls',
       enable: true,
       port: 443,
       listen: '',
-      tag: 'hy2-443',
+      tag: 'in-443-tcp',
       expiryTime: 0,
       sniffing: { enabled: false },
       up: 0,
@@ -475,19 +473,14 @@ describe('inbound formValuesToWirePayload integration', () => {
       total: 0,
       trafficReset: 'never',
       lastTrafficResetTime: 0,
-      nodeId: null,
-      protocol: 'hysteria',
-      settings: { version: 2, clients: [] },
+      protocol: 'vless',
+      settings: { clients: [], decryption: 'none' },
       streamSettings: {
-        network: 'hysteria',
+        network: 'tcp',
         security: 'tls',
-        hysteriaSettings: {
-          version: 2,
-          auth: 'auth',
-          udpIdleTimeout: 60,
-        },
+        tcpSettings: {},
         tlsSettings: {
-          alpn: ['h3'],
+          alpn: ['h2'],
           certificates: [{ certificateFile: '/cert/server.pem', keyFile: '/cert/server.key' }],
           settings: {
             fingerprint: '',
@@ -521,7 +514,6 @@ describe('inbound formValuesToWirePayload integration', () => {
       total: 0,
       trafficReset: 'never',
       lastTrafficResetTime: 0,
-      nodeId: null,
       protocol: 'vless',
       settings: {
         clients: [{ id: '7eeb09ed-ae97-400d-a1ce-2485fb904407', email: 'n' }],
@@ -572,7 +564,6 @@ describe('inbound formValuesToWirePayload integration', () => {
       total: 0,
       trafficReset: 'never',
       lastTrafficResetTime: 0,
-      nodeId: null,
       protocol: 'vless',
       settings: {
         clients: [{ id: '7eeb09ed-ae97-400d-a1ce-2485fb904407', email: 'n' }],
@@ -607,36 +598,5 @@ describe('inbound formValuesToWirePayload integration', () => {
     const xhttp = stream.xhttpSettings as Record<string, unknown>;
 
     expect(xhttp).not.toHaveProperty('scMinPostsIntervalMs');
-  });
-});
-
-describe('freedom outbound sockopt wire payload', () => {
-  it('preserves happyEyeballs on direct freedom outbound', () => {
-    const wire = outboundToWire({
-      protocol: 'freedom',
-      tag: 'direct',
-      settings: { domainStrategy: 'UseIP' },
-      streamSettings: {
-        sockopt: {
-          domainStrategy: 'UseIP',
-          happyEyeballs: {
-            tryDelayMs: 150,
-            prioritizeIPv6: true,
-            interleave: 1,
-            maxConcurrentTry: 4,
-          },
-        },
-      },
-    } as Parameters<typeof outboundToWire>[0]);
-
-    expect(wire.streamSettings).toMatchObject({
-      sockopt: {
-        domainStrategy: 'UseIP',
-        happyEyeballs: {
-          tryDelayMs: 150,
-          prioritizeIPv6: true,
-        },
-      },
-    });
   });
 });

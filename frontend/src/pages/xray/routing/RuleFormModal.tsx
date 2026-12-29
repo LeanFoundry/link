@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Form, Input, Modal, Select, Space, Switch } from 'antd';
+import { Button, Form, Input, Modal, Select, Space, Switch, message } from 'antd';
 import { PlusOutlined, MinusOutlined } from '@ant-design/icons';
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import { InputAddon } from '@/components/ui';
@@ -8,20 +8,23 @@ import { GeoTokenInput } from '@/components/geodata';
 import { FormField } from '@/components/form/rhf';
 import { useClientOptions } from '@/api/queries/useClientOptions';
 import { useInboundOptions } from '@/api/queries/useInboundOptions';
+import { parseTokens } from '@/lib/xray/geoTokens';
 import { RuleFormSchema, type RuleFormValues } from '@/schemas/xray';
-import { buildRemarkByTag, formatInboundTag, isApiRule } from './helpers';
+import { arrJoin, buildRemarkByTag, formatInboundTag, isApiRule } from './helpers';
 
 export interface RoutingRule {
   enabled?: boolean;
   comment?: string;
   type?: string;
   domain?: string | string[];
+  domains?: string | string[];
   ip?: string | string[];
   port?: string;
   sourcePort?: string;
   vlessRoute?: string;
-  network?: string;
+  network?: string | string[];
   sourceIP?: string | string[];
+  source?: string | string[];
   user?: string | string[];
   inboundTag?: string[];
   protocol?: string[];
@@ -70,6 +73,11 @@ function csv(value: string): string[] {
     .filter(Boolean);
 }
 
+// An untouched field returns the stored entries: a regexp may hold a bare comma.
+function domainList(value: string, stored: string | string[] | undefined): string[] {
+  return Array.isArray(stored) && value === stored.join(',') ? stored : parseTokens(value);
+}
+
 export default function RuleFormModal({
   open,
   rule,
@@ -80,6 +88,7 @@ export default function RuleFormModal({
   onConfirm,
 }: RuleFormModalProps) {
   const { t } = useTranslation();
+  const [messageApi, messageContextHolder] = message.useMessage();
   const methods = useForm<RuleFormValues>({ defaultValues: initialForm() });
   const isEdit = rule != null;
 
@@ -104,16 +113,19 @@ export default function RuleFormModal({
   useEffect(() => {
     if (!open) return;
     if (rule) {
+      // Same precedence as xray-core: `domains` beats `domain`, `sourceIP` beats `source`.
+      const domain = rule.domains ?? rule.domain;
+      const sourceIP = rule.sourceIP ?? rule.source;
       methods.reset({
         enabled: rule.enabled !== false,
         comment: rule.comment || '',
-        domain: Array.isArray(rule.domain) ? rule.domain.join(',') : rule.domain || '',
+        domain: Array.isArray(domain) ? domain.join(',') : domain || '',
         ip: Array.isArray(rule.ip) ? rule.ip.join(',') : rule.ip || '',
-        port: rule.port || '',
-        sourcePort: rule.sourcePort || '',
-        vlessRoute: rule.vlessRoute || '',
-        network: rule.network || '',
-        sourceIP: Array.isArray(rule.sourceIP) ? rule.sourceIP.join(',') : rule.sourceIP || '',
+        port: String(rule.port ?? ''),
+        sourcePort: String(rule.sourcePort ?? ''),
+        vlessRoute: String(rule.vlessRoute ?? ''),
+        network: arrJoin(rule.network) || '',
+        sourceIP: Array.isArray(sourceIP) ? sourceIP.join(',') : sourceIP || '',
         user: Array.isArray(rule.user) ? rule.user.join(',') : rule.user || '',
         inboundTag: rule.inboundTag || [],
         protocol: rule.protocol || [],
@@ -130,13 +142,17 @@ export default function RuleFormModal({
 
   function submit() {
     const validated = RuleFormSchema.safeParse(methods.getValues());
-    if (!validated.success) return;
+    if (!validated.success) {
+      const fields = [...new Set(validated.error.issues.map((issue) => issue.path[0]))];
+      messageApi.error(`${t('pages.login.toasts.invalidFormData')} (${fields.join(', ')})`);
+      return;
+    }
     const v = validated.data;
     const built: Record<string, unknown> = {
       type: 'field',
       enabled: v.enabled,
       comment: v.comment,
-      domain: csv(v.domain),
+      domain: domainList(v.domain, rule?.domains ?? rule?.domain),
       ip: csv(v.ip),
       port: v.port,
       sourcePort: v.sourcePort,
@@ -150,7 +166,7 @@ export default function RuleFormModal({
       outboundTag: v.outboundTag === '' ? undefined : v.outboundTag,
       balancerTag: v.balancerTag === '' ? undefined : v.balancerTag,
     };
-    const managedKeys = new Set(Object.keys(built));
+    const managedKeys = new Set([...Object.keys(built), 'domains', 'source']);
     const out: Record<string, unknown> = {};
     if (rule) {
       for (const [key, value] of Object.entries(rule)) {
@@ -167,9 +183,7 @@ export default function RuleFormModal({
     onConfirm(out);
   }
 
-  const title = isEdit
-    ? `${t('edit')} ${t('pages.xray.Routings')}`
-    : `+ ${t('pages.xray.Routings')}`;
+  const title = isEdit ? `${t('edit')} ${t('pages.xray.Routings')}` : t('pages.xray.rules.add');
   const okText = isEdit ? t('pages.clients.submitEdit') : t('create');
 
   return (
@@ -183,6 +197,7 @@ export default function RuleFormModal({
       onOk={submit}
       onCancel={onClose}
     >
+      {messageContextHolder}
       <FormProvider {...methods}>
         <Form colon={false} labelCol={{ md: { span: 8 } }} wrapperCol={{ md: { span: 14 } }}>
           <FormField name="enabled" label={t('enable')} valueProp="checked">

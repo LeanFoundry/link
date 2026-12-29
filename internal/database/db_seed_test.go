@@ -10,54 +10,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/util/crypto"
 )
 
-func TestInitDB_GeneratesPerPanelSubscriptionPaths(t *testing.T) {
-	pathPattern := regexp.MustCompile(`^/[0-9a-z]{16}/$`)
-	loadPaths := func(dbPath string) map[string]string {
-		t.Helper()
-		if err := InitDB(dbPath); err != nil {
-			t.Fatalf("InitDB failed: %v", err)
-		}
-		defer func() {
-			if err := CloseDB(); err != nil {
-				t.Errorf("CloseDB failed: %v", err)
-			}
-		}()
-
-		keys := []string{"subPath", "subJsonPath", "subClashPath"}
-		paths := make(map[string]string, len(keys))
-		for _, key := range keys {
-			var setting model.Setting
-			if err := db.Where("key = ?", key).First(&setting).Error; err != nil {
-				t.Fatalf("read %s: %v", key, err)
-			}
-			if !pathPattern.MatchString(setting.Value) {
-				t.Fatalf("%s = %q, want /<16 lowercase alphanumeric characters>/", key, setting.Value)
-			}
-			paths[key] = setting.Value
-		}
-		if paths["subPath"] == paths["subJsonPath"] || paths["subPath"] == paths["subClashPath"] || paths["subJsonPath"] == paths["subClashPath"] {
-			t.Fatalf("subscription paths must be distinct: %v", paths)
-		}
-		return paths
-	}
-
-	firstDB := filepath.Join(t.TempDir(), "x-ui.db")
-	first := loadPaths(firstDB)
-	reloaded := loadPaths(firstDB)
-	for key, firstPath := range first {
-		if firstPath != reloaded[key] {
-			t.Fatalf("%s changed after restart: %q, then %q", key, firstPath, reloaded[key])
-		}
-	}
-
-	second := loadPaths(filepath.Join(t.TempDir(), "x-ui.db"))
-	for key, firstPath := range first {
-		if firstPath == second[key] {
-			t.Fatalf("%s reused across panels: %q", key, firstPath)
-		}
-	}
-}
-
 // Every launcher but install.sh serves the panel on the database as InitDB left
 // it, so a credential seeded here is one anyone on the network can log in with.
 func TestInitDBLeavesNoGuessableCredential(t *testing.T) {
@@ -252,7 +204,7 @@ func TestNormalizeInboundClientSubId_FillsMissingAndPreservesExisting(t *testing
 	}
 }
 
-func TestNormalizeSettingPaths_RepairsLegacyValues(t *testing.T) {
+func TestNormalizeSettingPaths_RepairsWebBasePathOnly(t *testing.T) {
 	dbDir := t.TempDir()
 	t.Setenv("XUI_DB_FOLDER", dbDir)
 	if err := InitDB(filepath.Join(dbDir, "x-ui.db")); err != nil {
@@ -261,13 +213,11 @@ func TestNormalizeSettingPaths_RepairsLegacyValues(t *testing.T) {
 	t.Cleanup(func() { _ = CloseDB() })
 
 	seed := []model.Setting{
-		{Key: "subJsonPath", Value: "YIrCXJOOOL"},
-		{Key: "subPath", Value: "/sub"},
-		{Key: "subClashPath", Value: "clash/"},
-		{Key: "webBasePath", Value: "/panel/"},
+		{Key: "webBasePath", Value: "panel"},
+		{Key: "subPath", Value: "sub"},
 	}
-	if err := db.Where("key IN ?", []string{"subPath", "subJsonPath", "subClashPath"}).Delete(&model.Setting{}).Error; err != nil {
-		t.Fatalf("clear generated subscription paths: %v", err)
+	if err := db.Where("key IN ?", []string{"webBasePath", "subPath"}).Delete(&model.Setting{}).Error; err != nil {
+		t.Fatalf("clear seeded paths: %v", err)
 	}
 	for i := range seed {
 		if err := db.Create(&seed[i]).Error; err != nil {
@@ -279,12 +229,7 @@ func TestNormalizeSettingPaths_RepairsLegacyValues(t *testing.T) {
 		t.Fatalf("normalizeSettingPaths: %v", err)
 	}
 
-	want := map[string]string{
-		"subJsonPath":  "/YIrCXJOOOL/",
-		"subPath":      "/sub/",
-		"subClashPath": "/clash/",
-		"webBasePath":  "/panel/",
-	}
+	want := map[string]string{"webBasePath": "/panel/", "subPath": "sub"}
 	for key, expected := range want {
 		var row model.Setting
 		if err := db.Where("key = ?", key).First(&row).Error; err != nil {
@@ -293,5 +238,36 @@ func TestNormalizeSettingPaths_RepairsLegacyValues(t *testing.T) {
 		if row.Value != expected {
 			t.Errorf("%s = %q, want %q", key, row.Value, expected)
 		}
+	}
+}
+
+// gorm's default:true turns an explicit false into true on Create, which would
+// switch a disabled client back on while the clients table is first seeded.
+func TestSeedClientsFromInboundJSON_KeepsDisabledClientsDisabled(t *testing.T) {
+	if err := InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = CloseDB() })
+
+	inbound := model.Inbound{
+		Tag:      "in-disabled",
+		Protocol: model.VLESS,
+		Port:     40001,
+		Settings: `{"clients":[{"id":"ce8d33df-3a64-4f10-8f9b-91c3a8e0c002","email":"off@example.com","enable":false}]}`,
+	}
+	if err := db.Create(&inbound).Error; err != nil {
+		t.Fatalf("create inbound: %v", err)
+	}
+
+	if err := seedClientsFromInboundJSON(); err != nil {
+		t.Fatalf("seedClientsFromInboundJSON: %v", err)
+	}
+
+	var row model.ClientRecord
+	if err := db.Where("email = ?", "off@example.com").First(&row).Error; err != nil {
+		t.Fatalf("read client: %v", err)
+	}
+	if row.Enable {
+		t.Fatal("disabled client was seeded as enabled")
 	}
 }

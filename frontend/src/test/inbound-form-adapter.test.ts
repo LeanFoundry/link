@@ -9,7 +9,6 @@ import {
 import { DBInbound, type DBInboundInit } from '@/models/dbinbound';
 import { InboundDbFieldsSchema, InboundFormSchema } from '@/schemas/forms/inbound-form';
 import { normalizeXhttpForWire } from '@/lib/xray/stream-wire-normalize';
-import { SockoptStreamSettingsSchema } from '@/schemas/protocols/stream/sockopt';
 
 // Round-trip: raw DB row → InboundFormValues → wire payload, asserting
 // that the JSON-stringified settings/streamSettings/sniffing in the
@@ -36,7 +35,6 @@ const vlessRow: RawInboundRow = {
   trafficResetDay: 15,
   lastTrafficResetTime: 0,
   tag: 'inbound-1',
-  nodeId: null,
   settings: {
     clients: [
       {
@@ -121,44 +119,7 @@ describe('rawInboundToFormValues', () => {
   });
 });
 
-// Regression: wireguard (UDP-only) and tunnel (dokodemo-door) have no
-// user-selectable transport, so the modal submits streamSettings WITHOUT a
-// `network` key — just `security`, plus `sockopt` for tunnel's TProxy. The
-// network schema must accept that transportless shape; before the transportless
-// union branch landed it failed with "Invalid discriminator value. Expected
-// 'tcp' | ..." and blocked every wireguard/tunnel save.
-describe('transportless streamSettings (wireguard / tunnel)', () => {
-  it('accepts wireguard with a network-less streamSettings', () => {
-    const result = InboundFormSchema.safeParse({
-      port: 51820,
-      protocol: 'wireguard',
-      settings: { secretKey: 'cE9mYWtlLXNlY3JldC1rZXktZm9yLXVuaXQtdGVzdA==', peers: [] },
-      streamSettings: { security: 'none' },
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts tunnel with sockopt.tproxy and no network', () => {
-    const result = InboundFormSchema.safeParse({
-      port: 12345,
-      protocol: 'tunnel',
-      settings: { allowedNetwork: 'tcp,udp', followRedirect: true, portMap: {} },
-      streamSettings: {
-        security: 'none',
-        sockopt: SockoptStreamSettingsSchema.parse({ tproxy: 'tproxy' }),
-      },
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      const stream = result.data.streamSettings as {
-        network?: unknown;
-        sockopt?: { tproxy?: string };
-      };
-      expect(stream.network).toBeUndefined();
-      expect(stream.sockopt?.tproxy).toBe('tproxy');
-    }
-  });
-
+describe('stored sockopt streamSettings', () => {
   it('fills sockopt schema defaults for a stored inbound missing tproxy (#5956)', () => {
     const values = rawInboundToFormValues({
       port: 443,
@@ -217,29 +178,6 @@ describe('formValuesToWirePayload', () => {
     expect(payload.streamSettings).toBe('');
   });
 
-  it('emits empty sniffing for mtproto (mtg-served, not Xray)', () => {
-    const values = rawInboundToFormValues({
-      ...vlessRow,
-      protocol: 'mtproto',
-      settings: { fakeTlsDomain: 'www.cloudflare.com', secret: 'ee00' },
-    });
-    const payload = formValuesToWirePayload(values);
-    expect(payload.protocol).toBe('mtproto');
-    expect(payload.sniffing).toBe('');
-  });
-
-  it('omits nodeId when null', () => {
-    const values = rawInboundToFormValues({ ...vlessRow, nodeId: null });
-    const payload = formValuesToWirePayload(values);
-    expect('nodeId' in payload).toBe(false);
-  });
-
-  it('includes nodeId when set', () => {
-    const values = rawInboundToFormValues({ ...vlessRow, nodeId: 42 });
-    const payload = formValuesToWirePayload(values);
-    expect(payload.nodeId).toBe(42);
-  });
-
   it('round-trips share address strategy fields', () => {
     const values = rawInboundToFormValues({
       ...vlessRow,
@@ -275,7 +213,6 @@ describe('formValuesToWirePayload', () => {
       trafficReset: payload.trafficReset,
       trafficResetDay: payload.trafficResetDay,
       lastTrafficResetTime: payload.lastTrafficResetTime,
-      nodeId: payload.nodeId ?? null,
     });
     expect(replay.protocol).toBe(original.protocol);
     expect(replay.port).toBe(original.port);
@@ -470,5 +407,86 @@ describe('xhttp xmux maxConcurrency survives a load/re-save round-trip', () => {
     const stream = JSON.parse(payload.streamSettings) as Record<string, Record<string, unknown>>;
     const xmux = stream.xhttpSettings.xmux as Record<string, unknown>;
     expect(xmux.maxConcurrency).toBe('1-2');
+  });
+});
+
+describe('xhttp keys the form does not model', () => {
+  it('survive an edit round trip', () => {
+    const downloadSettings = { address: 'down.example.com', port: 443, network: 'xhttp' };
+    const values = rawInboundToFormValues({
+      protocol: 'vless',
+      port: 443,
+      settings: {},
+      streamSettings: {
+        network: 'xhttp',
+        security: 'none',
+        xhttpSettings: { path: '/a', downloadSettings, futureKnob: 1, xmux: { futureXmux: 2 } },
+      },
+    });
+
+    // The modal saves what the form schema parsed, not the loaded values.
+    const payload = formValuesToWirePayload(InboundFormSchema.parse(values));
+
+    expect(JSON.parse(payload.streamSettings).xhttpSettings).toMatchObject({
+      downloadSettings,
+      futureKnob: 1,
+      xmux: { futureXmux: 2 },
+    });
+  });
+});
+
+describe('stored sockopt without a congestion algorithm', () => {
+  // A missing tcpcongestion means the system default; saving must not switch it to bbr.
+  it('stays without one through an edit', () => {
+    const values = rawInboundToFormValues({
+      protocol: 'vless',
+      port: 443,
+      settings: {},
+      streamSettings: {
+        network: 'tcp',
+        security: 'tls',
+        tcpSettings: {},
+        tlsSettings: {
+          certificates: [{ certificateFile: '/c', keyFile: '/k' }],
+          echSockopt: { mark: 1 },
+        },
+        sockopt: { acceptProxyProtocol: true },
+      },
+    });
+
+    const payload = formValuesToWirePayload(InboundFormSchema.parse(values));
+
+    const stream = JSON.parse(payload.streamSettings);
+    expect(stream.sockopt).toEqual({ acceptProxyProtocol: true });
+    expect(stream.tlsSettings.echSockopt).toEqual({ mark: 1 });
+  });
+});
+
+describe('REALITY maxTimeDiff in the documented spelling', () => {
+  // xray-core reads maxTimeDiff; dropping it on save turns the time check off.
+  it('loads into the form and survives a save', () => {
+    const values = rawInboundToFormValues({
+      protocol: 'vless',
+      port: 443,
+      settings: {},
+      streamSettings: {
+        network: 'tcp',
+        security: 'reality',
+        tcpSettings: {},
+        realitySettings: {
+          target: 'example.com:443',
+          serverNames: ['example.com'],
+          privateKey: 'k',
+          shortIds: ['ab'],
+          maxTimeDiff: 60000,
+        },
+      },
+    });
+    const loaded = values.streamSettings as unknown as { realitySettings: Record<string, unknown> };
+    expect(loaded.realitySettings.maxTimediff).toBe(60000);
+
+    const payload = formValuesToWirePayload(InboundFormSchema.parse(values));
+
+    expect(JSON.parse(payload.streamSettings).realitySettings.maxTimediff).toBe(60000);
   });
 });

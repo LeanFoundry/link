@@ -8,8 +8,6 @@ import { composeInboundTag, isAutoInboundTag, type InboundTagInput } from '@/lib
 describe('composeInboundTag transport suffix parity', () => {
   const base = (over: Partial<InboundTagInput>): InboundTagInput => ({
     port: 443,
-    nodeId: null,
-    protocol: 'vless',
     ...over,
   });
 
@@ -19,87 +17,16 @@ describe('composeInboundTag transport suffix parity', () => {
     ['vless kcp is udp', base({ streamSettings: { network: 'kcp' } }), 'in-443-udp'],
     ['vless quic is udp', base({ streamSettings: { network: 'quic' } }), 'in-443-udp'],
     ['vless empty stream defaults tcp', base({}), 'in-443-tcp'],
-    ['vmess tcp', base({ protocol: 'vmess', streamSettings: { network: 'tcp' } }), 'in-443-tcp'],
-    [
-      'trojan grpc is tcp',
-      base({ protocol: 'trojan', streamSettings: { network: 'grpc' } }),
-      'in-443-tcp',
-    ],
-    [
-      'hysteria forced udp',
-      base({ protocol: 'hysteria', streamSettings: { network: 'tcp' } }),
-      'in-443-udp',
-    ],
-    ['wireguard forced udp', base({ protocol: 'wireguard' }), 'in-443-udp'],
-    [
-      'masque without alpn is udp',
-      base({ protocol: 'masque', streamSettings: { network: 'masque', tlsSettings: {} } }),
-      'in-443-udp',
-    ],
-    [
-      'masque h2 is tcp',
-      base({
-        protocol: 'masque',
-        streamSettings: { network: 'masque', tlsSettings: { alpn: ['h2'] } },
-      }),
-      'in-443-tcp',
-    ],
-    [
-      'masque h3+h2 is both',
-      base({
-        protocol: 'masque',
-        streamSettings: { network: 'masque', tlsSettings: { alpn: ['h3', 'h2'] } },
-      }),
-      'in-443-tcpudp',
-    ],
-    [
-      'tuic forced udp',
-      base({ protocol: 'tuic', streamSettings: { network: 'tcp' } }),
-      'in-443-udp',
-    ],
-    [
-      'shadowsocks tcp,udp',
-      base({ protocol: 'shadowsocks', settings: { network: 'tcp,udp' } }),
-      'in-443-tcpudp',
-    ],
-    [
-      'shadowsocks udp only',
-      base({ protocol: 'shadowsocks', settings: { network: 'udp' } }),
-      'in-443-udp',
-    ],
-    [
-      'shadowsocks tcp only',
-      base({ protocol: 'shadowsocks', settings: { network: 'tcp' } }),
-      'in-443-tcp',
-    ],
-    [
-      'mixed udp on',
-      base({ protocol: 'mixed', streamSettings: { network: 'tcp' }, settings: { udp: true } }),
-      'in-443-tcpudp',
-    ],
-    [
-      'mixed udp off',
-      base({ protocol: 'mixed', streamSettings: { network: 'tcp' }, settings: { udp: false } }),
-      'in-443-tcp',
-    ],
-    [
-      'tunnel allowedNetwork udp',
-      base({ protocol: 'tunnel', settings: { allowedNetwork: 'udp' } }),
-      'in-443-udp',
-    ],
   ];
 
   it.each(cases)('%s', (_name, input, want) => {
     expect(composeInboundTag(input)).toBe(want);
   });
 
-  it('ignores the listen address and adds the node prefix', () => {
+  it('ignores the listen address', () => {
     expect(composeInboundTag(base({ port: 8443, streamSettings: { network: 'tcp' } }))).toBe(
       'in-8443-tcp',
     );
-    expect(
-      composeInboundTag(base({ nodeId: 1, port: 443, streamSettings: { network: 'tcp' } })),
-    ).toBe('n1-in-443-tcp');
   });
 });
 
@@ -107,8 +34,6 @@ describe('composeInboundTag transport suffix parity', () => {
 describe('isAutoInboundTag', () => {
   const input: InboundTagInput = {
     port: 443,
-    nodeId: null,
-    protocol: 'vless',
     streamSettings: { network: 'tcp' },
   };
 

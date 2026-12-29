@@ -34,15 +34,17 @@ export type RealityLimitFallback = z.infer<typeof RealityLimitFallbackSchema>;
 // an empty (required) Target field even though it runs fine, and re-saving
 // it serializes the blank `target` and drops the working `dest` — silently
 // breaking REALITY on the next xray restart.
-const aliasRealityDest = (value: unknown): unknown => {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    const obj = value as Record<string, unknown>;
-    const hasTarget = typeof obj.target === 'string' && obj.target !== '';
-    if (!hasTarget && typeof obj.dest === 'string' && obj.dest !== '') {
-      return { ...obj, target: obj.dest };
-    }
+// xray-core also reads the time window as `maxTimeDiff`, its documented spelling.
+export const aliasRealityKeys = (value: unknown): unknown => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const obj = { ...(value as Record<string, unknown>) };
+  const hasTarget = typeof obj.target === 'string' && obj.target !== '';
+  if (!hasTarget && typeof obj.dest === 'string' && obj.dest !== '') obj.target = obj.dest;
+  if (obj.maxTimeDiff !== undefined) {
+    obj.maxTimediff ??= obj.maxTimeDiff;
+    delete obj.maxTimeDiff;
   }
-  return value;
+  return obj;
 };
 
 // Reality stream payload. `serverNames` and `shortIds` are stored as
@@ -51,7 +53,7 @@ const aliasRealityDest = (value: unknown): unknown => {
 // Reality piggybacks on; the panel auto-generates random target+SNI when
 // blank.
 export const RealityStreamSettingsSchema = z.preprocess(
-  aliasRealityDest,
+  aliasRealityKeys,
   z.object({
     show: z.boolean().default(false),
     xver: z.number().int().min(0).default(0),

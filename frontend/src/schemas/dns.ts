@@ -13,7 +13,7 @@ export function isEncryptedDnsAddress(address: string): boolean {
   return /^(https|https\+local|h2c|h2c\+local|quic\+local):\/\//i.test(address);
 }
 
-export const DnsServerObjectInnerSchema = z.object({
+export const DnsServerObjectInnerSchema = z.looseObject({
   id: z.string().optional(),
   address: z.string(),
   port: PortSchema.optional(),
@@ -34,11 +34,16 @@ export const DnsServerObjectInnerSchema = z.object({
 export const DnsServerObjectSchema = z
   .preprocess((val) => {
     if (typeof val !== 'object' || val === null || Array.isArray(val)) return val;
-    const v = val as Record<string, unknown>;
+    let v = val as Record<string, unknown>;
     if (v.expectIPs && !v.expectedIPs) {
-      return { ...v, expectedIPs: v.expectIPs };
+      const { expectIPs, ...rest } = v;
+      v = { ...rest, expectedIPs: expectIPs };
     }
-    return val;
+    if (v.clientIp && !v.clientIP) {
+      const { clientIp, ...rest } = v;
+      v = { ...rest, clientIP: clientIp };
+    }
+    return v;
   }, DnsServerObjectInnerSchema)
   .transform((v) => {
     if (v.port === undefined && !isEncryptedDnsAddress(v.address)) {
@@ -51,7 +56,7 @@ export type DnsServerObject = z.infer<typeof DnsServerObjectSchema>;
 export const DnsServerEntrySchema = z.union([z.string(), DnsServerObjectSchema]);
 export type DnsServerEntry = z.infer<typeof DnsServerEntrySchema>;
 
-export const DnsObjectSchema = z.object({
+export const DnsObjectSchema = z.looseObject({
   tag: z.string().optional(),
   hosts: DnsHostsSchema.optional(),
   servers: z.array(DnsServerEntrySchema).optional(),

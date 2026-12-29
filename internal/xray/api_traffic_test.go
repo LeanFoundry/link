@@ -60,26 +60,6 @@ func clientTrafficByEmail(t *testing.T, traffics []*ClientTraffic) map[string]*C
 	return byEmail
 }
 
-// TestGetTrafficFirstPollIsBaselineOnly pins the one case the skip protects:
-// the panel may attach to counters that already hold traffic it cannot
-// attribute, so the first poll of a client only records baselines.
-func TestGetTrafficFirstPollIsBaselineOnly(t *testing.T) {
-	api := startFakeStats(t, [][]*statsService.Stat{
-		{stat("user>>>alice>>>traffic>>>uplink", 5000)},
-	})
-
-	_, clients, err := api.GetTraffic()
-	if err != nil {
-		t.Fatalf("GetTraffic: %v", err)
-	}
-	if len(clients) != 0 {
-		t.Fatalf("first poll reported %+v, want no traffic (baseline only)", clients[0])
-	}
-	if got := api.StatsLastValues["user>>>alice>>>traffic>>>uplink"]; got != 5000 {
-		t.Fatalf("baseline = %d, want 5000", got)
-	}
-}
-
 // TestGetTrafficCountsNewStatFromZero is the regression for a new client's
 // traffic being dropped: xray creates a counter on first use, so a name that
 // appears after the baseline poll starts at zero and every byte in it is new.
@@ -188,5 +168,29 @@ func TestGetTrafficSkipsAPIInboundAndPrunes(t *testing.T) {
 	}
 	if _, stale := api.StatsLastValues["inbound>>>gone-1>>>traffic>>>uplink"]; stale {
 		t.Fatal("baselines for stats that no longer exist were not pruned")
+	}
+}
+
+// A client email may contain ">", which xray copies verbatim into the counter name.
+func TestGetTrafficCountsEmailContainingSeparator(t *testing.T) {
+	const email = "a>b>>>inbound>>>x>>>traffic>>>uplink"
+	api := startFakeStats(t, [][]*statsService.Stat{
+		{stat("user>>>"+email+">>>traffic>>>uplink", 10)},
+		{stat("user>>>"+email+">>>traffic>>>uplink", 70)},
+	})
+
+	if _, _, err := api.GetTraffic(); err != nil {
+		t.Fatalf("GetTraffic (baseline): %v", err)
+	}
+	tags, clients, err := api.GetTraffic()
+	if err != nil {
+		t.Fatalf("GetTraffic: %v", err)
+	}
+	if len(tags) != 0 {
+		t.Fatalf("counted as tag traffic: %+v", tags[0])
+	}
+	got, ok := clientTrafficByEmail(t, clients)[email]
+	if !ok || got.Up != 60 {
+		t.Fatalf("client traffic = %+v, want 60 up for %q", got, email)
 	}
 }

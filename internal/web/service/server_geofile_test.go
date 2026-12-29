@@ -145,6 +145,7 @@ func geofileTestEnv(t *testing.T, entries map[string]geofileEntry) string {
 
 	binFolder := t.TempDir()
 	t.Setenv("XUI_BIN_FOLDER", binFolder)
+	t.Setenv("XRAY_LOCATION_ASSET", "")
 
 	originalAllowlist := geofileAllowlist
 	geofileAllowlist = entries

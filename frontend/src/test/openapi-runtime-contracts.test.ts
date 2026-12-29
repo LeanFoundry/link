@@ -95,8 +95,6 @@ describe('generated OpenAPI runtime contracts', () => {
       'traffic',
       'client_stats',
       'inbounds',
-      'outbounds',
-      'nodes',
       'notification',
       'xray_state',
       'invalidate',
@@ -189,7 +187,7 @@ describe('generated OpenAPI runtime contracts', () => {
     expect(mlkemFields).toEqual(expect.arrayContaining(['seed', 'client']));
   });
 
-  it('documents every paged-client query and the groups response', () => {
+  it('documents every paged-client query', () => {
     const paged = operation('/panel/api/clients/list/paged', 'get');
     expect(paged.parameters?.map((param) => param.name)).toEqual([
       'page',
@@ -205,19 +203,18 @@ describe('generated OpenAPI runtime contracts', () => {
       'usageFrom',
       'usageTo',
       'autoRenew',
-      'hasTgId',
       'hasComment',
-      'group',
     ]);
     expect(paged.parameters?.every((param) => param.required === false)).toBe(true);
 
     const params = Object.fromEntries((paged.parameters ?? []).map((param) => [param.name, param]));
-    for (const name of ['filter', 'protocol', 'inbound', 'group']) {
+    for (const name of ['filter', 'protocol', 'inbound']) {
       expect(params[name].description).toContain('CSV');
     }
     expect(params.sort.schema.enum).toEqual([
       'enable',
       'email',
+      'owner',
       'inboundIds',
       'traffic',
       'remaining',
@@ -230,30 +227,13 @@ describe('generated OpenAPI runtime contracts', () => {
     expect(responseObjectSchema('/panel/api/clients/list/paged')).toEqual({
       $ref: '#/components/schemas/ClientPageResponse',
     });
-    expect(spec.components.schemas.ClientPageResponse.properties?.groups).toMatchObject({
-      type: 'array',
-      items: { type: 'string' },
-    });
   });
+});
 
-  it('includes HEAD operations for every subscription variant', () => {
-    expect(operation('/{subPath}{subid}', 'head')).toBeDefined();
-    expect(operation('/{jsonPath}{subid}', 'head')).toBeDefined();
-    expect(operation('/{clashPath}{subid}', 'head')).toBeDefined();
-  });
+it('documents the login session as the only authentication', () => {
+  const spec = buildSpec();
 
-  it('documents the HWID slot status as a bare generated object, not the panel envelope', () => {
-    const path = '/{subPath}{subid}/hwid-status';
-    const json = operation(path, 'get').responses['200'].content?.['application/json'];
-    expect(json?.schema).toEqual({ $ref: '#/components/schemas/HwidSlotStatus' });
-    expect(json?.example).toEqual(EXAMPLES.HwidSlotStatus);
-    expect(spec.components.schemas.HwidSlotStatus.required).toEqual([
-      'active',
-      'full',
-      'limit',
-      'registered',
-      'remaining',
-    ]);
-    expect(operation(path, 'head')).toBeDefined();
-  });
+  expect(Object.keys(spec.components.securitySchemes)).toEqual(['cookieAuth']);
+  expect(spec.security).toEqual([{ cookieAuth: [] }]);
+  expect(JSON.stringify(spec)).not.toMatch(/bearer|api token|admin token/i);
 });

@@ -28,21 +28,10 @@ func TestUDPHopSeederMovesClientHopsToTheMask(t *testing.T) {
 	initMigrateDB(t)
 	inboundStream := `{"network":"hysteria","security":"tls","finalmask":` + legacyHopFinalmask + `}`
 	ib := seedInboundWithStream(t, "hy-in", 8443, inboundStream)
-	host := &model.Host{InboundId: ib.Id, Remark: "h", Address: "cdn.example.com", Port: 8443, FinalMask: legacyHopFinalmask}
-	if err := GetDB().Create(host).Error; err != nil {
-		t.Fatalf("create host: %v", err)
-	}
 	seedTemplate(t, `{"inbounds":[{"tag":"tpl-in","streamSettings":{"finalmask":`+legacyHopFinalmask+`}}],
 		"outbounds":[{"protocol":"hysteria","tag":"hy-out","settings":{},"streamSettings":{"network":"hysteria","finalmask":`+legacyHopFinalmask+`}}]}`)
 	if err := GetDB().Create(&model.Setting{Key: "subJsonFinalMask", Value: legacyHopFinalmask}).Error; err != nil {
 		t.Fatalf("seed subJsonFinalMask: %v", err)
-	}
-	sub := &model.OutboundSubscription{
-		Remark: "donor", Url: "https://donor.example.com/sub",
-		LastFetchedOutbounds: `[{"protocol":"hysteria","tag":"sub-1","settings":{},"streamSettings":{"network":"hysteria","finalmask":` + legacyHopFinalmask + `}}]`,
-	}
-	if err := GetDB().Create(sub).Error; err != nil {
-		t.Fatalf("create outbound subscription: %v", err)
 	}
 	if err := GetDB().Where("seeder_name = ?", "UDPHopClientMaskFix").Delete(&model.HistoryOfSeeders{}).Error; err != nil {
 		t.Fatalf("clear seeder history: %v", err)
@@ -51,14 +40,6 @@ func TestUDPHopSeederMovesClientHopsToTheMask(t *testing.T) {
 	if err := runSeeders(false); err != nil {
 		t.Fatalf("runSeeders: %v", err)
 	}
-
-	var storedHost model.Host
-	if err := GetDB().First(&storedHost, host.Id).Error; err != nil {
-		t.Fatalf("reload host: %v", err)
-	}
-	var hostMask any
-	_ = json.Unmarshal([]byte(storedHost.FinalMask), &hostMask)
-	assertHopUpgraded(t, "host finalMask", hostMask)
 
 	var template struct {
 		Inbounds []struct {
@@ -92,20 +73,6 @@ func TestUDPHopSeederMovesClientHopsToTheMask(t *testing.T) {
 	var subFinalmask any
 	_ = json.Unmarshal([]byte(subMask.Value), &subFinalmask)
 	assertHopUpgraded(t, "subJsonFinalMask", subFinalmask)
-
-	var storedSub model.OutboundSubscription
-	if err := GetDB().First(&storedSub, sub.Id).Error; err != nil {
-		t.Fatalf("reload outbound subscription: %v", err)
-	}
-	var cached []struct {
-		StreamSettings struct {
-			Finalmask any `json:"finalmask"`
-		} `json:"streamSettings"`
-	}
-	if err := json.Unmarshal([]byte(storedSub.LastFetchedOutbounds), &cached); err != nil || len(cached) != 1 {
-		t.Fatalf("cached subscription outbounds unreadable (%v)", err)
-	}
-	assertHopUpgraded(t, "cached subscription outbound", cached[0].StreamSettings.Finalmask)
 
 	var stored model.Inbound
 	if err := GetDB().First(&stored, ib.Id).Error; err != nil {

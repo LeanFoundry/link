@@ -56,9 +56,9 @@ func TestXrayLifecycleConcurrentStatusResultAndTrafficReads(t *testing.T) {
 			for range 200 {
 				_ = service.IsXrayRunning()
 				_ = service.GetXrayResult()
-				_, _, err := service.GetXrayTraffic()
+				_, err := service.CollectTraffic()
 				if err == nil || err.Error() != "xray is not running" {
-					t.Errorf("GetXrayTraffic error = %v, want xray is not running", err)
+					t.Errorf("CollectTraffic error = %v, want xray is not running", err)
 				}
 			}
 		})

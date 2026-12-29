@@ -2,13 +2,11 @@ package service
 
 import (
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/amneziawg"
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
@@ -32,6 +30,9 @@ func (s *XraySettingService) SaveXraySetting(newXraySettings string) error {
 	// back here. Strip it before validation/storage, otherwise we save
 	// garbage the next read can't recover from without this same call.
 	newXraySettings = UnwrapXrayTemplateConfig(newXraySettings)
+	if flat, changed, err := database.RewriteLegacyOutboundServers(newXraySettings); err == nil && changed {
+		newXraySettings = flat
+	}
 	if err := s.CheckXrayConfig(newXraySettings); err != nil {
 		return err
 	}
@@ -77,20 +78,6 @@ func (s *XraySettingService) CheckXrayConfig(XrayTemplateConfig string) error {
 			coreVersion = process.GetXrayVersion()
 		}
 		for _, outbound := range outbounds {
-			// Panel pseudo-protocol: validated panel-side because the core's
-			// loader would reject it outright.
-			if amneziawg.IsAmneziaWGOutbound(outbound) {
-				var probe struct {
-					Tag string `json:"tag"`
-				}
-				if err := json.Unmarshal(outbound, &probe); err != nil {
-					return common.NewError("xray template config invalid: amneziawg outbound tag unreadable:", err)
-				}
-				if err := amneziawg.ValidateAmneziaWGOutbound(probe.Tag, outbound); err != nil {
-					return err
-				}
-				continue
-			}
 			var probe struct {
 				Tag            string          `json:"tag"`
 				StreamSettings json.RawMessage `json:"streamSettings"`
@@ -176,94 +163,6 @@ func parseXrayCoreVersionParts(version string) ([3]int, bool) {
 		result[i] = n
 	}
 	return result, true
-}
-
-func (s *XraySettingService) UpdateWarpXraySetting(warpData map[string]string, warpConfig map[string]any) error {
-	template, err := s.GetXrayConfigTemplate()
-	if err != nil {
-		return err
-	}
-
-	var cfg map[string]any
-	if err := json.Unmarshal([]byte(template), &cfg); err != nil {
-		return err
-	}
-
-	outbounds, ok := cfg["outbounds"].([]any)
-	if !ok {
-		return nil
-	}
-
-	updated := false
-	for _, outIface := range outbounds {
-		out, ok := outIface.(map[string]any)
-		if !ok {
-			continue
-		}
-		if tag, ok := out["tag"].(string); ok && tag == "warp" {
-			settings, ok := out["settings"].(map[string]any)
-			if !ok {
-				continue
-			}
-
-			settings["secretKey"] = warpData["private_key"]
-
-			if conf, ok := warpConfig["config"].(map[string]any); ok {
-				if iface, ok := conf["interface"].(map[string]any); ok {
-					if addrs, ok := iface["addresses"].(map[string]any); ok {
-						var addrList []string
-						if v4, ok := addrs["v4"].(string); ok && v4 != "" {
-							addrList = append(addrList, v4+"/32")
-						}
-						if v6, ok := addrs["v6"].(string); ok && v6 != "" {
-							addrList = append(addrList, v6+"/128")
-						}
-						settings["address"] = addrList
-					}
-				}
-
-				var clientId string
-				if id, ok := conf["client_id"].(string); ok {
-					clientId = id
-				} else if id, ok := warpData["client_id"]; ok {
-					clientId = id
-				}
-				if clientId != "" {
-					decoded, _ := base64.StdEncoding.DecodeString(clientId)
-					var res []int
-					for _, b := range decoded {
-						res = append(res, int(b))
-					}
-					settings["reserved"] = res
-				}
-
-				if peers, ok := conf["peers"].([]any); ok && len(peers) > 0 {
-					if peer, ok := peers[0].(map[string]any); ok {
-						if pSettings, ok := settings["peers"].([]any); ok && len(pSettings) > 0 {
-							if pSet, ok := pSettings[0].(map[string]any); ok {
-								pSet["publicKey"] = peer["public_key"]
-								if endpoint, ok := peer["endpoint"].(map[string]any); ok {
-									pSet["endpoint"] = endpoint["host"]
-								}
-							}
-						}
-					}
-				}
-			}
-			updated = true
-			break
-		}
-	}
-
-	if updated {
-		outJSON, err := json.MarshalIndent(cfg, "", "  ")
-		if err != nil {
-			return err
-		}
-		return s.SaveXraySetting(string(outJSON))
-	}
-
-	return nil
 }
 
 // UnwrapXrayTemplateConfig returns the raw xray config JSON from `raw`,

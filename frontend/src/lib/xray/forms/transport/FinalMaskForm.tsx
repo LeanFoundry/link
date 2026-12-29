@@ -40,6 +40,8 @@ export interface FinalMaskFormProps {
   // udphop runs only on the dialing side (the core refuses it on a listener), so a server keeps
   // the advertised hop range in quicParams.udpHop; filter is the listener-only counterpart.
   side?: 'server' | 'client';
+  // The mKCP MTU lives outside the mask form; a mask type change suggests a new one.
+  onKcpMtuChange?: (next: (mtu: number) => number) => void;
 }
 
 const TCP_NETWORKS = ['raw', 'tcp', 'httpupgrade', 'ws', 'grpc', 'xhttp', 'xdrive'];
@@ -271,6 +273,7 @@ export default function FinalMaskForm({
   form,
   showAll = false,
   side = 'client',
+  onKcpMtuChange,
 }: FinalMaskFormProps) {
   const uid = useId();
   const base = asPath(name);
@@ -319,13 +322,8 @@ export default function FinalMaskForm({
   // wrap anything even though the leftover network value may be 'tcp'.
   const isWireguard = protocol === 'wireguard';
   const showTcp = showAll || (!isWireguard && TCP_NETWORKS.includes(network));
-  // xhttp's HTTP/3 dial runs the UDP masks too, which is where a client's udphop lives.
-  const showUdp =
-    showAll ||
-    isHysteria ||
-    isWireguard ||
-    network === 'kcp' ||
-    (side === 'client' && network === 'xhttp');
+  // xhttp runs the UDP masks over HTTP/3, on the listener as well as the dialer.
+  const showUdp = showAll || isHysteria || isWireguard || network === 'kcp' || network === 'xhttp';
   const showQuic = showAll || isHysteria || network === 'xhttp';
   const quicParams = Form.useWatch([...base, 'quicParams'], { form, preserve: true });
   const hasQuicParams = quicParams != null;
@@ -351,6 +349,7 @@ export default function FinalMaskForm({
           network={network}
           allowUdpHop={side === 'client'}
           allowFilter={side === 'server'}
+          onKcpMtuChange={onKcpMtuChange}
         />
       )}
       {showQuic && (
@@ -1000,6 +999,7 @@ function UdpMasksList({
   network,
   allowUdpHop,
   allowFilter,
+  onKcpMtuChange,
 }: {
   base: (string | number)[];
   form: FormInstance;
@@ -1008,6 +1008,7 @@ function UdpMasksList({
   network: string;
   allowUdpHop: boolean;
   allowFilter: boolean;
+  onKcpMtuChange?: (next: (mtu: number) => number) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -1038,6 +1039,7 @@ function UdpMasksList({
               network={network}
               allowUdpHop={allowUdpHop}
               allowFilter={allowFilter}
+              onKcpMtuChange={onKcpMtuChange}
               onRemove={() => remove(field.name)}
             />
           ))}
@@ -1058,6 +1060,7 @@ function UdpMaskItem({
   allowUdpHop,
   allowFilter,
   onRemove,
+  onKcpMtuChange,
 }: {
   fieldName: number;
   displayIndex: number;
@@ -1069,16 +1072,22 @@ function UdpMaskItem({
   allowUdpHop: boolean;
   allowFilter: boolean;
   onRemove: () => void;
+  onKcpMtuChange?: (next: (mtu: number) => number) => void;
 }) {
   const absolutePath = [...listPath, fieldName];
   const { t } = useTranslation();
+  // Read in onTypeChange before the re-render, so it still holds the replaced type.
+  const previousType = Form.useWatch(absolutePath.concat('type'), form) as string | undefined;
 
   const onTypeChange = (v: string) => {
     form.setFieldValue([...absolutePath, 'settings'], defaultUdpMaskSettings(v));
-    if (network === 'kcp') {
-      const kcpMtuPath = [...listPath.slice(0, -1), 'kcpSettings', 'mtu'];
-      form.setFieldValue(kcpMtuPath, v === 'xdns' ? 900 : 1350);
-    }
+    if (network !== 'kcp') return;
+    const masks = (form.getFieldValue(listPath) ?? []) as { type?: string }[];
+    const leftXdns = previousType === 'xdns' && !masks.some((mask) => mask?.type === 'xdns');
+    onKcpMtuChange?.((mtu) => {
+      if (v === 'xdns') return 900;
+      return leftXdns && mtu === 900 ? 1350 : mtu;
+    });
   };
 
   const udpHopOption = allowUdpHop ? [{ value: 'udphop', label: 'UDP Hop' }] : [];

@@ -22,9 +22,6 @@ func xdriveInbound(port int, xdriveSettings string) *model.Inbound {
 // "decryption" set, and with it every other inbound of the config.
 func TestSavePathsRefuseXDriveOutsideVlessEncryption(t *testing.T) {
 	const local = `{"service":"local","remoteFolder":"/tmp/drive"}`
-	vmess := xdriveInbound(18490, local)
-	vmess.Protocol = model.VMESS
-	vmess.Settings = `{"clients":[]}`
 	plain := xdriveInbound(18491, local)
 	plain.Settings = `{"clients":[],"decryption":"none"}`
 	tests := []struct {
@@ -32,10 +29,6 @@ func TestSavePathsRefuseXDriveOutsideVlessEncryption(t *testing.T) {
 		save func(t *testing.T) error
 		want string
 	}{
-		{"vmess inbound", func(t *testing.T) error {
-			_, _, err := (&InboundService{}).AddInbound(vmess)
-			return err
-		}, "XDRIVE carries only VLESS, not vmess"},
 		{"vless inbound without decryption", func(t *testing.T) error {
 			_, _, err := (&InboundService{}).AddInbound(plain)
 			return err

@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { inboundFromDb } from '@/lib/xray/inbound-from-db';
-import {
-  genAllLinks,
-  genInboundLinks,
-  genWireguardConfigs,
-  genWireguardLinks,
-  getInboundClients,
-} from '@/lib/xray/inbound-link';
-import { canEnableTlsFlow, isSS2022 } from '@/lib/xray/protocol-capabilities';
+import { genAllLinks, genInboundLinks, getInboundClients } from '@/lib/xray/inbound-link';
+import { canEnableTlsFlow } from '@/lib/xray/protocol-capabilities';
 
 const FALLBACK_HOST = 'panel.example.test';
 
@@ -58,39 +52,16 @@ describe('inboundFromDb', () => {
     expect((inbound.streamSettings as { security?: string })?.security).toBe('tls');
   });
 
-  // The settings parse strips keys the schema does not list, so a TUN option xray-core
-  // 26.9.30 added and an admin entered as JSON would vanish on the next form save.
-  it('keeps the TUN options xray-core 26.9 added', () => {
-    const inbound = inboundFromDb({
-      ...BASE_DB_FIELDS,
-      protocol: 'tun',
-      settings: {
-        name: 'xray0',
-        desc: 'MyTun',
-        gateway: ['10.0.0.1/16'],
-        autoSystemDnsToGateway: true,
-        autoSystemWfpBlockLeak: ['dns', 'misconfigtun'],
-      },
-      streamSettings: '',
-    });
-    expect(inbound.settings).toMatchObject({
-      desc: 'MyTun',
-      autoSystemDnsToGateway: true,
-      autoSystemWfpBlockLeak: ['dns', 'misconfigtun'],
-    });
-  });
-
   it('returns schema-default settings for missing/empty fields without throwing', () => {
     const raw = {
       ...BASE_DB_FIELDS,
-      protocol: 'http',
+      protocol: 'vless',
       settings: '',
       streamSettings: '',
       sniffing: '',
     };
     const inbound = inboundFromDb(raw);
-    // http settings has its own schema defaults (accounts: [], allowTransparent: false)
-    expect(inbound.settings).toEqual(expect.objectContaining({ accounts: [] }));
+    expect(inbound.settings).toEqual(expect.objectContaining({ clients: [] }));
     expect(inbound.streamSettings).toEqual({});
     expect(inbound.sniffing).toEqual({});
   });
@@ -115,42 +86,16 @@ describe('inboundFromDb', () => {
     expect(links).toContain('encryption=none');
   });
 
-  it('feeds genWireguardConfigs + genWireguardLinks for wireguard peers', () => {
-    const raw = {
-      ...BASE_DB_FIELDS,
-      protocol: 'wireguard',
-      settings: {
-        mtu: 1420,
-        secretKey: 'QGVlb2dXc1ZTWGw0ZXBzZndsWmtMaUM5MUlNYjBHWFdYbz0=',
-        peers: [
-          {
-            privateKey: 'iJ2cBkrSGqRwIfYIDIxk7hr5RXfdR93MfJUL7yqkkH8=',
-            publicKey: 'DGSYIcEKAUkA7HhzGSjxLZuV67BR3LeyU0BMLJzNVHQ=',
-            allowedIPs: ['10.0.0.2/32'],
-            keepAlive: 25,
-          },
-        ],
-        noKernelTun: false,
-      },
-      streamSettings: '',
-    };
-    const inbound = inboundFromDb(raw);
-    const configs = genWireguardConfigs({ inbound, remark: 'wg', fallbackHostname: FALLBACK_HOST });
-    expect(configs).toContain('[Interface]');
-    expect(configs).toContain('[Peer]');
-    const links = genWireguardLinks({ inbound, remark: 'wg', fallbackHostname: FALLBACK_HOST });
-    expect(links).toMatch(/^wireguard:\/\//);
-  });
-
   it('feeds genAllLinks per client', () => {
     const raw = {
       ...BASE_DB_FIELDS,
-      protocol: 'trojan',
+      protocol: 'vless',
       settings: {
         clients: [
-          { password: 'pw1', email: 'one@test' },
-          { password: 'pw2', email: 'two@test' },
+          { id: '8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02', email: 'one@test' },
+          { id: '1f2e3d4c-5b6a-4879-8a9b-0c1d2e3f4a5b', email: 'two@test' },
         ],
+        decryption: 'none',
       },
       streamSettings: {
         network: 'tcp',
@@ -161,23 +106,16 @@ describe('inboundFromDb', () => {
     const inbound = inboundFromDb(raw);
     const entries = genAllLinks({
       inbound,
-      remark: 'trojan',
-      client: { password: 'pw1', email: 'one@test' },
+      remark: 'vless',
+      client: { id: '8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02', email: 'one@test' },
       fallbackHostname: FALLBACK_HOST,
     });
     expect(entries.length).toBeGreaterThan(0);
-    expect(entries[0].link).toContain('trojan://');
+    expect(entries[0].link).toContain('vless://8c14d6f7-2e3b-4a91-9d24-3f7a6b8c1e02@');
   });
 });
 
 describe('protocol-capability helpers with raw coerced shapes', () => {
-  it('isSS2022 detects 2022-blake3 family', () => {
-    expect(
-      isSS2022({ protocol: 'shadowsocks', settings: { method: '2022-blake3-aes-128-gcm' } }),
-    ).toBe(true);
-    expect(isSS2022({ protocol: 'shadowsocks', settings: { method: 'aes-256-gcm' } })).toBe(false);
-  });
-
   it('canEnableTlsFlow gates on vless + tcp + tls/reality', () => {
     expect(
       canEnableTlsFlow({
@@ -189,12 +127,6 @@ describe('protocol-capability helpers with raw coerced shapes', () => {
       canEnableTlsFlow({
         protocol: 'vless',
         streamSettings: { network: 'ws', security: 'tls' },
-      }),
-    ).toBe(false);
-    expect(
-      canEnableTlsFlow({
-        protocol: 'vmess',
-        streamSettings: { network: 'tcp', security: 'tls' },
       }),
     ).toBe(false);
   });
@@ -255,7 +187,7 @@ describe('protocol-capability helpers with raw coerced shapes', () => {
 });
 
 describe('getInboundClients with schema-shaped inbound', () => {
-  it('returns clients array for vless/vmess/trojan/hysteria', () => {
+  it('returns the clients array for vless', () => {
     const inbound = inboundFromDb({
       ...BASE_DB_FIELDS,
       protocol: 'vless',
@@ -264,16 +196,86 @@ describe('getInboundClients with schema-shaped inbound', () => {
     });
     expect(getInboundClients(inbound)).toHaveLength(1);
   });
+});
 
-  it('returns null for non-client protocols (http/mixed/tun/tunnel)', () => {
-    for (const protocol of ['http', 'mixed', 'tun', 'tunnel']) {
-      const inbound = inboundFromDb({
-        ...BASE_DB_FIELDS,
-        protocol,
-        settings: {},
-        streamSettings: '',
-      });
-      expect(getInboundClients(inbound)).toBeNull();
-    }
+// Links are built from this result: one odd field must not replace the whole block.
+describe('inboundFromDb with out-of-schema stream fields', () => {
+  const load = (streamSettings: Record<string, unknown>) =>
+    inboundFromDb({
+      port: 443,
+      listen: '',
+      protocol: 'vless',
+      settings: { clients: [] },
+      streamSettings,
+      sniffing: {},
+    }).streamSettings as unknown as Record<string, Record<string, unknown>>;
+
+  it('accepts numbers for the xhttp range fields', () => {
+    const { xhttpSettings } = load({
+      network: 'xhttp',
+      security: 'none',
+      xhttpSettings: {
+        path: '/secret',
+        scMaxEachPostBytes: 2000000,
+        scMinPostsIntervalMs: 50,
+        xPaddingBytes: 500,
+        sessionIDLength: 8,
+        scStreamUpServerSecs: 40,
+        xmux: { maxConcurrency: 4, hMaxRequestTimes: 700, hMaxReusableSecs: 900 },
+      },
+    });
+
+    expect(xhttpSettings).toMatchObject({
+      path: '/secret',
+      scMaxEachPostBytes: '2000000',
+      scMinPostsIntervalMs: '50',
+      xPaddingBytes: '500',
+      sessionIDLength: '8',
+      scStreamUpServerSecs: '40',
+      xmux: { maxConcurrency: '4', hMaxRequestTimes: '700', hMaxReusableSecs: '900' },
+    });
+  });
+
+  it('keeps the stored transport values when another field is invalid', () => {
+    const { xhttpSettings } = load({
+      network: 'xhttp',
+      security: 'none',
+      xhttpSettings: {
+        path: '/secret',
+        host: null,
+        noSSEHeader: 'yes',
+        scMaxEachPostBytes: 2000000,
+        sessionKey: 'sid',
+      },
+    });
+
+    expect(xhttpSettings).toMatchObject({
+      path: '/secret',
+      host: '',
+      scMaxEachPostBytes: '2000000',
+      sessionIDKey: 'sid',
+    });
+  });
+
+  it('keeps the stored security values when another field is invalid', () => {
+    const { realitySettings } = load({
+      network: 'tcp',
+      security: 'reality',
+      tcpSettings: {},
+      realitySettings: {
+        xver: 'x',
+        dest: 'example.com:443',
+        serverNames: 'example.com',
+        shortIds: ['abcd'],
+        settings: { publicKey: 'pub' },
+      },
+    });
+
+    expect(realitySettings).toMatchObject({
+      target: 'example.com:443',
+      serverNames: [],
+      shortIds: ['abcd'],
+      settings: { publicKey: 'pub', fingerprint: 'chrome', spiderX: '/' },
+    });
   });
 });

@@ -2,11 +2,13 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"path"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -24,7 +26,7 @@ import (
 // during `x-ui migrate-db --dsn` (SQLite → PostgreSQL data migration) and in
 // related tests.
 //
-// Important: When adding a new top-level model (like OutboundSubscription),
+// Important: When adding a new top-level model (like OIDCUser),
 // you must add it here **in addition to** allModels() in internal/database/db.go;
 // TestMigrationModelsMatchPanelModels fails when the two lists drift apart.
 // This list is used for:
@@ -38,29 +40,17 @@ import (
 func migrationModels() []any {
 	return []any{
 		&model.User{},
+		&model.OIDCUser{},
 		&model.Setting{},
 		&model.HistoryOfSeeders{},
-		&model.Node{},
-		&model.ApiToken{},
 		&model.Inbound{},
 		&xray.ClientTraffic{},
-		&model.OutboundTraffics{},
 		&model.InboundClientIps{},
 		&model.ClientRecord{},
 		&model.ClientInbound{},
-		&model.ClientHwid{},
-		&model.ClientExternalLink{},
-		&model.ClientGroup{},
 		&model.InboundFallback{},
-		&model.Host{},
-		&model.HostTombstone{},
-		&model.NodeClientTraffic{},
-		&model.NodeClientIp{},
-		&model.ClientGlobalTraffic{},
-		&model.NodePendingReset{},
-		&model.OutboundSubscription{},
-		&model.SubBalancer{},
-		&model.TuicTrafficReceipt{},
+		&model.Device{},
+		&model.Connection{},
 	}
 }
 
@@ -81,16 +71,11 @@ func MigrateData(srcPath, dstDSN string) error {
 		return err
 	}
 
-	srcDSN := srcPath + "?_journal_mode=WAL&_busy_timeout=10000"
-	src, err := gorm.Open(sqlite.Open(srcDSN), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
-		return fmt.Errorf("open sqlite source: %w", err)
-	}
-	srcSQL, err := src.DB()
+	src, closeSrc, err := openMigrationSource(srcPath)
 	if err != nil {
 		return err
 	}
-	defer srcSQL.Close()
+	defer closeSrc()
 
 	dst, err := gorm.Open(postgres.Open(dstDSN), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
@@ -154,6 +139,53 @@ func MigrateData(srcPath, dstDSN string) error {
 	return nil
 }
 
+// openMigrationSource opens an upgraded snapshot of srcPath: files from upstream or
+// older versions lack tables and columns the row copy reads.
+func openMigrationSource(srcPath string) (*gorm.DB, func(), error) {
+	tempDir, err := os.MkdirTemp("", "x-ui-migrate-src-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	removeSnapshot := func() { _ = os.RemoveAll(tempDir) }
+	snapshot := filepath.Join(tempDir, "source.db")
+	if err := snapshotSQLite(srcPath, snapshot); err != nil {
+		removeSnapshot()
+		return nil, nil, fmt.Errorf("copy sqlite source: %w", err)
+	}
+	if err := PrepareSQLiteForMigration(snapshot); err != nil {
+		removeSnapshot()
+		return nil, nil, fmt.Errorf("upgrade sqlite source: %w", err)
+	}
+	src, err := gorm.Open(sqlite.Open(snapshot+"?_busy_timeout=10000"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		removeSnapshot()
+		return nil, nil, fmt.Errorf("open sqlite source: %w", err)
+	}
+	srcSQL, err := src.DB()
+	if err != nil {
+		removeSnapshot()
+		return nil, nil, err
+	}
+	return src, func() {
+		_ = srcSQL.Close()
+		removeSnapshot()
+	}, nil
+}
+
+// snapshotSQLite copies a database, including rows still in its WAL, to dstPath.
+func snapshotSQLite(srcPath, dstPath string) error {
+	gdb, err := gorm.Open(sqlite.Open(srcPath+"?_busy_timeout=10000"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		return err
+	}
+	sqlDB, err := gdb.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+	return gdb.Exec("VACUUM INTO ?", dstPath).Error
+}
+
 // ExportPostgresToSQLite copies every row from the PostgreSQL database described
 // by srcDSN into a fresh SQLite file at dstPath. It is the reverse of
 // MigrateData and is used to hand a PostgreSQL-backed panel a portable .db file.
@@ -165,8 +197,8 @@ func ExportPostgresToSQLite(srcDSN, dstPath string) error {
 	if err := os.MkdirAll(path.Dir(dstPath), 0o755); err != nil {
 		return err
 	}
-	// Start from an empty file so AutoMigrate creates the canonical schema.
-	if err := os.Remove(dstPath); err != nil && !os.IsNotExist(err) {
+	// Empty so AutoMigrate creates the canonical schema, owner-only because it holds secrets.
+	if err := createEmptyPrivateFile(dstPath); err != nil {
 		return err
 	}
 
@@ -191,7 +223,28 @@ func ExportPostgresToSQLite(srcDSN, dstPath string) error {
 	}
 	defer dstSQL.Close()
 
-	return copyAllModels(src, dst)
+	return copySnapshot(src, dst)
+}
+
+// copySnapshot reads every table from one snapshot, so a live panel's writes cannot split
+// a client from its inbound or shift the paging offsets.
+func copySnapshot(src, dst *gorm.DB) error {
+	return src.Transaction(func(tx *gorm.DB) error {
+		return copyAllModels(tx, dst)
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+}
+
+func createEmptyPrivateFile(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	// An existing file keeps its old mode through O_CREATE.
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // copyAllModels (re)creates the schema on dst and copies every migrated table

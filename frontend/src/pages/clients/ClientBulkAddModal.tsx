@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  AutoComplete,
   Button,
   Form,
   Input,
@@ -30,18 +29,6 @@ import { ClientBulkAddFormSchema, type ClientBulkAddFormValues } from '@/schemas
 
 const FLOW_OPTIONS = Object.values(TLS_FLOW_CONTROL);
 
-const MULTI_CLIENT_PROTOCOLS = new Set([
-  'shadowsocks',
-  'vless',
-  'vmess',
-  'trojan',
-  'hysteria',
-  'wireguard',
-  'amneziawg',
-  'tuic',
-  'masque',
-]);
-
 const EMPTY: ClientBulkAddFormValues = {
   emailMethod: 0,
   firstNum: 1,
@@ -50,11 +37,9 @@ const EMPTY: ClientBulkAddFormValues = {
   emailPostfix: '',
   quantity: 1,
   subId: '',
-  group: '',
   comment: '',
   flow: '',
   limitIp: 0,
-  limitHwid: 0,
   totalGB: 0,
   expiryTime: 0,
   reset: 0,
@@ -69,7 +54,6 @@ const EMPTY: ClientBulkAddFormValues = {
 interface ClientBulkAddModalProps {
   open: boolean;
   inbounds: InboundOption[];
-  groups?: string[];
   onOpenChange: (open: boolean) => void;
   onSaved?: () => void;
 }
@@ -77,7 +61,6 @@ interface ClientBulkAddModalProps {
 export default function ClientBulkAddModal({
   open,
   inbounds,
-  groups = [],
   onOpenChange,
   onSaved,
 }: ClientBulkAddModalProps) {
@@ -123,15 +106,6 @@ export default function ClientBulkAddModal({
     [inboundIds, flowCapableIds],
   );
 
-  const ss2022Method = useMemo(() => {
-    for (const id of inboundIds || []) {
-      const ib = (inbounds || []).find((row) => row.id === id);
-      const method = ib?.ssMethod;
-      if (method && method.substring(0, 4) === '2022') return method;
-    }
-    return '';
-  }, [inboundIds, inbounds]);
-
   useEffect(() => {
     if (!showFlow && flow) {
       methods.setValue('flow', '');
@@ -140,12 +114,10 @@ export default function ClientBulkAddModal({
 
   const inboundOptions = useMemo(
     () =>
-      (inbounds || [])
-        .filter((ib) => MULTI_CLIENT_PROTOCOLS.has(ib.protocol || ''))
-        .map((ib) => ({
-          label: formatInboundLabel(ib.tag, ib.remark),
-          value: ib.id,
-        })),
+      (inbounds || []).map((ib) => ({
+        label: formatInboundLabel(ib.tag, ib.remark),
+        value: ib.id,
+      })),
     [inbounds],
   );
 
@@ -197,10 +169,6 @@ export default function ClientBulkAddModal({
           email,
           subId: current.subId || RandomUtil.randomLowerAndNum(16),
           id: RandomUtil.randomUUID(),
-          password: ss2022Method
-            ? RandomUtil.randomShadowsocksPassword(ss2022Method)
-            : RandomUtil.randomLowerAndNum(16),
-          auth: RandomUtil.randomLowerAndNum(16),
           flow: showFlow ? current.flow || '' : '',
           totalGB: Math.round((current.totalGB || 0) * SizeFormatter.ONE_GB),
           expiryTime: current.expiryTime,
@@ -211,8 +179,6 @@ export default function ClientBulkAddModal({
           trafficReset: current.trafficReset || 'never',
           trafficResetDay: Number(current.trafficResetDay) || 1,
           limitIp: Number(current.limitIp) || 0,
-          limitHwid: Number(current.limitHwid) || 0,
-          group: current.group,
           comment: current.comment,
           enable: true,
         },
@@ -344,28 +310,6 @@ export default function ClientBulkAddModal({
                 />
               </Space.Compact>
             </Form.Item>
-
-            <FormField
-              name="group"
-              label={t('pages.clients.group')}
-              tooltip={t('pages.clients.groupDesc')}
-              transform={{ output: (v) => v ?? '' }}
-            >
-              <AutoComplete
-                placeholder={t('pages.clients.groupPlaceholder')}
-                options={groups.map((g) => ({ value: g }))}
-                allowClear
-              />
-            </FormField>
-
-            <FormField
-              name="limitHwid"
-              label={t('pages.clients.limitHwid')}
-              tooltip={t('pages.clients.limitHwidDesc')}
-              transform={{ output: (v) => Number(v) || 0 }}
-            >
-              <InputNumber min={0} />
-            </FormField>
 
             <FormField name="comment" label={t('comment')}>
               <Input />

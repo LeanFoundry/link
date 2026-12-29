@@ -168,6 +168,15 @@ func TestInitDBCleansBackupDirectories(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(orphanDir, "backup.db"), []byte("backup"), 0o600); err != nil {
 		t.Fatalf("write orphan backup: %v", err)
 	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(orphanDir, old, old); err != nil {
+		t.Fatalf("age orphan backup directory: %v", err)
+	}
+	// Another process, such as the running panel, may still be writing or reading this one.
+	activeDir := filepath.Join(dbDir, sqliteBackupDirPrefix+"active")
+	if err := os.Mkdir(activeDir, 0o700); err != nil {
+		t.Fatalf("create active backup directory: %v", err)
+	}
 	regularDir := filepath.Join(dbDir, ".x-ui-keep")
 	if err := os.Mkdir(regularDir, 0o700); err != nil {
 		t.Fatalf("create regular directory: %v", err)
@@ -182,5 +191,8 @@ func TestInitDBCleansBackupDirectories(t *testing.T) {
 	}
 	if info, err := os.Stat(regularDir); err != nil || !info.IsDir() {
 		t.Fatalf("regular directory info = %v, %v; want existing directory", info, err)
+	}
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Fatalf("a backup in progress was removed: %v", err)
 	}
 }

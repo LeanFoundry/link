@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -72,12 +73,11 @@ func (s *ClientService) BulkAttach(inboundSvc *InboundService, emails []string, 
 	}
 
 	needRestart := false
-	// Prepared in order first, as in Create: fillProtocolDefaults mints the
+	// Prepared in order first, as in Create: fillClientID mints the
 	// shared credentials, so only the node pushes below may overlap.
 	attachIds := make([]int, 0, len(inboundIds))
 	attachPayloads := make([]string, 0, len(inboundIds))
 	attachClients := make([][]model.Client, 0, len(inboundIds))
-	attachAnyTunnel := false
 	// A repeated id used to be caught by the second pass seeing the client
 	// already attached; the applies no longer run before the next prep.
 	seenInbound := make(map[int]struct{}, len(inboundIds))
@@ -90,9 +90,6 @@ func (s *ClientService) BulkAttach(inboundSvc *InboundService, emails []string, 
 		if err != nil {
 			recordErr("inbound %d: %v", ibId, err)
 			continue
-		}
-		if inbound.Protocol == model.WireGuard || inbound.Protocol == model.AmneziaWG {
-			attachAnyTunnel = true
 		}
 		existingClients, err := inboundSvc.GetClients(inbound)
 		if err != nil {
@@ -115,10 +112,7 @@ func (s *ClientService) BulkAttach(inboundSvc *InboundService, emails []string, 
 				client.Flow = flow
 			}
 			client.UpdatedAt = time.Now().UnixMilli()
-			if err := s.fillProtocolDefaults(&client, inbound); err != nil {
-				recordErr("%s -> inbound %d: %v", rec.Email, ibId, err)
-				continue
-			}
+			fillClientID(&client)
 			clientsToAdd = append(clientsToAdd, clientWithInboundFlow(client, inbound))
 		}
 
@@ -136,7 +130,7 @@ func (s *ClientService) BulkAttach(inboundSvc *InboundService, emails []string, 
 		attachClients = append(attachClients, clientsToAdd)
 	}
 
-	attachResults, attachPanics := fanoutInboundResults(attachIds, addFanoutLimit(attachAnyTunnel), func(i int) inboundApplyOutcome {
+	attachResults, attachPanics := fanoutInboundResults(attachIds, inboundFanoutConcurrency, func(i int) inboundApplyOutcome {
 		nr, err := s.AddInboundClient(inboundSvc, &model.Inbound{Id: attachIds[i], Settings: attachPayloads[i]})
 		return inboundApplyOutcome{needRestart: nr, err: err}
 	})
@@ -326,13 +320,12 @@ var bulkFlowAllowed = map[string]struct{}{
 // for every email in the list. Clients whose corresponding field is
 // unlimited (0) are skipped — bulk extend should not accidentally
 // limit an unlimited client. addDays and addBytes may be negative.
-// flow sets the XTLS flow, limitHwid the max registered devices (0 = unlimited)
-// and adTag the MTProto sponsor channel; "none" clears flow or adTag.
+// flow sets the XTLS flow ("none" clears it).
 //
 // Like BulkDelete, the work is grouped by inbound so each inbound's
 // settings JSON is parsed and written exactly once regardless of how
 // many target emails it contains.
-func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, addDays int, addBytes int64, flow string, limitHwid *int, adTag string) (BulkAdjustResult, bool, error) {
+func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, addDays int, addBytes int64, flow string) (BulkAdjustResult, bool, error) {
 	result := BulkAdjustResult{}
 	if len(emails) == 0 {
 		return result, false, nil
@@ -341,18 +334,8 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 	if _, ok := bulkFlowAllowed[flow]; !ok {
 		flow = "" // ignore unknown directives — "" means "leave flow untouched"
 	}
-	adTag = strings.TrimSpace(adTag)
-	if adTag != "" && adTag != bulkFlowClear && !model.ValidMtprotoAdTag(adTag) {
-		return result, false, common.NewError("mtproto client ad tag must be 32 hex characters")
-	}
-	if limitHwid != nil && *limitHwid < 0 {
-		zero := 0
-		limitHwid = &zero
-	}
 	adjustFlow := flow != ""
-	adjustHwid := limitHwid != nil
-	adjustAdTag := adTag != ""
-	if addDays == 0 && addBytes == 0 && !adjustFlow && !adjustHwid && !adjustAdTag {
+	if addDays == 0 && addBytes == 0 && !adjustFlow {
 		return result, false, common.NewError("no adjustment specified")
 	}
 
@@ -425,7 +408,7 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 				}
 			}
 		}
-		if entry.applyExpiry || entry.applyTotal || adjustFlow || adjustHwid || adjustAdTag {
+		if entry.applyExpiry || entry.applyTotal || adjustFlow {
 			plan[email] = entry
 		}
 	}
@@ -440,7 +423,7 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 	plannedIds := make([]int, 0, len(plan))
 	recordIdToEmail := make(map[int]string, len(plan))
 	for email, entry := range plan {
-		if entry.applyExpiry || entry.applyTotal || adjustFlow || adjustAdTag {
+		if entry.applyExpiry || entry.applyTotal || adjustFlow {
 			plannedIds = append(plannedIds, entry.record.Id)
 			recordIdToEmail[entry.record.Id] = email
 		}
@@ -455,7 +438,9 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 		mappings = append(mappings, rows...)
 	}
 	emailsByInbound := map[int][]string{}
+	attached := make(map[int]bool, len(mappings))
 	for _, m := range mappings {
+		attached[m.ClientId] = true
 		email, ok := recordIdToEmail[m.ClientId]
 		if !ok {
 			continue
@@ -466,12 +451,10 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 	needRestart := false
 	flowHonored := map[string]bool{}
 	flowIneligible := map[string]bool{}
-	adTagHonored := map[string]bool{}
-	adTagIneligible := map[string]bool{}
 	execFailed := map[string]bool{}
 	adjustIds := sortedInboundIds(emailsByInbound)
 	adjustResults, adjustPanics := fanoutInboundResults(adjustIds, inboundFanoutConcurrency, func(i int) bulkInboundAdjustResult {
-		return s.bulkAdjustInboundClients(inboundSvc, adjustIds[i], emailsByInbound[adjustIds[i]], plan, flow, adTag)
+		return s.bulkAdjustInboundClients(inboundSvc, adjustIds[i], emailsByInbound[adjustIds[i]], plan, flow)
 	})
 	for i, ibRes := range adjustResults {
 		if adjustPanics[i] != nil {
@@ -493,12 +476,6 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 		for email := range ibRes.flowIneligible {
 			flowIneligible[email] = true
 		}
-		for email := range ibRes.adTagHonored {
-			adTagHonored[email] = true
-		}
-		for email := range ibRes.adTagIneligible {
-			adTagIneligible[email] = true
-		}
 		for email, reason := range ibRes.perEmailSkipped {
 			execFailed[email] = true
 			if _, already := skippedReasons[email]; !already {
@@ -507,7 +484,7 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 		}
 	}
 
-	cond, condArgs := depletedCond(db)
+	depletedNowMs := db.NowFunc().UnixMilli()
 	candidateEmails := make([]string, 0, len(plan))
 	for email, entry := range plan {
 		if entry.applyExpiry || entry.applyTotal {
@@ -518,18 +495,19 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 	for _, batch := range chunkStrings(candidateEmails, sqlInChunk) {
 		var rows []string
 		if err := db.Model(xray.ClientTraffic{}).
-			Where(cond+" AND enable = ? AND email IN ?", append(append([]any{}, condArgs...), false, batch)...).
+			Where(depletedClientsCond+" AND enable = ? AND email IN ?", depletedNowMs, false, batch).
 			Pluck("email", &rows).Error; err != nil {
 			return result, needRestart, err
 		}
-		for _, e := range rows {
-			wasDisabledDepleted[e] = struct{}{}
+		operatorOff, err := operatorDisabledEmails(db, batch)
+		if err != nil {
+			return result, needRestart, err
 		}
-	}
-
-	wantAdTag := ""
-	if adjustAdTag && adTag != bulkFlowClear {
-		wantAdTag = strings.ToLower(adTag)
+		for _, e := range rows {
+			if !operatorOff[e] {
+				wasDisabledDepleted[e] = struct{}{}
+			}
+		}
 	}
 
 	adjusted := map[string]struct{}{}
@@ -545,31 +523,31 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 			updates["total"] = entry.newTotal
 		}
 		if len(updates) > 0 {
-			if err := db.Model(xray.ClientTraffic{}).Where("email = ?", email).Updates(updates).Error; err != nil {
+			err := db.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Model(xray.ClientTraffic{}).Where("email = ?", email).Updates(updates).Error; err != nil {
+					return err
+				}
+				// An inbound sync writes the record of an attached client; nothing else does.
+				if attached[entry.record.Id] {
+					return nil
+				}
+				record := map[string]any{}
+				if entry.applyExpiry {
+					record["expiry_time"] = entry.newExpiry
+				}
+				if entry.applyTotal {
+					record["total_gb"] = entry.newTotal
+				}
+				return tx.Model(&model.ClientRecord{}).Where("id = ?", entry.record.Id).Updates(record).Error
+			})
+			if err != nil {
 				if _, already := skippedReasons[email]; !already {
 					skippedReasons[email] = err.Error()
 				}
 				continue
 			}
 		}
-		if adjustHwid {
-			if err := s.setClientLimitHwidByEmail(email, *limitHwid); err != nil {
-				if _, already := skippedReasons[email]; !already {
-					skippedReasons[email] = err.Error()
-				}
-				continue
-			}
-		}
-		if adjustAdTag && adTagHonored[email] {
-			if err := db.Model(&model.ClientRecord{}).Where("email = ?", email).UpdateColumn("ad_tag", wantAdTag).Error; err != nil {
-				if _, already := skippedReasons[email]; !already {
-					skippedReasons[email] = err.Error()
-				}
-				continue
-			}
-		}
-		// Counted when expiry/total changed, flow was honored, adTag was honored, or limitHwid was adjusted.
-		if len(updates) > 0 || flowHonored[email] || adTagHonored[email] || adjustHwid {
+		if len(updates) > 0 || flowHonored[email] {
 			adjusted[email] = struct{}{}
 		}
 	}
@@ -590,15 +568,6 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 		}
 		result.Skipped = append(result.Skipped, BulkAdjustReport{Email: email, Reason: "flow not supported on inbound"})
 	}
-	for email := range adTagIneligible {
-		if adTagHonored[email] {
-			continue
-		}
-		if _, already := skippedReasons[email]; already {
-			continue
-		}
-		result.Skipped = append(result.Skipped, BulkAdjustReport{Email: email, Reason: "adTag not supported on inbound"})
-	}
 
 	if len(wasDisabledDepleted) > 0 {
 		stillDepleted := map[string]struct{}{}
@@ -609,7 +578,7 @@ func (s *ClientService) BulkAdjust(inboundSvc *InboundService, emails []string, 
 		for _, batch := range chunkStrings(wasList, sqlInChunk) {
 			var rows []string
 			if err := db.Model(xray.ClientTraffic{}).
-				Where(cond+" AND email IN ?", append(append([]any{}, condArgs...), batch)...).
+				Where(depletedClientsCond+" AND email IN ?", depletedNowMs, batch).
 				Pluck("email", &rows).Error; err != nil {
 				return result, needRestart, err
 			}
@@ -644,10 +613,8 @@ type bulkInboundAdjustResult struct {
 	// that an inbound cannot carry must not suppress the expiry/total write for
 	// the same client (which would diverge the inbound JSON / ClientRecord from
 	// ClientTraffic). It only feeds the final Skipped report.
-	flowIneligible  map[string]bool
-	adTagHonored    map[string]bool
-	adTagIneligible map[string]bool
-	needRestart     bool
+	flowIneligible map[string]bool
+	needRestart    bool
 }
 
 // bulkAdjustInboundClients applies expiry/total deltas to multiple clients
@@ -662,14 +629,11 @@ func (s *ClientService) bulkAdjustInboundClients(
 	emails []string,
 	plan map[string]*bulkAdjustEntry,
 	flow string,
-	adTag string,
 ) bulkInboundAdjustResult {
 	res := bulkInboundAdjustResult{
 		perEmailSkipped: map[string]string{},
 		flowHonored:     map[string]bool{},
 		flowIneligible:  map[string]bool{},
-		adTagHonored:    map[string]bool{},
-		adTagIneligible: map[string]bool{},
 	}
 
 	defer lockInbound(inboundId).Unlock()
@@ -709,15 +673,9 @@ func (s *ClientService) bulkAdjustInboundClients(
 		(!oldInbound.DisableFlow &&
 			inboundCanEnableTlsFlow(string(oldInbound.Protocol), oldInbound.StreamSettings, oldInbound.Settings))
 
-	wantAdTag := ""
-	if adTag != "" && adTag != bulkFlowClear {
-		wantAdTag = strings.ToLower(adTag)
-	}
-
 	interfaceClients, _ := settings["clients"].([]any)
 	foundEmails := map[string]bool{}
 	flowChanged := false
-	adTagChanged := false
 	hasInboundChanges := false
 	nowMs := time.Now().Unix() * 1000
 	for i, client := range interfaceClients {
@@ -757,18 +715,6 @@ func (s *ClientService) bulkAdjustInboundClients(
 				res.flowIneligible[targetEmail] = true
 			}
 		}
-		if adTag != "" {
-			if oldInbound.Protocol == model.MTProto {
-				if cur, _ := c["adTag"].(string); cur != wantAdTag {
-					c["adTag"] = wantAdTag
-					adTagChanged = true
-				}
-				res.adTagHonored[targetEmail] = true
-				clientChanged = true
-			} else {
-				res.adTagIneligible[targetEmail] = true
-			}
-		}
 		if clientChanged {
 			c["updated_at"] = nowMs
 			hasInboundChanges = true
@@ -798,10 +744,8 @@ func (s *ClientService) bulkAdjustInboundClients(
 	prevSettings := oldInbound.Settings
 	oldInbound.Settings = string(newSettings)
 
-	// A flow change rewrites the user's xray config, which the lightweight
-	// UpdateUser push below does not carry. Local nodes reload via restart;
-	// remote nodes get a full reconcile (MarkNodeDirty) instead of a per-user push.
-	if flowChanged && oldInbound.NodeID == nil {
+	// A flow change rewrites the user's xray config, so it reloads via restart.
+	if flowChanged {
 		res.needRestart = true
 	}
 
@@ -818,48 +762,12 @@ func (s *ClientService) bulkAdjustInboundClients(
 		if err := s.SyncInbound(tx, inboundId, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
-			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
-		}
 		return nil
 	})
 	if txErr != nil {
 		for email := range foundEmails {
 			if _, skip := res.perEmailSkipped[email]; !skip {
 				res.perEmailSkipped[email] = txErr.Error()
-			}
-		}
-	} else {
-		if adTagChanged && oldInbound.Protocol == model.MTProto && oldInbound.NodeID == nil {
-			inboundSvc.applyLocalMtproto(oldInbound.Id)
-		}
-		if oldInbound.NodeID != nil && !flowChanged && len(foundEmails) <= nodeBulkPushThreshold {
-			rt, push, _, perr := inboundSvc.nodePushPlan(oldInbound)
-			if perr != nil {
-				logger.Warning("BulkAdjust: node runtime lookup after commit failed:", perr)
-			} else if push {
-				for email := range foundEmails {
-					entry := plan[email]
-					updated := *entry.record.ToClient()
-					if entry.applyExpiry {
-						updated.ExpiryTime = entry.newExpiry
-					}
-					if entry.applyTotal {
-						updated.TotalGB = entry.newTotal
-					}
-					if adTag != "" && oldInbound.Protocol == model.MTProto {
-						updated.AdTag = wantAdTag
-					}
-					updated.UpdatedAt = nowMs
-					ctx, cancel := nodePushContext()
-					err1 := rt.UpdateUser(ctx, oldInbound, email, updated)
-					cancel()
-					if err1 != nil {
-						logger.Warning("Error in updating client on", rt.Name(), ":", err1)
-						// First failure ends the batch push; the reconcile converges the rest.
-						break
-					}
-				}
 			}
 		}
 	}
@@ -969,7 +877,6 @@ func (s *ClientService) BulkDelete(inboundSvc *InboundService, emails []string, 
 	successEmails := make([]string, 0, len(recordsByEmail))
 	successIds := make([]int, 0, len(recordsByEmail))
 	failedEmails := make([]string, 0, len(recordsByEmail))
-	successSubIDs := make([]string, 0, len(recordsByEmail))
 	for email, rec := range recordsByEmail {
 		if _, skipped := skippedReasons[email]; skipped {
 			failedEmails = append(failedEmails, email)
@@ -977,7 +884,6 @@ func (s *ClientService) BulkDelete(inboundSvc *InboundService, emails []string, 
 		}
 		successEmails = append(successEmails, email)
 		successIds = append(successIds, rec.Id)
-		successSubIDs = append(successSubIDs, rec.SubID)
 	}
 	withdrawClientTombstones(failedEmails...)
 
@@ -985,17 +891,11 @@ func (s *ClientService) BulkDelete(inboundSvc *InboundService, emails []string, 
 		// Serialize the row cleanup against the traffic poll to avoid the
 		// cross-transaction lock-order deadlock on client_traffics/inbounds.
 		if err := runSerializedTx(func(tx *gorm.DB) error {
-			if e := adjustGroupBaselinesForRemovedTraffic(tx, successEmails); e != nil {
-				return e
-			}
-			if e := clearClientHwidsBySubIDTx(tx, successSubIDs...); e != nil {
-				return e
-			}
 			for _, batch := range chunkInts(successIds, sqlInChunk) {
 				if e := tx.Where("client_id IN ?", batch).Delete(&model.ClientInbound{}).Error; e != nil {
 					return e
 				}
-				if e := tx.Where("client_id IN ?", batch).Delete(&model.ClientExternalLink{}).Error; e != nil {
+				if e := tx.Where("client_id IN ?", batch).Delete(&model.Device{}).Error; e != nil {
 					return e
 				}
 			}
@@ -1047,7 +947,6 @@ func (s *ClientService) bulkDelInboundClients(
 ) bulkInboundDeleteResult {
 	res := bulkInboundDeleteResult{perEmailSkipped: map[string]string{}}
 
-	defer InvalidateSubData()
 	defer lockInbound(inboundId).Unlock()
 
 	oldInbound, err := inboundSvc.GetInbound(inboundId)
@@ -1141,42 +1040,18 @@ func (s *ClientService) bulkDelInboundClients(
 		}
 	}
 
-	var sharedSet map[string]bool
+	var purge []string
 	if !keepTraffic {
-		var sharedErr error
-		sharedSet, sharedErr = inboundSvc.emailsUsedByOtherInbounds(db, foundList, inboundId)
+		sharedSet, sharedErr := inboundSvc.emailsUsedByOtherInbounds(db, foundList, inboundId)
 		if sharedErr != nil {
 			for email := range wantedEmails {
 				res.perEmailSkipped[email] = sharedErr.Error()
 			}
 			return res
 		}
-	}
-	if !keepTraffic {
-		purge := make([]string, 0, len(foundEmails))
-		for email := range foundEmails {
+		for _, email := range foundList {
 			if !sharedSet[strings.ToLower(strings.TrimSpace(email))] {
 				purge = append(purge, email)
-			}
-		}
-		if len(purge) > 0 {
-			// Serialize the IP/stat purge against the traffic poll to avoid the
-			// cross-transaction lock-order deadlock on client_traffics.
-			if delErr := runSerializedTx(func(tx *gorm.DB) error {
-				if e := inboundSvc.delClientIPsByEmails(tx, purge); e != nil {
-					logger.Error("Error in delete client IPs")
-					return e
-				}
-				if e := inboundSvc.delClientStatsByEmails(tx, purge); e != nil {
-					logger.Error("Delete stats Data Error")
-					return e
-				}
-				return nil
-			}); delErr != nil {
-				for _, email := range purge {
-					res.perEmailSkipped[email] = delErr.Error()
-					delete(foundEmails, email)
-				}
 			}
 		}
 	}
@@ -1184,6 +1059,13 @@ func (s *ClientService) bulkDelInboundClients(
 	// Serialize against the traffic poll to avoid the cross-transaction
 	// lock-order deadlock on inbounds/client_records (runSerializedTx).
 	txErr := runSerializedTx(func(tx *gorm.DB) error {
+		// One transaction, so a client never loses its rows but not its entry, or the reverse.
+		if err := inboundSvc.delClientIPsByEmails(tx, purge); err != nil {
+			return err
+		}
+		if err := inboundSvc.delClientStatsByEmails(tx, purge); err != nil {
+			return err
+		}
 		if err := commitInboundClientSettings(tx, oldInbound, prevSettings); err != nil {
 			return err
 		}
@@ -1194,9 +1076,6 @@ func (s *ClientService) bulkDelInboundClients(
 		if err := s.SyncInbound(tx, inboundId, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
-			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
-		}
 		return nil
 	})
 	if txErr != nil {
@@ -1205,50 +1084,29 @@ func (s *ClientService) bulkDelInboundClients(
 				res.perEmailSkipped[email] = txErr.Error()
 			}
 		}
-	} else if oldInbound.NodeID == nil {
-		rt, rterr := inboundSvc.runtimeFor(oldInbound)
+	} else {
+		rt, rterr := inboundSvc.localRuntime()
 		if rterr != nil {
 			res.needRestart = true
 		} else {
+			dropped := false
 			for email := range foundEmails {
 				if !enableByEmail[email] || !notDepletedByEmail[email] {
 					continue
 				}
 				err1 := rt.RemoveUser(context.Background(), oldInbound, email)
 				if err1 == nil {
+					dropped = true
 					logger.Debug("Client deleted on", rt.Name(), ":", email)
 				} else if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", email)) {
 					logger.Debug("User is already deleted. Nothing to do more...")
 				} else {
 					logger.Debug("Error in deleting client on", rt.Name(), ":", err1)
-					res.needRestart = true
+					res.needRestart = failedDropNeedsRestart()
 				}
 			}
-		}
-	} else {
-		dispatchEmails := make([]string, 0, len(wantedEmails))
-		for email := range wantedEmails {
-			if _, skip := res.perEmailSkipped[email]; !skip {
-				dispatchEmails = append(dispatchEmails, email)
-			}
-		}
-		if len(dispatchEmails) > nodeBulkPushThreshold {
-			return res
-		}
-		rt, push, _, perr := inboundSvc.nodePushPlan(oldInbound)
-		if perr != nil {
-			logger.Warning("BulkDelete: node runtime lookup after commit failed:", perr)
-		} else if push {
-			for _, email := range dispatchEmails {
-				ctx, cancel := nodePushContext()
-				err1 := rt.DeleteClient(ctx, email)
-				cancel()
-				if err1 != nil {
-					logger.Warning("Error in deleting client on", rt.Name(), ":", err1)
-					// The node is already dirty, so one reconcile converges the rest of
-					// the batch instead of paying another deadline per client.
-					break
-				}
+			if dropped && droppedClientNeedsRestart() {
+				res.needRestart = true
 			}
 		}
 	}
@@ -1268,7 +1126,17 @@ type BulkCreateReport struct {
 }
 
 func (s *ClientService) BulkCreate(inboundSvc *InboundService, payloads []ClientCreatePayload) (BulkCreateResult, bool, error) {
+	// Marked here, not in bulkCreate: an import carries its own marker.
+	clients := make([]model.Client, len(payloads))
+	for i := range payloads {
+		clients[i] = payloads[i].Client
+	}
+	createdDisabled, err := newDisabledEmails(clients)
+	if err != nil {
+		return BulkCreateResult{}, false, err
+	}
 	result, _, needRestart, err := s.bulkCreate(inboundSvc, payloads)
+	err = errors.Join(err, markCreatedDisabled(createdDisabled))
 	return result, needRestart, err
 }
 
@@ -1290,7 +1158,6 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 	type prepared struct {
 		client     model.Client
 		inboundIds []int
-		limitHwid  int
 		payloadIdx int
 		reused     bool
 	}
@@ -1355,7 +1222,7 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 		seenEmail[le] = struct{}{}
 		seenSubID[client.SubID] = le
 
-		prep = append(prep, prepared{client: client, inboundIds: payloads[i].InboundIds, limitHwid: payloads[i].LimitHwid, payloadIdx: i})
+		prep = append(prep, prepared{client: client, inboundIds: payloads[i].InboundIds, payloadIdx: i})
 		emails = append(emails, email)
 		subIDs = append(subIDs, client.SubID)
 	}
@@ -1370,7 +1237,7 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 	for start := 0; start < len(emails); start += lookupChunk {
 		end := min(start+lookupChunk, len(emails))
 		var rows []model.ClientRecord
-		if e := db.Where("email IN ?", emails[start:end]).Find(&rows).Error; e != nil {
+		if e := whereEmailIn(db, emails[start:end]).Find(&rows).Error; e != nil {
 			return result, nil, false, e
 		}
 		for i := range rows {
@@ -1407,7 +1274,6 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 	inboundOrder := make([]int, 0)
 	failed := make([]bool, len(prep))
 	reason := make([]string, len(prep))
-	createAnyTunnel := false
 
 	for idx := range prep {
 		le := strings.ToLower(prep[idx].client.Email)
@@ -1418,17 +1284,9 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 				continue
 			}
 			prep[idx].reused = true
+			prep[idx].client.Email = rec.Email
 			if prep[idx].client.ID == "" {
 				prep[idx].client.ID = rec.UUID
-			}
-			if prep[idx].client.Password == "" {
-				prep[idx].client.Password = rec.Password
-			}
-			if prep[idx].client.Auth == "" {
-				prep[idx].client.Auth = rec.Auth
-			}
-			if prep[idx].client.Secret == "" {
-				prep[idx].client.Secret = rec.Secret
 			}
 		}
 		if owner, ok := existingSubOwner[prep[idx].client.SubID]; ok && owner != le {
@@ -1439,22 +1297,14 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 
 		ok := true
 		for _, ibId := range prep[idx].inboundIds {
-			ib, e := getIb(ibId)
+			_, e := getIb(ibId)
 			if e != nil {
 				failed[idx] = true
 				reason[idx] = e.Error()
 				ok = false
 				break
 			}
-			if ib.Protocol == model.WireGuard || ib.Protocol == model.AmneziaWG {
-				createAnyTunnel = true
-			}
-			if e := s.fillProtocolDefaults(&prep[idx].client, ib); e != nil {
-				failed[idx] = true
-				reason[idx] = e.Error()
-				ok = false
-				break
-			}
+			fillClientID(&prep[idx].client)
 		}
 		if !ok {
 			continue
@@ -1470,7 +1320,7 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 	}
 
 	needRestart := false
-	createResults, createPanics := fanoutInboundResults(inboundOrder, addFanoutLimit(createAnyTunnel), func(i int) inboundApplyOutcome {
+	createResults, createPanics := fanoutInboundResults(inboundOrder, inboundFanoutConcurrency, func(i int) inboundApplyOutcome {
 		ibId := inboundOrder[i]
 		payload, e := json.Marshal(map[string][]model.Client{"clients": byInbound[ibId]})
 		if e != nil {
@@ -1504,10 +1354,6 @@ func (s *ClientService) bulkCreate(inboundSvc *InboundService, payloads []Client
 	for idx := range prep {
 		if failed[idx] {
 			skip(prep[idx].client.Email, reason[idx])
-			continue
-		}
-		if err := s.setClientLimitHwidByEmail(prep[idx].client.Email, prep[idx].limitHwid); err != nil {
-			skip(prep[idx].client.Email, err.Error())
 			continue
 		}
 		result.Created++
@@ -1612,6 +1458,13 @@ func (s *ClientService) BulkSetEnable(inboundSvc *InboundService, emails []strin
 		}
 	}
 
+	if !enable {
+		if err := markOperatorDisabled(clientIds); err != nil {
+			return result, false, err
+		}
+	}
+	defer clearOperatorDisabled(clientIds)
+
 	needRestart := false
 	enableIds := sortedInboundIds(emailsByInbound)
 	enableResults, enablePanics := fanoutInboundResults(enableIds, inboundFanoutConcurrency, func(i int) bulkSetEnableInboundResult {
@@ -1701,11 +1554,6 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 		wanted[email] = struct{}{}
 	}
 
-	cipher := ""
-	if oldInbound.Protocol == model.Shadowsocks {
-		cipher, _ = settings["method"].(string)
-	}
-
 	type changedClient struct {
 		email     string
 		wasEnable bool
@@ -1766,16 +1614,7 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 	prevSettings := oldInbound.Settings
 	oldInbound.Settings = string(newSettings)
 
-	rt, push, _, perr := inboundSvc.nodePushPlan(oldInbound)
-	if perr != nil {
-		for _, ch := range changed {
-			res.perEmailSkipped[ch.email] = perr.Error()
-		}
-		return res
-	}
-	if oldInbound.NodeID != nil && push && len(changed) > nodeBulkPushThreshold {
-		push = false
-	}
+	rt, push := inboundSvc.pushRuntime()
 
 	txErr := runSerializedTx(func(tx *gorm.DB) error {
 		if e := commitInboundClientSettings(tx, oldInbound, prevSettings); e != nil {
@@ -1788,9 +1627,6 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 		if err := s.SyncInbound(tx, inboundId, finalClients); err != nil {
 			return err
 		}
-		if oldInbound.NodeID != nil {
-			return (&NodeService{}).MarkNodeDirtyTx(tx, *oldInbound.NodeID)
-		}
 		return nil
 	})
 	if txErr != nil {
@@ -1800,55 +1636,31 @@ func (s *ClientService) bulkSetEnableInboundClients(inboundSvc *InboundService, 
 		return res
 	}
 
-	if oldInbound.NodeID == nil {
-		if !push {
-			res.needRestart = true
-		} else {
-			for _, ch := range changed {
-				if enable {
-					err1 := rt.AddUser(context.Background(), oldInbound, map[string]any{
-						"email":    ch.client.Email,
-						"id":       ch.client.ID,
-						"security": ch.client.Security,
-						"flow":     ch.client.Flow,
-						"auth":     ch.client.Auth,
-						"password": ch.client.Password,
-						"cipher":   cipher,
-						"reverse":  ch.client.Reverse,
-					})
-					if err1 != nil {
-						logger.Debug("Error in adding client on", rt.Name(), ":", err1)
-						res.needRestart = true
-					}
-				} else if ch.wasEnable {
-					err1 := rt.RemoveUser(context.Background(), oldInbound, ch.email)
-					if err1 != nil && !strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", ch.email)) {
-						logger.Debug("Error in removing client on", rt.Name(), ":", err1)
-						res.needRestart = true
-					} else if err1 == nil && droppedClientNeedsRestart() {
-						// A removed credential does not end the session it was serving.
-						res.needRestart = true
-					}
+	if !push {
+		res.needRestart = true
+	} else {
+		for _, ch := range changed {
+			if enable {
+				err1 := rt.AddUser(context.Background(), oldInbound, map[string]any{
+					"email":   ch.client.Email,
+					"id":      ch.client.ID,
+					"flow":    ch.client.Flow,
+					"reverse": ch.client.Reverse,
+				})
+				if err1 != nil {
+					logger.Debug("Error in adding client on", rt.Name(), ":", err1)
+					res.needRestart = true
+				}
+			} else if ch.wasEnable {
+				err1 := rt.RemoveUser(context.Background(), oldInbound, ch.email)
+				if err1 != nil && !strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", ch.email)) {
+					logger.Debug("Error in removing client on", rt.Name(), ":", err1)
+					res.needRestart = failedDropNeedsRestart()
+				} else if err1 == nil && droppedClientNeedsRestart() {
+					// A removed credential does not end the session it was serving.
+					res.needRestart = true
 				}
 			}
-		}
-	} else if push {
-		pushFailed := false
-		for _, ch := range changed {
-			updated := ch.client
-			updated.UpdatedAt = nowMs
-			ctx, cancel := nodePushContext()
-			err1 := rt.UpdateUser(ctx, oldInbound, ch.email, updated)
-			cancel()
-			if err1 != nil {
-				logger.Warning("Error in updating client on", rt.Name(), ":", err1)
-				pushFailed = true
-				// First failure ends the batch push; the reconcile converges the rest.
-				break
-			}
-		}
-		if !pushFailed {
-			advancePushedInbound(rt, prevSettings, string(newSettings), oldInbound)
 		}
 	}
 

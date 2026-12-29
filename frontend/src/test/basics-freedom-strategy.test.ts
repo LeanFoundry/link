@@ -35,6 +35,16 @@ describe('BasicsTab freedom strategy', () => {
     expect(outbound.streamSettings).toEqual({ sockopt: { domainStrategy: 'UseIPv4' } });
   });
 
+  it('replaces a root targetStrategy, which the core prefers over sockopt', () => {
+    const t = settingsWithDirect({});
+    directOutbound(t).targetStrategy = 'UseIPv4';
+
+    setDirectFreedomStrategy(t, 'UseIPv6');
+
+    expect(directOutbound(t)).not.toHaveProperty('targetStrategy');
+    expect(directFreedomStrategy(t)).toBe('UseIPv6');
+  });
+
   it('creates the direct outbound when the config has none', () => {
     const t = { outbounds: [] } as unknown as XraySettingsValue;
 

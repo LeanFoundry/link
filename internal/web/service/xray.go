@@ -2,7 +2,6 @@ package service
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -11,25 +10,26 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/amneziawg"
-	"github.com/mhsanaei/3x-ui/v3/internal/amneziawgnet"
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
+	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
-	"github.com/mhsanaei/3x-ui/v3/internal/tuic"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/maskcompat"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
+	"github.com/mhsanaei/3x-ui/v3/internal/xray/egress"
 
 	"go.uber.org/atomic"
 )
 
 var (
-	lock                sync.Mutex
-	isNeedXrayReconcile atomic.Bool
-	isNeedXrayRestart   atomic.Bool // Indicates that restart was requested for Xray
-	isManuallyStopped   atomic.Bool // Indicates that Xray was stopped manually from the panel
-	xrayState           xrayLifecycle
+	lock              sync.Mutex
+	isNeedXrayRestart atomic.Bool // Indicates that restart was requested for Xray
+	isManuallyStopped atomic.Bool // Indicates that Xray was stopped manually from the panel
+	// A client removed live may be absent from the process's config snapshot, so
+	// equality can't show that its sessions still need a restart to end.
+	xrayClientDropPending atomic.Bool
+	xrayState             xrayLifecycle
 )
 
 type xrayLifecycle struct {
@@ -87,7 +87,6 @@ var ErrXrayNotRunning = xray.ErrXrayNotRunning
 type XrayService struct {
 	inboundService InboundService
 	settingService SettingService
-	nodeService    NodeService
 	xrayAPI        xray.XrayAPI
 }
 
@@ -175,6 +174,11 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		return nil, err
 	}
 
+	templateConfig, err = s.applyPrivateRanges(templateConfig)
+	if err != nil {
+		return nil, err
+	}
+
 	xrayConfig := &xray.Config{}
 	err = json.Unmarshal([]byte(templateConfig), xrayConfig)
 	if err != nil {
@@ -189,11 +193,6 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 	xrayConfig.OutboundConfigs = healOutboundStreams(xrayConfig.OutboundConfigs,
 		liftXhttpSessionIDKeys, upgradeStreamLegacyXdns, upgradeStreamLegacyUDPHop, normalizeStreamUDPHop)
 	xrayConfig.OutboundConfigs = dropXDriveOutboundsRefusedByCore(xrayConfig.OutboundConfigs)
-	// Bridge amneziawg outbounds before anything else reads OutboundConfigs;
-	// the core has no amneziawg proxy and would reject the raw entry.
-	if err := transformAmneziaWGOutbounds(xrayConfig); err != nil {
-		return nil, err
-	}
 	if xray.KernelTunBlocked() {
 		xrayConfig.OutboundConfigs = forceUserspaceWireGuardTun(xrayConfig.OutboundConfigs)
 	}
@@ -211,24 +210,14 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		if inbound.NodeID != nil {
 			continue
 		}
-		if inbound.Protocol == model.MTProto || inbound.Protocol == model.AmneziaWG || inbound.Protocol == model.TUIC {
+		if inbound.Protocol != model.VLESS && inbound.Protocol != model.Hysteria {
+			logger.Warningf("Skipping inbound %q: protocol %q is not supported", inbound.Tag, inbound.Protocol)
 			continue
 		}
 		settings := map[string]any{}
 		_ = json.Unmarshal([]byte(inbound.Settings), &settings)
 		flowAllowed := !inbound.DisableFlow &&
 			inboundCanEnableTlsFlow(string(inbound.Protocol), inbound.StreamSettings, inbound.Settings)
-		var wireguardClientsByEmail map[string]model.Client
-		if inbound.Protocol == model.WireGuard {
-			inboundClients, _ := ParseInboundSettingsClients(inbound.Settings)
-			if len(inboundClients) > 0 {
-				wireguardClientsByEmail = make(map[string]model.Client, len(inboundClients))
-				for _, client := range inboundClients {
-					wireguardClientsByEmail[strings.ToLower(strings.TrimSpace(client.Email))] = client
-				}
-			}
-		}
-
 		dbClients, listErr := s.inboundService.clientService.ListForInbound(nil, inbound.Id)
 		if listErr != nil {
 			return nil, listErr
@@ -241,7 +230,6 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 		}
 
 		finalClients := make([]any, 0, len(dbClients))
-		var wgPeers []any
 		for i := range dbClients {
 			c := dbClients[i]
 			if enable, exists := enableMap[c.Email]; exists && !enable {
@@ -259,76 +247,22 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 				flow = ""
 			}
 			entry := map[string]any{"email": c.Email}
-			switch inbound.Protocol {
-			case model.VLESS:
-				if c.ID != "" {
-					entry["id"] = c.ID
-				}
-				if flow != "" {
-					entry["flow"] = flow
-				}
-				if c.Reverse != nil {
-					entry["reverse"] = c.Reverse
-				}
-			case model.VMESS:
-				if c.ID != "" {
-					entry["id"] = c.ID
-				}
-				if c.Security != "" {
-					entry["security"] = c.Security
-				}
-			case model.Trojan:
-				if c.Password != "" {
-					entry["password"] = c.Password
-				}
-				if flow != "" {
-					entry["flow"] = flow
-				}
-			case model.Shadowsocks:
-				if c.Password != "" {
-					entry["password"] = c.Password
-				}
-			case model.Hysteria:
-				if c.Auth != "" {
-					entry["auth"] = c.Auth
-				}
-			case model.MASQUE:
-				if c.Password != "" {
-					entry["password"] = c.Password
-				}
-			case model.WireGuard:
-				if inboundClient, ok := wireguardClientsByEmail[strings.ToLower(strings.TrimSpace(c.Email))]; ok {
-					c.AllowedIPs = inboundClient.AllowedIPs
-					c.PreSharedKey = inboundClient.PreSharedKey
-					c.PublicKey = inboundClient.PublicKey
-					// #6731: a nil settings keepalive must not keep the other tunnel's value.
-					if inboundClient.KeepAlive == nil {
-						c.KeepAlive = nil
-					} else {
-						keepalive := *inboundClient.KeepAlive
-						c.KeepAlive = &keepalive
-					}
-				}
-				wgPeers = append(wgPeers, model.WireguardPeerFromClient(c))
-				continue
+			if c.ID != "" {
+				entry["id"] = c.ID
+			}
+			if flow != "" {
+				entry["flow"] = flow
+			}
+			if c.Reverse != nil {
+				entry["reverse"] = c.Reverse
 			}
 			finalClients = append(finalClients, entry)
 		}
 
-		var mutated bool
-		if inbound.Protocol == model.WireGuard {
-			delete(settings, "clients")
-			if wgPeers == nil {
-				wgPeers = []any{}
-			}
-			settings["peers"] = wgPeers
-			mutated = true
-		} else {
-			_, hadClients := settings["clients"]
-			mutated = hadClients || len(finalClients) > 0
-			if mutated {
-				settings["clients"] = finalClients
-			}
+		_, hadClients := settings["clients"]
+		mutated := hadClients || len(finalClients) > 0
+		if mutated {
+			settings["clients"] = finalClients
 		}
 
 		if inboundCanHostFallbacks(inbound) {
@@ -370,6 +304,9 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 				}
 			}
 
+			if _, err := acceptConnectionHosts(database.GetDB(), inbound.Id, stream); err != nil {
+				return nil, err
+			}
 			delete(stream, "externalProxy")
 
 			// finalmask.tcp + REALITY panics Xray-core on the first connection
@@ -377,8 +314,8 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 			// combination at save time, but a row saved before that guard
 			// existed (upgrade, node sync, restored backup, direct DB edit)
 			// would still crash Xray on the next restart without this — drop
-			// it here too, the same way liftXhttpSessionIDKeys and
-			// HealShadowsocksClientMethods heal other legacy data in place.
+			// it here too, the same way liftXhttpSessionIDKeys heals other legacy
+			// data in place.
 			if len(finalMaskRealityTcpMasks(stream)) > 0 {
 				logger.Warningf("Inbound %q: dropping finalmask, incompatible with REALITY security (crashes Xray-core, see XTLS/Xray-core#6453)", inbound.Tag)
 				delete(stream, "finalmask")
@@ -406,722 +343,28 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 			inbound.StreamSettings = string(newStream)
 		}
 
-		if inbound.Protocol == model.Shadowsocks {
-			if healed, ok := model.HealShadowsocksClientMethods(inbound.Settings); ok {
-				inbound.Settings = healed
-			}
-		}
-
 		inboundConfig := inbound.GenXrayInboundConfig()
 		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *inboundConfig)
 	}
 	xrayConfig.InboundConfigs = dropInboundsRefusedByXDrive(xrayConfig.InboundConfigs)
-
-	// Merge subscription-derived outbounds (if any) into the final outbounds array.
-	// These are additive: each subscription is placed before or after the template
-	// outbounds based on its Prepend flag, ordered by Priority. Tags assigned by the
-	// subscription service are kept stable across refreshes so that balancers and
-	// routing rules continue to work.
-	subSvc := &OutboundSubscriptionService{}
-	if prepend, appendList, err := subSvc.activeOutboundsSplit(); err == nil && (len(prepend) > 0 || len(appendList) > 0) {
-		mergeSubscriptionOutbounds(xrayConfig, prepend, appendList)
-	}
-
-	// Route opted-in local mtproto inbounds through the core's router. Each one
-	// gets a loopback SOCKS bridge — tagged with the inbound's own tag so it is
-	// matchable in routing rules — that its mtg sidecar dials Telegram through.
-	// Done after the subscription merge so a selected subscription outbound (or
-	// balancer) is a valid rule target.
-	for i := range inbounds {
-		inbound := inbounds[i]
-		if inbound.Protocol != model.MTProto || !inbound.Enable || inbound.NodeID != nil {
-			continue
-		}
-		injectMtprotoEgress(xrayConfig, inbound)
-	}
-
-	// Every AmneziaWG inbound is embedded (internal/amneziawgnet: amneziawg-go
-	// over a gVisor netstack, no kernel module) and relays every peer's
-	// decapsulated traffic into its own loopback SOCKS5 inbound, always on —
-	// unlike mtproto's bridge above, there's no opt-in gate here: once
-	// traffic is decapsulated in gVisor, Xray's own freedom outbound is the
-	// only way it reaches the real internet at all, not an optional extra
-	// hop. Whether it goes anywhere beyond Xray's default routing is up to
-	// whatever rules the admin adds through the stock Routing page, exactly
-	// like routing any other protocol.
-	injectAmneziawgnetSocks(xrayConfig, inbounds)
-	tuicInstances := configuredTuicInstances(inbounds)
-	if err := injectTuicRelay(xrayConfig, tuicInstances); err != nil {
-		return nil, err
-	}
-
-	// Restores each opted-in peer's own distinct public IPv6 source identity
-	// for its outbound connections — a peer that has an IPv6 address in its
-	// AllowedIPs, on an inbound with IPv6Enabled, gets its own freedom
-	// outbound bound to that exact address via sendThrough.
-	// internal/amneziawgnet's own Manager is responsible for actually
-	// aliasing that address onto the host (see v6alias.go) so the kernel
-	// lets Xray bind an egress socket to it at all; this call only builds
-	// the Xray-side outbound/routing-rule half.
-	injectAmneziawgV6Egress(xrayConfig, inbounds)
-
-	// Wire the panel's own HTTP traffic through the configured outbound, after
-	// the subscription merge so subscription outbound tags are valid targets.
-	if egressTag, err := s.settingService.GetPanelOutbound(); err != nil {
-		logger.Warning("read panelOutbound setting failed:", err)
-	} else if egressTag != "" {
-		injectPanelEgress(xrayConfig, egressTag)
-	}
-
-	nodes, err := s.nodeService.GetAll()
-	if err != nil {
-		logger.Warning("read nodes for egress injection failed:", err)
-	} else {
-		injectNodeEgresses(xrayConfig, nodes)
-	}
 
 	xrayConfig.RouterConfig = dropRefusedScript(xrayConfig.RouterConfig, "routing", routingScriptRefused)
 	xrayConfig.DNSConfig = dropRefusedScript(xrayConfig.DNSConfig, "dns", dnsScriptRefused)
 	return xrayConfig, nil
 }
 
-// PanelEgressInboundTag is the tag of the loopback SOCKS inbound injected into
-// the generated config when a panel outbound is configured. The panel's own
-// HTTP clients dial through it to egress via the chosen outbound.
-const PanelEgressInboundTag = "panel-egress"
-
-// panelEgressBasePort is the first port tried for the egress bridge; ports
-// already taken by other inbounds in the generated config are skipped.
-const panelEgressBasePort = 62790
-
-// injectPanelEgress appends a loopback SOCKS inbound and routing rule only when
-// outboundTag resolves in the final outbound or balancer set. Otherwise the
-// entire injection is skipped. Generated state is hot-appliable and never
-// modifies the stored template or restarts the core.
-func injectPanelEgress(cfg *xray.Config, outboundTag string) {
-	for i := range cfg.InboundConfigs {
-		if cfg.InboundConfigs[i].Tag == PanelEgressInboundTag {
-			logger.Warning("panel egress: inbound tag [", PanelEgressInboundTag, "] already exists, skipping injection")
-			return
+// applyPrivateRanges puts the private range setting into a copy of the template. Unusable
+// settings allow no private range, so Xray never runs on the template's own allows.
+func (s *XrayService) applyPrivateRanges(template string) (string, error) {
+	ranges, err := s.settingService.GetVPNRanges()
+	if err == nil {
+		var dns string
+		if dns, err = s.settingService.GetVPNDNSServer(); err == nil {
+			return egress.Apply(template, egress.ModeCustom, ranges, dns)
 		}
 	}
-
-	// The rule must exist before the inbound takes traffic, otherwise the
-	// bridge would silently egress through the default outbound instead.
-	routing := map[string]any{}
-	if len(cfg.RouterConfig) > 0 {
-		if err := json.Unmarshal(cfg.RouterConfig, &routing); err != nil {
-			logger.Warning("panel egress: routing section is unparsable, skipping injection:", err)
-			return
-		}
-	}
-	if !routingTargetExists(routing, cfg.OutboundConfigs, outboundTag) {
-		logger.Warning("panel egress: target tag [", outboundTag, "] not found, skipping injection")
-		return
-	}
-	rules, _ := routing["rules"].([]any)
-	rule := map[string]any{
-		"type":       "field",
-		"inboundTag": []any{PanelEgressInboundTag},
-	}
-	// The configured tag may name a routing balancer instead of a concrete
-	// outbound. A field rule can target either, so emit the matching key —
-	// balancerTag load-balances the panel's own traffic across the balancer's
-	// outbounds, while a plain outbound tag keeps the original behavior.
-	if routingTagIsBalancer(routing, outboundTag) {
-		rule["balancerTag"] = outboundTag
-	} else {
-		rule["outboundTag"] = outboundTag
-	}
-	routing["rules"] = append([]any{rule}, rules...)
-	newRouting, err := json.Marshal(routing)
-	if err != nil {
-		logger.Warning("panel egress: failed to rebuild routing section, skipping injection:", err)
-		return
-	}
-	cfg.RouterConfig = json_util.RawMessage(newRouting)
-
-	used := make(map[int]struct{}, len(cfg.InboundConfigs))
-	for i := range cfg.InboundConfigs {
-		used[cfg.InboundConfigs[i].Port] = struct{}{}
-	}
-	port := panelEgressBasePort
-	for {
-		if _, taken := used[port]; !taken {
-			break
-		}
-		port++
-	}
-
-	cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
-		Listen:   json_util.RawMessage(`"127.0.0.1"`),
-		Port:     port,
-		Protocol: "socks",
-		Settings: json_util.RawMessage(`{"auth":"noauth","udp":false}`),
-		Tag:      PanelEgressInboundTag,
-	})
-}
-
-func outboundTagExists(outbounds json_util.RawMessage, tag string) bool {
-	var parsed []struct {
-		Tag string `json:"tag"`
-	}
-	if tag == "" || json.Unmarshal(outbounds, &parsed) != nil {
-		return false
-	}
-	for _, outbound := range parsed {
-		if outbound.Tag == tag {
-			return true
-		}
-	}
-	return false
-}
-
-func routingTargetExists(routing map[string]any, outbounds json_util.RawMessage, tag string) bool {
-	return routingTagIsBalancer(routing, tag) || outboundTagExists(outbounds, tag)
-}
-
-// NodeEgressInboundTag returns the loopback SOCKS inbound tag for a given node.
-func NodeEgressInboundTag(nodeID int) string {
-	return fmt.Sprintf("node-egress-%d", nodeID)
-}
-
-// nodeEgressBasePort is the first port tried for node egress bridges.
-const nodeEgressBasePort = 62800
-
-// injectNodeEgresses appends a loopback SOCKS inbound per enabled node that has
-// an OutboundTag, and prepends a routing rule sending that inbound's traffic to
-// the selected outbound tag. These bridges are hot-appliable.
-func injectNodeEgresses(cfg *xray.Config, nodes []*model.Node) {
-	routing := map[string]any{}
-	if len(cfg.RouterConfig) > 0 {
-		if err := json.Unmarshal(cfg.RouterConfig, &routing); err != nil {
-			logger.Warning("node egress: routing section is unparsable, skipping injection:", err)
-			return
-		}
-	}
-
-	used := make(map[int]struct{}, len(cfg.InboundConfigs))
-	usedTags := make(map[string]struct{}, len(cfg.InboundConfigs))
-	for i := range cfg.InboundConfigs {
-		used[cfg.InboundConfigs[i].Port] = struct{}{}
-		usedTags[cfg.InboundConfigs[i].Tag] = struct{}{}
-	}
-
-	rules, _ := routing["rules"].([]any)
-	newRules := make([]any, 0)
-
-	for _, n := range nodes {
-		if !n.Enable || n.OutboundTag == "" {
-			continue
-		}
-		if !routingTargetExists(routing, cfg.OutboundConfigs, n.OutboundTag) {
-			logger.Warning("node egress: target tag [", n.OutboundTag, "] not found, skipping node [", n.Id, "]")
-			continue
-		}
-		tag := NodeEgressInboundTag(n.Id)
-		if _, exists := usedTags[tag]; exists {
-			logger.Warning("node egress: inbound tag [", tag, "] already exists, skipping")
-			continue
-		}
-		usedTags[tag] = struct{}{}
-
-		rule := map[string]any{
-			"type":       "field",
-			"inboundTag": []any{tag},
-		}
-		if routingTagIsBalancer(routing, n.OutboundTag) {
-			rule["balancerTag"] = n.OutboundTag
-		} else {
-			rule["outboundTag"] = n.OutboundTag
-		}
-		newRules = append(newRules, rule)
-
-		port := nodeEgressBasePort + n.Id
-		for {
-			if _, taken := used[port]; !taken {
-				break
-			}
-			port++
-		}
-		used[port] = struct{}{}
-
-		cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
-			Listen:   json_util.RawMessage(`"127.0.0.1"`),
-			Port:     port,
-			Protocol: "socks",
-			Settings: json_util.RawMessage(`{"auth":"noauth","udp":false}`),
-			Tag:      tag,
-		})
-	}
-
-	if len(newRules) == 0 {
-		return
-	}
-	routing["rules"] = append(newRules, rules...)
-	newRouting, err := json.Marshal(routing)
-	if err != nil {
-		logger.Warning("node egress: failed to rebuild routing section, skipping injection:", err)
-		return
-	}
-	cfg.RouterConfig = json_util.RawMessage(newRouting)
-}
-
-// routingTagIsBalancer reports whether tag names a balancer in the parsed
-// routing section. The panel-egress rule targets a balancer via balancerTag and
-// a concrete outbound via outboundTag, so the caller picks the key from this.
-func routingTagIsBalancer(routing map[string]any, tag string) bool {
-	if tag == "" {
-		return false
-	}
-	balancers, ok := routing["balancers"].([]any)
-	if !ok {
-		return false
-	}
-	for _, b := range balancers {
-		bm, ok := b.(map[string]any)
-		if !ok {
-			continue
-		}
-		if t, ok := bm["tag"].(string); ok && t == tag {
-			return true
-		}
-	}
-	return false
-}
-
-// mtprotoEgressSocksSettings is the loopback SOCKS server a routed mtproto
-// inbound exposes for its mtg sidecar to dial Telegram through. mtg makes plain
-// TCP connections, so UDP is left off (matching the panel egress bridge).
-const mtprotoEgressSocksSettings = `{"auth":"noauth","udp":false}`
-
-// injectMtprotoEgress wires one routed mtproto inbound into the generated
-// config after any selected outbound resolves in the final target set. Invalid
-// selected targets or routing data skip the entire injection; without a selected
-// outbound, the bridge retains default-route behavior. Generated state remains
-// hot-appliable, leaves the stored template untouched, and never forces a full
-// Xray restart. Mirrors injectPanelEgress.
-func injectMtprotoEgress(cfg *xray.Config, inbound *model.Inbound) {
-	var parsed struct {
-		RouteThroughXray bool   `json:"routeThroughXray"`
-		RouteXrayPort    int    `json:"routeXrayPort"`
-		OutboundTag      string `json:"outboundTag"`
-	}
-	if err := json.Unmarshal([]byte(inbound.Settings), &parsed); err != nil {
-		return
-	}
-	if !parsed.RouteThroughXray || parsed.RouteXrayPort <= 0 || inbound.Tag == "" {
-		return
-	}
-	tag := inbound.Tag
-	for i := range cfg.InboundConfigs {
-		if cfg.InboundConfigs[i].Tag == tag {
-			logger.Warning("mtproto egress: inbound tag [", tag, "] already present in generated config, skipping bridge")
-			return
-		}
-	}
-
-	if parsed.OutboundTag != "" {
-		routing := map[string]any{}
-		if len(cfg.RouterConfig) > 0 {
-			if err := json.Unmarshal(cfg.RouterConfig, &routing); err != nil {
-				logger.Warning("mtproto egress: routing section is unparsable, skipping injection:", err)
-				return
-			}
-		}
-		if !routingTargetExists(routing, cfg.OutboundConfigs, parsed.OutboundTag) {
-			logger.Warning("mtproto egress: target tag [", parsed.OutboundTag, "] not found, skipping injection")
-			return
-		}
-		rules, _ := routing["rules"].([]any)
-		rule := map[string]any{
-			"type":       "field",
-			"inboundTag": []any{tag},
-		}
-		if routingTagIsBalancer(routing, parsed.OutboundTag) {
-			rule["balancerTag"] = parsed.OutboundTag
-		} else {
-			rule["outboundTag"] = parsed.OutboundTag
-		}
-		routing["rules"] = append([]any{rule}, rules...)
-		newRouting, err := json.Marshal(routing)
-		if err != nil {
-			logger.Warning("mtproto egress: failed to rebuild routing section, skipping injection:", err)
-			return
-		}
-		cfg.RouterConfig = json_util.RawMessage(newRouting)
-	}
-
-	cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
-		Listen:   json_util.RawMessage(`"127.0.0.1"`),
-		Port:     parsed.RouteXrayPort,
-		Protocol: "socks",
-		Settings: json_util.RawMessage(mtprotoEgressSocksSettings),
-		Tag:      tag,
-	})
-}
-
-// Peers resolve DNS inside the tunnel, so domain rules match only via sniffing; routeOnly
-// keeps the dial on the peer's IP, else Telegram's FakeTLS (IP + foreign SNI) breaks.
-const amneziawgEgressSniffingSettings = `{"enabled":true,"destOverride":["http","tls","quic","fakedns"],"routeOnly":true}`
-
-// injectAmneziawgnetSocks gives every enabled AmneziaWG inbound with at
-// least one qualifying peer its own loopback SOCKS5 inbound for the
-// embedded (amneziawg-go) relay path (internal/amneziawgnet) -- always on,
-// since there is no alternative datapath once traffic is decapsulated in
-// gVisor: Xray's own freedom outbound is how it reaches the real internet at
-// all (see internal/amneziawgnet/relay.go's doc comment, Finding 3 of the
-// migration plan). Tagged with the inbound's own real tag: it's already
-// selectable in the panel's stock Routing page (InboundService.GetInboundTags
-// is protocol-blind), and per-inbound traffic totals
-// (internal/web/service/inbound_traffic.go's addClientTraffic) match by
-// exact tag -- reusing it isn't a style choice.
-func injectAmneziawgnetSocks(cfg *xray.Config, inbounds []*model.Inbound) {
-	existingTags := make(map[string]struct{}, len(cfg.InboundConfigs))
-	for i := range cfg.InboundConfigs {
-		existingTags[cfg.InboundConfigs[i].Tag] = struct{}{}
-	}
-
-	for _, inbound := range inbounds {
-		if inbound.Protocol != model.AmneziaWG || !inbound.Enable || inbound.NodeID != nil {
-			continue
-		}
-		inst, ok := amneziawg.InstanceFromInbound(inbound)
-		if !ok {
-			continue
-		}
-		// Kernel-mode inbounds forward in the kernel and never dial Xray, so a
-		// relay inbound for them would listen forever with nothing behind it.
-		if inst.KernelMode {
-			continue
-		}
-		if _, taken := existingTags[inbound.Tag]; taken {
-			logger.Warning("amneziawgnet socks: inbound tag [", inbound.Tag, "] already present in generated config, skipping its relay inbound")
-			continue
-		}
-
-		emails := make([]string, 0, len(inst.Peers))
-		for _, p := range inst.Peers {
-			if p.Email != "" {
-				emails = append(emails, p.Email)
-			}
-		}
-		if len(emails) == 0 {
-			continue
-		}
-
-		settings, err := amneziawgnet.SocksInboundSettings(emails, amneziawgnet.SocksPassword())
-		if err != nil {
-			logger.Warning("amneziawgnet socks: building settings for inbound [", inbound.Tag, "]: ", err)
-			continue
-		}
-
-		existingTags[inbound.Tag] = struct{}{}
-		cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
-			Listen:   json_util.RawMessage(`"127.0.0.1"`),
-			Port:     amneziawgnet.SOCKSPortForInbound(inbound.Id),
-			Protocol: "socks",
-			Settings: json_util.RawMessage(settings),
-			Sniffing: json_util.RawMessage(amneziawgEgressSniffingSettings),
-			Tag:      inbound.Tag,
-		})
-	}
-}
-
-// Keep sniffed domains available for routing without replacing the requested destination.
-const tuicEgressSniffingSettings = `{"enabled":true,"destOverride":["http","tls","quic","fakedns"],"routeOnly":true}`
-
-func injectTuicRelay(cfg *xray.Config, instances []tuic.Instance) error {
-	existingTags := map[string]struct{}{"api": {}}
-	var api struct {
-		Tag string `json:"tag"`
-	}
-	if len(cfg.API) > 0 {
-		if err := json.Unmarshal(cfg.API, &api); err != nil {
-			return err
-		}
-		if api.Tag != "" {
-			existingTags[api.Tag] = struct{}{}
-		}
-	}
-	for i := range cfg.InboundConfigs {
-		existingTags[cfg.InboundConfigs[i].Tag] = struct{}{}
-	}
-	var userLevel uint32
-	policyReady := false
-	for _, inst := range instances {
-		if _, taken := existingTags[inst.Tag]; taken {
-			logger.Warningf("tuic: skipping inbound %d: relay tag conflicts with another inbound", inst.Id)
-			continue
-		}
-		emails := make([]string, 0, len(inst.Clients))
-		for _, client := range inst.Clients {
-			if client.Email != "" {
-				emails = append(emails, client.Email)
-			}
-		}
-		if !policyReady {
-			var err error
-			userLevel, err = tuicRelayPolicyLevel(cfg)
-			if err != nil {
-				return fmt.Errorf("tuic relay: policy: %w", err)
-			}
-			policyReady = true
-		}
-		slices.Sort(emails)
-		emails = slices.Compact(emails)
-		settings, err := tuic.SocksInboundSettings(emails, tuic.SocksPassword(), userLevel)
-		if err != nil {
-			return fmt.Errorf("tuic relay: inbound %d: %w", inst.Id, err)
-		}
-		existingTags[inst.Tag] = struct{}{}
-		cfg.InboundConfigs = append(cfg.InboundConfigs, xray.InboundConfig{
-			Listen:        json_util.RawMessage(`"127.0.0.1"`),
-			Port:          tuic.SOCKSPortForInbound(inst.Id),
-			Protocol:      "socks",
-			TuicRelay:     true,
-			TuicInboundID: inst.Id,
-			Settings:      json_util.RawMessage(settings),
-			Sniffing:      json_util.RawMessage(tuicEgressSniffingSettings),
-			Tag:           inst.Tag,
-		})
-	}
-	return nil
-}
-
-// Relay authentication carries routing identity; native TUIC owns client accounting and source IPs.
-// Copy session limits from level 0, but disable Xray's duplicate traffic and loopback online stats.
-func tuicRelayPolicyLevel(cfg *xray.Config) (uint32, error) {
-	var policy map[string]json.RawMessage
-	if len(cfg.Policy) > 0 {
-		if err := json.Unmarshal(cfg.Policy, &policy); err != nil {
-			return 0, err
-		}
-	}
-	if policy == nil {
-		policy = make(map[string]json.RawMessage)
-	}
-	var levels map[uint32]json.RawMessage
-	if raw, ok := policy["levels"]; ok {
-		if err := json.Unmarshal(raw, &levels); err != nil {
-			return 0, err
-		}
-	}
-	if levels == nil {
-		levels = make(map[uint32]json.RawMessage)
-	}
-	var relayPolicy map[string]json.RawMessage
-	if raw, ok := levels[0]; ok {
-		if err := json.Unmarshal(raw, &relayPolicy); err != nil {
-			return 0, err
-		}
-	}
-	if relayPolicy == nil {
-		relayPolicy = make(map[string]json.RawMessage)
-	}
-	for _, key := range []string{"statsUserUplink", "statsUserDownlink", "statsUserOnline"} {
-		relayPolicy[key] = json.RawMessage("false")
-	}
-	level := ^uint32(0)
-	for {
-		if _, exists := levels[level]; !exists {
-			break
-		}
-		if level == 0 {
-			return 0, errors.New("no free user policy level")
-		}
-		level--
-	}
-	raw, err := json.Marshal(relayPolicy)
-	if err != nil {
-		return 0, err
-	}
-	levels[level] = raw
-	policy["levels"], err = json.Marshal(levels)
-	if err != nil {
-		return 0, err
-	}
-	cfg.Policy, err = json.Marshal(policy)
-	return level, err
-}
-
-// amneziawgV6EgressTag returns the stable, globally-unique freedom outbound
-// tag for one peer's IPv6 source-identity egress. Stable across config
-// regenerations (a pure function of two stable identifiers), so
-// internal/xray/hot_diff.go's tag-keyed outbound/routing diffing recognizes
-// "unchanged" rather than remove+recreate on every poll. The inbound.Id
-// prefix is defense in depth, not load-bearing on its own: email is already
-// enforced globally unique across the whole panel's client table
-// (model.ClientRecord.Email has a gorm uniqueIndex) — kept anyway since it
-// costs nothing and makes the tag self-describing, matching
-// NodeEgressInboundTag's own style.
-func amneziawgV6EgressTag(inboundID int, email string) string {
-	return fmt.Sprintf("amneziawg-v6-%d-%s", inboundID, email)
-}
-
-// injectAmneziawgV6Egress gives every enabled, non-node-hosted AmneziaWG
-// peer with an IPv6 AllowedIPs entry its own single-purpose freedom
-// outbound, bound via sendThrough to that exact address, plus a routing
-// rule sending only that peer's IPv6-destined traffic through it — restoring the
-// per-client public IPv6 identity the hard cutover temporarily dropped
-// (Phase 3.5 of the migration plan). Scoped to outbound source identity
-// only: it depends on internal/amneziawgnet's own alias mechanism actually
-// giving the host that address at the OS level (see v6alias.go's
-// V6AliasesActive, the exact same gate this function uses below) — without
-// that, sendThrough fails to bind and every connection through it errors
-// outright (freedom.go's dial failure); there is no fallback outbound.
-//
-// The routing rule matches both inboundTag and user: SocksInboundSettings
-// (used by injectAmneziawgnetSocks above) already authenticates each
-// connection as the peer's own email via stock SOCKS5 auth, and a stock
-// Xray SOCKS5 inbound sets that connection's stats/routing identity from
-// the authenticated username — so "user" reliably isolates exactly one
-// peer's traffic, the same building block Finding 3 of the migration plan
-// already established for per-client stats.
-//
-// Modeled on injectNodeEgresses (the established N-per-slice inbound+rule
-// precedent, not injectAmneziawgnetSocks itself, which only ever emits a
-// single inbound and never touches outbounds/routing) and
-// mergeSubscriptionOutbounds's unmarshal-append-remarshal pattern for
-// cfg.OutboundConfigs. Synthetic rules are prepended ahead of whatever's
-// already in the routing rules array, the same pattern injectNodeEgresses/
-// injectMtprotoEgress already use for their own always-must-win infra
-// rules — this never touches the admin's own saved Routing-page rule
-// order.
-func injectAmneziawgV6Egress(cfg *xray.Config, inbounds []*model.Inbound) {
-	// Protocol is checked alongside Tag, not just Tag alone: a tag collision
-	// with some unrelated (non-socks) inbound must not be mistaken for this
-	// instance's own relay having been created.
-	liveInboundTags := make(map[string]struct{}, len(cfg.InboundConfigs))
-	for i := range cfg.InboundConfigs {
-		if cfg.InboundConfigs[i].Protocol == "socks" {
-			liveInboundTags[cfg.InboundConfigs[i].Tag] = struct{}{}
-		}
-	}
-
-	var existingOutbounds []any
-	if len(cfg.OutboundConfigs) > 0 {
-		if err := json.Unmarshal(cfg.OutboundConfigs, &existingOutbounds); err != nil {
-			logger.Warning("amneziawg v6 egress: outbounds section is unparsable, skipping injection:", err)
-			return
-		}
-	}
-	usedOutboundTags := make(map[string]struct{}, len(existingOutbounds))
-	for _, o := range existingOutbounds {
-		if m, ok := o.(map[string]any); ok {
-			if t, ok := m["tag"].(string); ok {
-				usedOutboundTags[t] = struct{}{}
-			}
-		}
-	}
-
-	routing := map[string]any{}
-	if len(cfg.RouterConfig) > 0 {
-		if err := json.Unmarshal(cfg.RouterConfig, &routing); err != nil {
-			logger.Warning("amneziawg v6 egress: routing section is unparsable, skipping injection:", err)
-			return
-		}
-	}
-	rules, _ := routing["rules"].([]any)
-	newRules := make([]any, 0)
-	newOutbounds := make([]any, 0)
-
-	for _, inbound := range inbounds {
-		if inbound.Protocol != model.AmneziaWG || !inbound.Enable || inbound.NodeID != nil {
-			continue
-		}
-		if _, live := liveInboundTags[inbound.Tag]; !live {
-			// The relay inbound itself wasn't created this pass (e.g. a tag
-			// collision inside injectAmneziawgnetSocks) -- no SOCKS5 inbound
-			// exists for hot_diff.go's inboundTag match to ever fire against.
-			continue
-		}
-		inst, ok := amneziawg.InstanceFromInbound(inbound)
-		if !ok || !amneziawgnet.V6AliasesActive(inst) {
-			continue
-		}
-		for _, p := range inst.Peers {
-			if p.Email == "" {
-				continue
-			}
-			v6 := amneziawg.FirstIPv6(p.AllowedIPs)
-			if v6 == "" {
-				continue
-			}
-			tag := amneziawgV6EgressTag(inbound.Id, p.Email)
-			if _, taken := usedOutboundTags[tag]; taken {
-				logger.Warning("amneziawg v6 egress: outbound tag [", tag, "] already exists, skipping peer [", p.Email, "]")
-				continue
-			}
-			usedOutboundTags[tag] = struct{}{}
-			newOutbounds = append(newOutbounds, map[string]any{
-				"tag":         tag,
-				"protocol":    "freedom",
-				"sendThrough": v6,
-				"settings":    map[string]any{},
-			})
-			newRules = append(newRules, map[string]any{
-				"type":        "field",
-				"inboundTag":  []any{inbound.Tag},
-				"user":        []any{p.Email},
-				"ip":          []any{"::/0"},
-				"outboundTag": tag,
-			})
-		}
-	}
-
-	if len(newOutbounds) == 0 {
-		return
-	}
-
-	merged := make([]any, 0, len(existingOutbounds))
-	merged = append(merged, existingOutbounds...)
-	merged = append(merged, newOutbounds...)
-	combined, err := json.MarshalIndent(merged, "", "  ")
-	if err != nil {
-		logger.Warning("amneziawg v6 egress: failed to rebuild outbounds section, skipping injection:", err)
-		return
-	}
-	cfg.OutboundConfigs = json_util.RawMessage(combined)
-
-	routing["rules"] = append(newRules, rules...)
-	newRouting, err := json.Marshal(routing)
-	if err != nil {
-		logger.Warning("amneziawg v6 egress: failed to rebuild routing section, skipping injection:", err)
-		return
-	}
-	cfg.RouterConfig = json_util.RawMessage(newRouting)
-}
-
-// mergeSubscriptionOutbounds appends the subscription outbounds to the
-// OutboundConfigs array of the xray config. It works on the already-unmarshaled
-// template so that manually configured outbounds are never overwritten.
-//
-// Safety: if we cannot parse the template's outbounds array, we leave
-// OutboundConfigs exactly as it came from the template (we do not inject
-// subscription outbounds). This prevents us from accidentally dropping the
-// user's manually configured outbounds when the template is in a weird state.
-func mergeSubscriptionOutbounds(cfg *xray.Config, prepend, appendList []any) {
-	if len(prepend) == 0 && len(appendList) == 0 {
-		return
-	}
-	var templateOutbounds []any
-	if len(cfg.OutboundConfigs) > 0 {
-		if err := json.Unmarshal(cfg.OutboundConfigs, &templateOutbounds); err != nil {
-			// Corrupt template outbounds — do not touch the field at all.
-			// The user will see problems on Xray start / next save.
-			return
-		}
-	}
-	var merged []any
-	merged = append(merged, prepend...)
-	merged = append(merged, templateOutbounds...)
-	merged = append(merged, appendList...)
-	combined, err := json.MarshalIndent(merged, "", "  ")
-	if err != nil {
-		return
-	}
-	cfg.OutboundConfigs = json_util.RawMessage(combined)
+	logger.Error("VPN range settings are unusable, allowing no private range:", err)
+	return egress.Apply(template, egress.ModeCustom, nil, "")
 }
 
 // ensureAPIServices guarantees the gRPC services the panel depends on are
@@ -1263,11 +506,8 @@ func resolveXrayLogPaths(logCfg json_util.RawMessage) json_util.RawMessage {
 			continue
 		}
 		confined := filepath.Join(config.GetLogFolder(), base)
-		if confined == trimmed {
-			continue
-		}
+		changed = changed || confined != v
 		parsed[key] = confined
-		changed = true
 	}
 	if !changed {
 		return logCfg
@@ -1336,29 +576,6 @@ func stripDisabledRules(routerCfg json_util.RawMessage) json_util.RawMessage {
 	return out
 }
 
-// GetXrayTraffic fetches the current traffic statistics from the running Xray process.
-func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, error) {
-	process := currentXrayProcess()
-	if process == nil || !process.IsRunning() {
-		err := ErrXrayNotRunning
-		logger.Debug("Attempted to fetch Xray traffic, but Xray is not running:", err)
-		return nil, nil, err
-	}
-	apiPort := process.GetAPIPort()
-	if err := s.xrayAPI.Init(apiPort); err != nil {
-		logger.Debug("Failed to initialize Xray API:", err)
-		return nil, nil, err
-	}
-	defer s.xrayAPI.Close()
-
-	traffic, clientTraffic, err := s.xrayAPI.GetTraffic()
-	if err != nil {
-		logger.Debug("Failed to fetch Xray traffic:", err)
-		return nil, nil, err
-	}
-	return traffic, clientTraffic, nil
-}
-
 // GetOnlineUsers returns connection-based online users (email + source IPs)
 // from the running core's online-stats API. ok=false means the API is not
 // available — xray isn't running or the core predates the online-stats RPCs —
@@ -1397,68 +614,6 @@ func (s *XrayService) GetOnlineUsers() ([]xray.OnlineUser, bool, error) {
 	return users, true, nil
 }
 
-// BalancerStatus is the live view of one balancer for the panel UI. Running
-// is false when the balancer isn't present in the running core (e.g. xray is
-// stopped or the balancer hasn't been saved/applied yet).
-type BalancerStatus struct {
-	Tag      string   `json:"tag"`
-	Running  bool     `json:"running"`
-	Override string   `json:"override"`
-	Selected []string `json:"selected"`
-}
-
-// GetBalancersStatus queries the running core for the live state of the
-// given balancer tags. Per-tag failures are reported as Running=false rather
-// than failing the whole call, so the UI can render saved-but-not-applied
-// balancers alongside live ones.
-func (s *XrayService) GetBalancersStatus(tags []string) ([]BalancerStatus, error) {
-	statuses := make([]BalancerStatus, 0, len(tags))
-	process := currentXrayProcess()
-	if process == nil || !process.IsRunning() {
-		for _, tag := range tags {
-			statuses = append(statuses, BalancerStatus{Tag: tag})
-		}
-		return statuses, nil
-	}
-	if err := s.xrayAPI.Init(process.GetAPIPort()); err != nil {
-		return nil, err
-	}
-	defer s.xrayAPI.Close()
-
-	for _, tag := range tags {
-		info, err := s.xrayAPI.GetBalancerInfo(tag)
-		if err != nil {
-			logger.Debug("get balancer info [", tag, "] failed:", err)
-			statuses = append(statuses, BalancerStatus{Tag: tag})
-			continue
-		}
-		statuses = append(statuses, BalancerStatus{
-			Tag:      tag,
-			Running:  true,
-			Override: info.Override,
-			Selected: info.Selected,
-		})
-	}
-	return statuses, nil
-}
-
-// OverrideBalancer forces balancer tag onto target in the running core; an empty
-// target clears it. The panel keeps it across routing reloads until Xray restarts.
-func (s *XrayService) OverrideBalancer(tag, target string) error {
-	// Serialized with config applies, so the target is checked against the config the core runs.
-	lock.Lock()
-	defer lock.Unlock()
-	process := currentXrayProcess()
-	if process == nil || !process.IsRunning() {
-		return ErrXrayNotRunning
-	}
-	if err := s.xrayAPI.Init(process.GetAPIPort()); err != nil {
-		return err
-	}
-	defer s.xrayAPI.Close()
-	return balancerOverrides.set(process, &s.xrayAPI, tag, target)
-}
-
 // TestRoute asks the running core which outbound its router picks for the
 // described connection.
 func (s *XrayService) TestRoute(req xray.RouteTestRequest) (*xray.RouteTestResult, error) {
@@ -1481,23 +636,53 @@ func (s *XrayService) TestRoute(req xray.RouteTestRequest) (*xray.RouteTestResul
 func (s *XrayService) RestartXray(isForce bool) error {
 	lock.Lock()
 	defer lock.Unlock()
-	logger.Debug("restart Xray, force:", isForce)
 	if !isForce && isManuallyStopped.Load() {
 		return nil
 	}
 	isManuallyStopped.Store(false)
+	return s.restartLocked(isForce)
+}
+
+// RecoverXray forces a restart for automatic recovery, which must not undo a manual stop.
+func (s *XrayService) RecoverXray() error {
+	lock.Lock()
+	defer lock.Unlock()
+	if isManuallyStopped.Load() {
+		return nil
+	}
+	return s.restartLocked(true)
+}
+
+func (s *XrayService) restartLocked(isForce bool) (err error) {
+	logger.Debug("restart Xray, force:", isForce)
+
+	// Consumed before the build, so a request raised during it stays pending.
+	requested := isNeedXrayRestart.Swap(false)
+	defer func() {
+		if err != nil && requested {
+			isNeedXrayRestart.Store(true)
+		}
+	}()
 
 	xrayConfig, err := s.GetXrayConfig()
 	if err != nil {
 		return err
 	}
+	// Taken after the build, which can disable clients itself (AddTraffic).
+	dropPending := xrayClientDropPending.Swap(false)
+	defer func() {
+		if err != nil && dropPending {
+			xrayClientDropPending.Store(true)
+		}
+	}()
 
 	process := currentXrayProcess()
 	if process != nil && process.IsRunning() {
 		configUnchanged := process.GetConfig().Equals(xrayConfig)
-		if !isForce && configUnchanged && !isNeedXrayRestart.Load() {
+		if !isForce && !dropPending && configUnchanged && !requested {
+			xrayState.holdBack("")
 			logger.Debug("It does not need to restart Xray")
-			return repairUnavailableTuicRelays(xrayConfig, process.GetAPIPort())
+			return nil
 		}
 		// A config the core cannot bind never replaces one that works: its failed
 		// start exits the core, and the watchdog would then loop on it forever.
@@ -1511,18 +696,24 @@ func (s *XrayService) RestartXray(isForce bool) error {
 			xrayState.holdBack(refused)
 			return fmt.Errorf("xray %s", refused)
 		}
-		if !isForce && !configUnchanged {
+		if !isForce && !dropPending && !configUnchanged {
 			applied, err := s.tryHotApply(process, xrayConfig)
 			if err != nil {
 				return err
 			}
 			if applied {
+				xrayState.holdBack("")
 				logger.Info("Xray config changes applied through the core API, no restart needed")
 				return nil
 			}
 		}
-		invalidateTuicRelayReadiness(process.GetConfig())
-		invalidateTuicRelayReadiness(xrayConfig)
+		if s.saveFinalTraffic() {
+			// The rebuild reflects every drop flagged so far, this read's included.
+			xrayClientDropPending.Store(false)
+			if xrayConfig, err = s.GetXrayConfig(); err != nil {
+				return err
+			}
+		}
 		_ = process.Stop()
 	} else if conflicts := bindConflicts(xrayConfig, nil); len(conflicts) > 0 {
 		// Nothing is running to protect and the core is the authority on what it
@@ -1530,20 +721,9 @@ func (s *XrayService) RestartXray(isForce bool) error {
 		logger.Warning("xray config may not start:", conflicts[0].String())
 	}
 
-	invalidateTuicRelayReadiness(xrayConfig)
 	process = xray.NewProcess(xrayConfig)
 	xrayState.replace(process)
-	s.xrayAPI.StatsLastValues = nil
-	err = process.Start()
-	if err != nil {
-		return err
-	}
-
-	if err := publishTuicRelayReadiness(xrayConfig); err != nil {
-		return err
-	}
-
-	return nil
+	return process.Start()
 }
 
 // restartToDropClients reports whether a diff that strands clients must be
@@ -1552,22 +732,11 @@ func (s *XrayService) restartToDropClients(diff *xray.HotDiff) bool {
 	if diff == nil || !diff.DropsUsers() {
 		return false
 	}
-	restart, err := s.settingService.GetRestartXrayOnClientDisable()
-	if err != nil {
-		logger.Warning("get RestartXrayOnClientDisable failed:", err)
-		return false
-	}
-	return restart
+	return s.RestartEndsDroppedSessions()
 }
 
-// tryHotApply reconciles the running core with newCfg over gRPC; false means restart, while a TUIC
-// relay error defers that update instead of restarting unrelated connections. Hold the package lock.
-func (s *XrayService) tryHotApply(process *xray.Process, newCfg *xray.Config) (applied bool, applyErr error) {
-	defer func() {
-		if applyErr != nil {
-			s.SetToNeedReconcile()
-		}
-	}()
+// tryHotApply reconciles the running core with newCfg over gRPC; false means restart. Hold the package lock.
+func (s *XrayService) tryHotApply(process *xray.Process, newCfg *xray.Config) (bool, error) {
 	oldCfg := process.GetConfig()
 	diff, ok := xray.ComputeHotDiff(oldCfg, newCfg)
 	if !ok {
@@ -1575,9 +744,6 @@ func (s *XrayService) tryHotApply(process *xray.Process, newCfg *xray.Config) (a
 		return false, nil
 	}
 	if diff.Empty() {
-		if err := repairUnavailableTuicRelays(newCfg, process.GetAPIPort()); err != nil {
-			return false, err
-		}
 		process.SetConfig(newCfg)
 		persistHotConfig(process)
 		return true, nil
@@ -1589,14 +755,8 @@ func (s *XrayService) tryHotApply(process *xray.Process, newCfg *xray.Config) (a
 		return false, nil
 	}
 
-	if tuicRequiresOrdinaryRemoval(oldCfg, diff.TuicRelayChanges) {
-		return false, nil
-	}
 	apiPort := process.GetAPIPort()
 	if apiPort <= 0 {
-		if len(diff.TuicRelayChanges) > 0 {
-			return false, errors.New("TUIC relay update requires the Xray HandlerService API")
-		}
 		return false, nil
 	}
 	// A dedicated client: s.xrayAPI may be in use by traffic polling on other
@@ -1604,53 +764,15 @@ func (s *XrayService) tryHotApply(process *xray.Process, newCfg *xray.Config) (a
 	hotAPI := xray.XrayAPI{}
 	if err := hotAPI.Init(apiPort); err != nil {
 		logger.Debug("hot apply: failed to init xray api:", err)
-		if len(diff.TuicRelayChanges) > 0 {
-			return false, err
-		}
 		return false, nil
 	}
 	defer hotAPI.Close()
 
-	staged, relayErr := reconcileTuicHotConfig(&hotAPI, oldCfg, newCfg, diff.TuicRelayChanges)
-	defer staged.finish()
-	effective := staged.effective
-	intermediate := *oldCfg
-	intermediate.InboundConfigs = nil
-	for _, inbound := range oldCfg.InboundConfigs {
-		if !inbound.TuicRelay {
-			intermediate.InboundConfigs = append(intermediate.InboundConfigs, inbound)
-		}
-	}
-	for _, inbound := range effective.InboundConfigs {
-		if inbound.TuicRelay {
-			intermediate.InboundConfigs = append(intermediate.InboundConfigs, inbound)
-		}
-	}
-	ordinary, hot := xray.ComputeHotDiff(&intermediate, effective)
-	if !hot || len(ordinary.TuicRelayChanges) > 0 {
-		relayErr = errors.Join(relayErr, staged.rollback(&hotAPI))
-		intermediate.InboundConfigs = oldCfg.InboundConfigs
-		process.SetConfig(&intermediate)
-		persistHotConfig(process)
-
-		return false, errors.Join(relayErr, errors.New("independent Xray changes could not be planned after TUIC reconciliation"))
-	}
-	if !applyXrayHotDiff(&hotAPI, ordinary) {
-		relayErr = errors.Join(relayErr, staged.rollback(&hotAPI))
-		intermediate.InboundConfigs = oldCfg.InboundConfigs
-		process.SetConfig(&intermediate)
-		persistHotConfig(process)
-		if relayErr != nil {
-			return false, relayErr
-		}
+	if !applyXrayHotDiff(&hotAPI, diff) {
 		return false, nil
 	}
-	balancerOverrides.reapply(process, &hotAPI, effective)
-	process.SetConfig(effective)
+	process.SetConfig(newCfg)
 	persistHotConfig(process)
-	if relayErr != nil {
-		return false, relayErr
-	}
 	return true, nil
 }
 
@@ -1769,6 +891,7 @@ func (s *XrayService) StopXray() error {
 	logger.Debug("Attempting to stop Xray...")
 	process := currentXrayProcess()
 	if process != nil && process.IsRunning() {
+		s.saveFinalTraffic()
 		return process.Stop()
 	}
 	return ErrXrayNotRunning
@@ -1778,9 +901,6 @@ func (s *XrayService) StopXray() error {
 func (s *XrayService) SetToNeedRestart() {
 	isNeedXrayRestart.Store(true)
 }
-
-// SetToNeedReconcile schedules config reconciliation without forcing an unchanged core to restart.
-func (s *XrayService) SetToNeedReconcile() { isNeedXrayReconcile.Store(true) }
 
 // GetXrayAPIPort returns the port the local xray process is listening on
 // for its gRPC HandlerService, or 0 when xray isn't currently running.
@@ -1799,22 +919,14 @@ func (s *XrayService) IsNeedRestartAndSetFalse() bool {
 	return isNeedXrayRestart.CompareAndSwap(true, false)
 }
 
-// ApplyPendingRestart re-arms the original flags when applying fails, so the next tick retries; a
-// reconcile retry never becomes a restart, which would disconnect unrelated clients.
+// ApplyPendingRestart restarts Xray when a restart was requested; RestartXray
+// keeps the request pending when applying fails, so the next tick retries.
 func (s *XrayService) ApplyPendingRestart() {
-	reconcile := isNeedXrayReconcile.Swap(false)
-	restart := s.IsNeedRestartAndSetFalse()
-	if !restart && !reconcile {
+	if !isNeedXrayRestart.Load() {
 		return
 	}
 	if err := s.RestartXray(false); err != nil {
 		logger.Error("reconcile xray failed:", err)
-		if restart {
-			s.SetToNeedRestart()
-		}
-		if reconcile {
-			s.SetToNeedReconcile()
-		}
 	}
 }
 

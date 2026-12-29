@@ -2,150 +2,10 @@
 export const SCHEMAS: Record<string, unknown> = {
   "AllSetting": {
     "properties": {
-      "datepicker": {
-        "type": "string"
-      },
-      "discordAdminIds": {
-        "type": "string"
-      },
-      "discordBotBackup": {
-        "type": "boolean"
-      },
-      "discordBotEnable": {
-        "type": "boolean"
-      },
-      "discordBotToken": {
-        "type": "string"
-      },
-      "discordChannelId": {
-        "type": "string"
-      },
-      "discordCpu": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "discordEnabledEvents": {
-        "type": "string"
-      },
-      "discordLang": {
-        "type": "string"
-      },
-      "discordMemory": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "discordRunTime": {
-        "type": "string"
-      },
-      "expireDiff": {
-        "minimum": 0,
-        "type": "integer"
-      },
-      "externalSubUserAgent": {
-        "type": "string"
-      },
-      "externalTrafficInformEnable": {
-        "type": "boolean"
-      },
-      "externalTrafficInformURI": {
-        "type": "string"
-      },
-      "happLinkEnable": {
-        "type": "boolean"
-      },
-      "ipLimitAllowlist": {
-        "type": "string"
-      },
-      "ldapAutoCreate": {
-        "type": "boolean"
-      },
-      "ldapAutoDelete": {
-        "type": "boolean"
-      },
-      "ldapBaseDN": {
-        "type": "string"
-      },
-      "ldapBindDN": {
-        "type": "string"
-      },
-      "ldapDefaultExpiryDays": {
-        "minimum": 0,
-        "type": "integer"
-      },
-      "ldapDefaultLimitIP": {
-        "minimum": 0,
-        "type": "integer"
-      },
-      "ldapDefaultTotalGB": {
-        "minimum": 0,
-        "type": "integer"
-      },
-      "ldapEnable": {
-        "type": "boolean"
-      },
-      "ldapFlagField": {
-        "type": "string"
-      },
-      "ldapHost": {
-        "type": "string"
-      },
-      "ldapInboundTags": {
-        "type": "string"
-      },
-      "ldapInsecureSkipVerify": {
-        "type": "boolean"
-      },
-      "ldapInvertFlag": {
-        "type": "boolean"
-      },
-      "ldapPassword": {
-        "type": "string"
-      },
-      "ldapPort": {
-        "maximum": 65535,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "ldapSyncCron": {
-        "type": "string"
-      },
-      "ldapTruthyValues": {
-        "type": "string"
-      },
-      "ldapUseTLS": {
-        "type": "boolean"
-      },
-      "ldapUserAttr": {
-        "type": "string"
-      },
-      "ldapUserFilter": {
-        "type": "string"
-      },
-      "ldapVlessField": {
-        "type": "string"
-      },
-      "nodeDownThreshold": {
+      "deviceLimit": {
         "maximum": 100,
         "minimum": 1,
         "type": "integer"
-      },
-      "outboundDownThreshold": {
-        "maximum": 100,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "pageSize": {
-        "maximum": 1000,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "panelOutbound": {
-        "type": "string"
-      },
-      "realityScanCandidates": {
-        "type": "string"
       },
       "remarkTemplate": {
         "type": "string"
@@ -158,397 +18,6 @@ export const SCHEMAS: Record<string, unknown> = {
         "minimum": 1,
         "type": "integer"
       },
-      "smtpCpu": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "smtpEnable": {
-        "type": "boolean"
-      },
-      "smtpEnabledEvents": {
-        "type": "string"
-      },
-      "smtpEncryptionType": {
-        "type": "string"
-      },
-      "smtpFrom": {
-        "type": "string"
-      },
-      "smtpFromName": {
-        "type": "string"
-      },
-      "smtpHost": {
-        "type": "string"
-      },
-      "smtpMemory": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "smtpPassword": {
-        "type": "string"
-      },
-      "smtpPort": {
-        "maximum": 65535,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "smtpTo": {
-        "type": "string"
-      },
-      "smtpUsername": {
-        "type": "string"
-      },
-      "subAnnounce": {
-        "type": "string"
-      },
-      "subCalendarExpireInclusive": {
-        "type": "boolean"
-      },
-      "subCertFile": {
-        "type": "string"
-      },
-      "subClashAutoDetect": {
-        "type": "boolean"
-      },
-      "subClashEnable": {
-        "type": "boolean"
-      },
-      "subClashEnableRouting": {
-        "type": "boolean"
-      },
-      "subClashPath": {
-        "type": "string"
-      },
-      "subClashRemoteDNS": {
-        "type": "boolean"
-      },
-      "subClashRules": {
-        "type": "string"
-      },
-      "subClashURI": {
-        "type": "string"
-      },
-      "subClashUserAgentRegex": {
-        "type": "string"
-      },
-      "subDomain": {
-        "type": "string"
-      },
-      "subEnable": {
-        "type": "boolean"
-      },
-      "subEnableRouting": {
-        "type": "boolean"
-      },
-      "subEncrypt": {
-        "type": "boolean"
-      },
-      "subExpiredTemplate": {
-        "type": "string"
-      },
-      "subHappAlwaysHwid": {
-        "type": "boolean"
-      },
-      "subHappAutoConnect": {
-        "type": "boolean"
-      },
-      "subHappAutoConnectType": {
-        "type": "string"
-      },
-      "subHappAutoDetect": {
-        "description": "Happ client customization settings (app-management / routing / UX).",
-        "type": "boolean"
-      },
-      "subHappColorProfile": {
-        "type": "string"
-      },
-      "subHappExcludeApns": {
-        "type": "boolean"
-      },
-      "subHappExcludeRoutes": {
-        "type": "string"
-      },
-      "subHappFallbackUrl": {
-        "type": "string"
-      },
-      "subHappLocalProxyAuth": {
-        "type": "string"
-      },
-      "subHappNewUrl": {
-        "type": "string"
-      },
-      "subHappNoLimit": {
-        "type": "boolean"
-      },
-      "subHappNotificationExpire": {
-        "type": "boolean"
-      },
-      "subHappPerAppList": {
-        "type": "string"
-      },
-      "subHappPerAppMode": {
-        "type": "string"
-      },
-      "subHappPingType": {
-        "type": "string"
-      },
-      "subHappProviderId": {
-        "type": "string"
-      },
-      "subHappSubExpire": {
-        "type": "boolean"
-      },
-      "subHappSubExpireButtonLink": {
-        "type": "string"
-      },
-      "subHappSubInfoButtonLink": {
-        "type": "string"
-      },
-      "subHappSubInfoButtonText": {
-        "type": "string"
-      },
-      "subHappSubInfoColor": {
-        "type": "string"
-      },
-      "subHappSubInfoText": {
-        "type": "string"
-      },
-      "subHappTunMode": {
-        "type": "string"
-      },
-      "subHappTunType": {
-        "type": "string"
-      },
-      "subHideSettings": {
-        "type": "boolean"
-      },
-      "subHostSortMode": {
-        "example": "inbound-first",
-        "type": "string"
-      },
-      "subIncyAnnounceUrl": {
-        "type": "string"
-      },
-      "subIncyAppAutoDetect": {
-        "description": "Incy client customization settings (app-management). A \"\" value omits\nthe header so the subscriber's own app setting is left alone.",
-        "type": "boolean"
-      },
-      "subIncyBannerBgColor": {
-        "type": "string"
-      },
-      "subIncyBannerButtonColor": {
-        "type": "string"
-      },
-      "subIncyBannerButtonText": {
-        "type": "string"
-      },
-      "subIncyBannerButtonUrl": {
-        "type": "string"
-      },
-      "subIncyBannerText": {
-        "type": "string"
-      },
-      "subIncyEnableRouting": {
-        "type": "boolean"
-      },
-      "subIncyFragmentInterval": {
-        "type": "string"
-      },
-      "subIncyFragmentLength": {
-        "type": "string"
-      },
-      "subIncyFragmentPackets": {
-        "type": "string"
-      },
-      "subIncyFragmentationEnable": {
-        "type": "string"
-      },
-      "subIncyHideCheck": {
-        "type": "string"
-      },
-      "subIncyHideUrl": {
-        "type": "string"
-      },
-      "subIncyNoLimitEnabled": {
-        "type": "string"
-      },
-      "subIncyNoisesDelay": {
-        "type": "string"
-      },
-      "subIncyNoisesEnable": {
-        "type": "string"
-      },
-      "subIncyNoisesPacket": {
-        "type": "string"
-      },
-      "subIncyNoisesType": {
-        "type": "string"
-      },
-      "subIncyPerAppEnable": {
-        "type": "string"
-      },
-      "subIncyPerAppList": {
-        "type": "string"
-      },
-      "subIncyPerAppMode": {
-        "type": "string"
-      },
-      "subIncyPremiumUrl": {
-        "type": "string"
-      },
-      "subIncyProfileDescription": {
-        "type": "string"
-      },
-      "subIncyResolveDnsDomain": {
-        "type": "string"
-      },
-      "subIncyResolveDnsIp": {
-        "type": "string"
-      },
-      "subIncyResolveEnable": {
-        "type": "string"
-      },
-      "subIncyRoutingRules": {
-        "type": "string"
-      },
-      "subIncySortOrder": {
-        "type": "string"
-      },
-      "subIncySupportEmail": {
-        "type": "string"
-      },
-      "subInfoNodeEnable": {
-        "type": "boolean"
-      },
-      "subJsonAlwaysArray": {
-        "type": "boolean"
-      },
-      "subJsonAutoDetect": {
-        "type": "boolean"
-      },
-      "subJsonDns": {
-        "type": "string"
-      },
-      "subJsonEnable": {
-        "type": "boolean"
-      },
-      "subJsonFinalMask": {
-        "type": "string"
-      },
-      "subJsonMux": {
-        "type": "string"
-      },
-      "subJsonObservatory": {
-        "type": "string"
-      },
-      "subJsonPath": {
-        "type": "string"
-      },
-      "subJsonRoutingRules": {
-        "type": "string"
-      },
-      "subJsonRules": {
-        "type": "string"
-      },
-      "subJsonURI": {
-        "type": "string"
-      },
-      "subJsonUserAgentRegex": {
-        "type": "string"
-      },
-      "subKeyFile": {
-        "type": "string"
-      },
-      "subListen": {
-        "type": "string"
-      },
-      "subPath": {
-        "type": "string"
-      },
-      "subPort": {
-        "maximum": 65535,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "subProfileMode": {
-        "type": "string"
-      },
-      "subProfileUrl": {
-        "type": "string"
-      },
-      "subRoutingRules": {
-        "type": "string"
-      },
-      "subShowIdentityOnAllLinks": {
-        "type": "boolean"
-      },
-      "subSupportUrl": {
-        "type": "string"
-      },
-      "subThemeDir": {
-        "type": "string"
-      },
-      "subTitle": {
-        "type": "string"
-      },
-      "subTrafficDepletedTemplate": {
-        "type": "string"
-      },
-      "subURI": {
-        "type": "string"
-      },
-      "subUpdates": {
-        "maximum": 525600,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "tgBotAPIServer": {
-        "type": "string"
-      },
-      "tgBotBackup": {
-        "type": "boolean"
-      },
-      "tgBotChatId": {
-        "type": "string"
-      },
-      "tgBotEnable": {
-        "type": "boolean"
-      },
-      "tgBotProxy": {
-        "type": "string"
-      },
-      "tgBotToken": {
-        "type": "string"
-      },
-      "tgCpu": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "tgEnabledEvents": {
-        "type": "string"
-      },
-      "tgLang": {
-        "type": "string"
-      },
-      "tgMemory": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "tgRunTime": {
-        "type": "string"
-      },
-      "timeLocation": {
-        "type": "string"
-      },
-      "trafficDiff": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
       "trustedProxyCIDRs": {
         "type": "string"
       },
@@ -558,23 +27,20 @@ export const SCHEMAS: Record<string, unknown> = {
       "twoFactorToken": {
         "type": "string"
       },
-      "warpUpdateInterval": {
-        "minimum": 0,
-        "type": "integer"
+      "vpnDnsServer": {
+        "type": "string"
+      },
+      "vpnPrivateRanges": {
+        "type": "string"
+      },
+      "vpnRangeMode": {
+        "enum": [
+          "all",
+          "custom"
+        ],
+        "type": "string"
       },
       "webBasePath": {
-        "type": "string"
-      },
-      "webCertFile": {
-        "type": "string"
-      },
-      "webDomain": {
-        "type": "string"
-      },
-      "webKeyFile": {
-        "type": "string"
-      },
-      "webListen": {
         "type": "string"
       },
       "webPort": {
@@ -584,359 +50,30 @@ export const SCHEMAS: Record<string, unknown> = {
       }
     },
     "required": [
-      "datepicker",
-      "discordAdminIds",
-      "discordBotBackup",
-      "discordBotEnable",
-      "discordBotToken",
-      "discordChannelId",
-      "discordCpu",
-      "discordEnabledEvents",
-      "discordLang",
-      "discordMemory",
-      "discordRunTime",
-      "expireDiff",
-      "externalSubUserAgent",
-      "externalTrafficInformEnable",
-      "externalTrafficInformURI",
-      "happLinkEnable",
-      "ipLimitAllowlist",
-      "ldapAutoCreate",
-      "ldapAutoDelete",
-      "ldapBaseDN",
-      "ldapBindDN",
-      "ldapDefaultExpiryDays",
-      "ldapDefaultLimitIP",
-      "ldapDefaultTotalGB",
-      "ldapEnable",
-      "ldapFlagField",
-      "ldapHost",
-      "ldapInboundTags",
-      "ldapInsecureSkipVerify",
-      "ldapInvertFlag",
-      "ldapPassword",
-      "ldapPort",
-      "ldapSyncCron",
-      "ldapTruthyValues",
-      "ldapUseTLS",
-      "ldapUserAttr",
-      "ldapUserFilter",
-      "ldapVlessField",
-      "nodeDownThreshold",
-      "outboundDownThreshold",
-      "pageSize",
-      "panelOutbound",
-      "realityScanCandidates",
+      "deviceLimit",
       "remarkTemplate",
       "restartXrayOnClientDisable",
       "sessionMaxAge",
-      "smtpCpu",
-      "smtpEnable",
-      "smtpEnabledEvents",
-      "smtpEncryptionType",
-      "smtpFrom",
-      "smtpFromName",
-      "smtpHost",
-      "smtpMemory",
-      "smtpPassword",
-      "smtpPort",
-      "smtpTo",
-      "smtpUsername",
-      "subAnnounce",
-      "subCalendarExpireInclusive",
-      "subCertFile",
-      "subClashAutoDetect",
-      "subClashEnable",
-      "subClashEnableRouting",
-      "subClashPath",
-      "subClashRemoteDNS",
-      "subClashRules",
-      "subClashURI",
-      "subClashUserAgentRegex",
-      "subDomain",
-      "subEnable",
-      "subEnableRouting",
-      "subEncrypt",
-      "subExpiredTemplate",
-      "subHappAlwaysHwid",
-      "subHappAutoConnect",
-      "subHappAutoConnectType",
-      "subHappAutoDetect",
-      "subHappColorProfile",
-      "subHappExcludeApns",
-      "subHappExcludeRoutes",
-      "subHappFallbackUrl",
-      "subHappLocalProxyAuth",
-      "subHappNewUrl",
-      "subHappNoLimit",
-      "subHappNotificationExpire",
-      "subHappPerAppList",
-      "subHappPerAppMode",
-      "subHappPingType",
-      "subHappProviderId",
-      "subHappSubExpire",
-      "subHappSubExpireButtonLink",
-      "subHappSubInfoButtonLink",
-      "subHappSubInfoButtonText",
-      "subHappSubInfoColor",
-      "subHappSubInfoText",
-      "subHappTunMode",
-      "subHappTunType",
-      "subHideSettings",
-      "subHostSortMode",
-      "subIncyAnnounceUrl",
-      "subIncyAppAutoDetect",
-      "subIncyBannerBgColor",
-      "subIncyBannerButtonColor",
-      "subIncyBannerButtonText",
-      "subIncyBannerButtonUrl",
-      "subIncyBannerText",
-      "subIncyEnableRouting",
-      "subIncyFragmentInterval",
-      "subIncyFragmentLength",
-      "subIncyFragmentPackets",
-      "subIncyFragmentationEnable",
-      "subIncyHideCheck",
-      "subIncyHideUrl",
-      "subIncyNoLimitEnabled",
-      "subIncyNoisesDelay",
-      "subIncyNoisesEnable",
-      "subIncyNoisesPacket",
-      "subIncyNoisesType",
-      "subIncyPerAppEnable",
-      "subIncyPerAppList",
-      "subIncyPerAppMode",
-      "subIncyPremiumUrl",
-      "subIncyProfileDescription",
-      "subIncyResolveDnsDomain",
-      "subIncyResolveDnsIp",
-      "subIncyResolveEnable",
-      "subIncyRoutingRules",
-      "subIncySortOrder",
-      "subIncySupportEmail",
-      "subInfoNodeEnable",
-      "subJsonAlwaysArray",
-      "subJsonAutoDetect",
-      "subJsonDns",
-      "subJsonEnable",
-      "subJsonFinalMask",
-      "subJsonMux",
-      "subJsonObservatory",
-      "subJsonPath",
-      "subJsonRoutingRules",
-      "subJsonRules",
-      "subJsonURI",
-      "subJsonUserAgentRegex",
-      "subKeyFile",
-      "subListen",
-      "subPath",
-      "subPort",
-      "subProfileMode",
-      "subProfileUrl",
-      "subRoutingRules",
-      "subShowIdentityOnAllLinks",
-      "subSupportUrl",
-      "subThemeDir",
-      "subTitle",
-      "subTrafficDepletedTemplate",
-      "subURI",
-      "subUpdates",
-      "tgBotAPIServer",
-      "tgBotBackup",
-      "tgBotChatId",
-      "tgBotEnable",
-      "tgBotProxy",
-      "tgBotToken",
-      "tgCpu",
-      "tgEnabledEvents",
-      "tgLang",
-      "tgMemory",
-      "tgRunTime",
-      "timeLocation",
-      "trafficDiff",
       "trustedProxyCIDRs",
       "twoFactorEnable",
       "twoFactorToken",
-      "warpUpdateInterval",
+      "vpnDnsServer",
+      "vpnPrivateRanges",
+      "vpnRangeMode",
       "webBasePath",
-      "webCertFile",
-      "webDomain",
-      "webKeyFile",
-      "webListen",
       "webPort"
     ],
     "type": "object"
   },
   "AllSettingView": {
     "properties": {
-      "datepicker": {
-        "type": "string"
-      },
-      "discordAdminIds": {
-        "type": "string"
-      },
-      "discordBotBackup": {
-        "type": "boolean"
-      },
-      "discordBotEnable": {
-        "type": "boolean"
-      },
-      "discordBotToken": {
-        "type": "string"
-      },
-      "discordChannelId": {
-        "type": "string"
-      },
-      "discordCpu": {
+      "deviceLimit": {
         "maximum": 100,
-        "minimum": 0,
+        "minimum": 1,
         "type": "integer"
-      },
-      "discordEnabledEvents": {
-        "type": "string"
-      },
-      "discordLang": {
-        "type": "string"
-      },
-      "discordMemory": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "discordRunTime": {
-        "type": "string"
-      },
-      "expireDiff": {
-        "minimum": 0,
-        "type": "integer"
-      },
-      "externalSubUserAgent": {
-        "type": "string"
-      },
-      "externalTrafficInformEnable": {
-        "type": "boolean"
-      },
-      "externalTrafficInformURI": {
-        "type": "string"
-      },
-      "happLinkEnable": {
-        "type": "boolean"
-      },
-      "hasApiToken": {
-        "type": "boolean"
-      },
-      "hasDiscordBotToken": {
-        "type": "boolean"
-      },
-      "hasLdapPassword": {
-        "type": "boolean"
-      },
-      "hasNordSecret": {
-        "type": "boolean"
-      },
-      "hasSmtpPassword": {
-        "type": "boolean"
-      },
-      "hasTgBotToken": {
-        "type": "boolean"
       },
       "hasTwoFactorToken": {
         "type": "boolean"
-      },
-      "hasWarpSecret": {
-        "type": "boolean"
-      },
-      "ipLimitAllowlist": {
-        "type": "string"
-      },
-      "ldapAutoCreate": {
-        "type": "boolean"
-      },
-      "ldapAutoDelete": {
-        "type": "boolean"
-      },
-      "ldapBaseDN": {
-        "type": "string"
-      },
-      "ldapBindDN": {
-        "type": "string"
-      },
-      "ldapDefaultExpiryDays": {
-        "minimum": 0,
-        "type": "integer"
-      },
-      "ldapDefaultLimitIP": {
-        "minimum": 0,
-        "type": "integer"
-      },
-      "ldapDefaultTotalGB": {
-        "minimum": 0,
-        "type": "integer"
-      },
-      "ldapEnable": {
-        "type": "boolean"
-      },
-      "ldapFlagField": {
-        "type": "string"
-      },
-      "ldapHost": {
-        "type": "string"
-      },
-      "ldapInboundTags": {
-        "type": "string"
-      },
-      "ldapInsecureSkipVerify": {
-        "type": "boolean"
-      },
-      "ldapInvertFlag": {
-        "type": "boolean"
-      },
-      "ldapPassword": {
-        "type": "string"
-      },
-      "ldapPort": {
-        "maximum": 65535,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "ldapSyncCron": {
-        "type": "string"
-      },
-      "ldapTruthyValues": {
-        "type": "string"
-      },
-      "ldapUseTLS": {
-        "type": "boolean"
-      },
-      "ldapUserAttr": {
-        "type": "string"
-      },
-      "ldapUserFilter": {
-        "type": "string"
-      },
-      "ldapVlessField": {
-        "type": "string"
-      },
-      "nodeDownThreshold": {
-        "maximum": 100,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "outboundDownThreshold": {
-        "maximum": 100,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "pageSize": {
-        "maximum": 1000,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "panelOutbound": {
-        "type": "string"
-      },
-      "realityScanCandidates": {
-        "type": "string"
       },
       "remarkTemplate": {
         "type": "string"
@@ -949,397 +86,6 @@ export const SCHEMAS: Record<string, unknown> = {
         "minimum": 1,
         "type": "integer"
       },
-      "smtpCpu": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "smtpEnable": {
-        "type": "boolean"
-      },
-      "smtpEnabledEvents": {
-        "type": "string"
-      },
-      "smtpEncryptionType": {
-        "type": "string"
-      },
-      "smtpFrom": {
-        "type": "string"
-      },
-      "smtpFromName": {
-        "type": "string"
-      },
-      "smtpHost": {
-        "type": "string"
-      },
-      "smtpMemory": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "smtpPassword": {
-        "type": "string"
-      },
-      "smtpPort": {
-        "maximum": 65535,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "smtpTo": {
-        "type": "string"
-      },
-      "smtpUsername": {
-        "type": "string"
-      },
-      "subAnnounce": {
-        "type": "string"
-      },
-      "subCalendarExpireInclusive": {
-        "type": "boolean"
-      },
-      "subCertFile": {
-        "type": "string"
-      },
-      "subClashAutoDetect": {
-        "type": "boolean"
-      },
-      "subClashEnable": {
-        "type": "boolean"
-      },
-      "subClashEnableRouting": {
-        "type": "boolean"
-      },
-      "subClashPath": {
-        "type": "string"
-      },
-      "subClashRemoteDNS": {
-        "type": "boolean"
-      },
-      "subClashRules": {
-        "type": "string"
-      },
-      "subClashURI": {
-        "type": "string"
-      },
-      "subClashUserAgentRegex": {
-        "type": "string"
-      },
-      "subDomain": {
-        "type": "string"
-      },
-      "subEnable": {
-        "type": "boolean"
-      },
-      "subEnableRouting": {
-        "type": "boolean"
-      },
-      "subEncrypt": {
-        "type": "boolean"
-      },
-      "subExpiredTemplate": {
-        "type": "string"
-      },
-      "subHappAlwaysHwid": {
-        "type": "boolean"
-      },
-      "subHappAutoConnect": {
-        "type": "boolean"
-      },
-      "subHappAutoConnectType": {
-        "type": "string"
-      },
-      "subHappAutoDetect": {
-        "description": "Happ client customization settings (app-management / routing / UX).",
-        "type": "boolean"
-      },
-      "subHappColorProfile": {
-        "type": "string"
-      },
-      "subHappExcludeApns": {
-        "type": "boolean"
-      },
-      "subHappExcludeRoutes": {
-        "type": "string"
-      },
-      "subHappFallbackUrl": {
-        "type": "string"
-      },
-      "subHappLocalProxyAuth": {
-        "type": "string"
-      },
-      "subHappNewUrl": {
-        "type": "string"
-      },
-      "subHappNoLimit": {
-        "type": "boolean"
-      },
-      "subHappNotificationExpire": {
-        "type": "boolean"
-      },
-      "subHappPerAppList": {
-        "type": "string"
-      },
-      "subHappPerAppMode": {
-        "type": "string"
-      },
-      "subHappPingType": {
-        "type": "string"
-      },
-      "subHappProviderId": {
-        "type": "string"
-      },
-      "subHappSubExpire": {
-        "type": "boolean"
-      },
-      "subHappSubExpireButtonLink": {
-        "type": "string"
-      },
-      "subHappSubInfoButtonLink": {
-        "type": "string"
-      },
-      "subHappSubInfoButtonText": {
-        "type": "string"
-      },
-      "subHappSubInfoColor": {
-        "type": "string"
-      },
-      "subHappSubInfoText": {
-        "type": "string"
-      },
-      "subHappTunMode": {
-        "type": "string"
-      },
-      "subHappTunType": {
-        "type": "string"
-      },
-      "subHideSettings": {
-        "type": "boolean"
-      },
-      "subHostSortMode": {
-        "example": "inbound-first",
-        "type": "string"
-      },
-      "subIncyAnnounceUrl": {
-        "type": "string"
-      },
-      "subIncyAppAutoDetect": {
-        "description": "Incy client customization settings (app-management). A \"\" value omits\nthe header so the subscriber's own app setting is left alone.",
-        "type": "boolean"
-      },
-      "subIncyBannerBgColor": {
-        "type": "string"
-      },
-      "subIncyBannerButtonColor": {
-        "type": "string"
-      },
-      "subIncyBannerButtonText": {
-        "type": "string"
-      },
-      "subIncyBannerButtonUrl": {
-        "type": "string"
-      },
-      "subIncyBannerText": {
-        "type": "string"
-      },
-      "subIncyEnableRouting": {
-        "type": "boolean"
-      },
-      "subIncyFragmentInterval": {
-        "type": "string"
-      },
-      "subIncyFragmentLength": {
-        "type": "string"
-      },
-      "subIncyFragmentPackets": {
-        "type": "string"
-      },
-      "subIncyFragmentationEnable": {
-        "type": "string"
-      },
-      "subIncyHideCheck": {
-        "type": "string"
-      },
-      "subIncyHideUrl": {
-        "type": "string"
-      },
-      "subIncyNoLimitEnabled": {
-        "type": "string"
-      },
-      "subIncyNoisesDelay": {
-        "type": "string"
-      },
-      "subIncyNoisesEnable": {
-        "type": "string"
-      },
-      "subIncyNoisesPacket": {
-        "type": "string"
-      },
-      "subIncyNoisesType": {
-        "type": "string"
-      },
-      "subIncyPerAppEnable": {
-        "type": "string"
-      },
-      "subIncyPerAppList": {
-        "type": "string"
-      },
-      "subIncyPerAppMode": {
-        "type": "string"
-      },
-      "subIncyPremiumUrl": {
-        "type": "string"
-      },
-      "subIncyProfileDescription": {
-        "type": "string"
-      },
-      "subIncyResolveDnsDomain": {
-        "type": "string"
-      },
-      "subIncyResolveDnsIp": {
-        "type": "string"
-      },
-      "subIncyResolveEnable": {
-        "type": "string"
-      },
-      "subIncyRoutingRules": {
-        "type": "string"
-      },
-      "subIncySortOrder": {
-        "type": "string"
-      },
-      "subIncySupportEmail": {
-        "type": "string"
-      },
-      "subInfoNodeEnable": {
-        "type": "boolean"
-      },
-      "subJsonAlwaysArray": {
-        "type": "boolean"
-      },
-      "subJsonAutoDetect": {
-        "type": "boolean"
-      },
-      "subJsonDns": {
-        "type": "string"
-      },
-      "subJsonEnable": {
-        "type": "boolean"
-      },
-      "subJsonFinalMask": {
-        "type": "string"
-      },
-      "subJsonMux": {
-        "type": "string"
-      },
-      "subJsonObservatory": {
-        "type": "string"
-      },
-      "subJsonPath": {
-        "type": "string"
-      },
-      "subJsonRoutingRules": {
-        "type": "string"
-      },
-      "subJsonRules": {
-        "type": "string"
-      },
-      "subJsonURI": {
-        "type": "string"
-      },
-      "subJsonUserAgentRegex": {
-        "type": "string"
-      },
-      "subKeyFile": {
-        "type": "string"
-      },
-      "subListen": {
-        "type": "string"
-      },
-      "subPath": {
-        "type": "string"
-      },
-      "subPort": {
-        "maximum": 65535,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "subProfileMode": {
-        "type": "string"
-      },
-      "subProfileUrl": {
-        "type": "string"
-      },
-      "subRoutingRules": {
-        "type": "string"
-      },
-      "subShowIdentityOnAllLinks": {
-        "type": "boolean"
-      },
-      "subSupportUrl": {
-        "type": "string"
-      },
-      "subThemeDir": {
-        "type": "string"
-      },
-      "subTitle": {
-        "type": "string"
-      },
-      "subTrafficDepletedTemplate": {
-        "type": "string"
-      },
-      "subURI": {
-        "type": "string"
-      },
-      "subUpdates": {
-        "maximum": 525600,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "tgBotAPIServer": {
-        "type": "string"
-      },
-      "tgBotBackup": {
-        "type": "boolean"
-      },
-      "tgBotChatId": {
-        "type": "string"
-      },
-      "tgBotEnable": {
-        "type": "boolean"
-      },
-      "tgBotProxy": {
-        "type": "string"
-      },
-      "tgBotToken": {
-        "type": "string"
-      },
-      "tgCpu": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "tgEnabledEvents": {
-        "type": "string"
-      },
-      "tgLang": {
-        "type": "string"
-      },
-      "tgMemory": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "tgRunTime": {
-        "type": "string"
-      },
-      "timeLocation": {
-        "type": "string"
-      },
-      "trafficDiff": {
-        "maximum": 100,
-        "minimum": 0,
-        "type": "integer"
-      },
       "trustedProxyCIDRs": {
         "type": "string"
       },
@@ -1349,23 +95,20 @@ export const SCHEMAS: Record<string, unknown> = {
       "twoFactorToken": {
         "type": "string"
       },
-      "warpUpdateInterval": {
-        "minimum": 0,
-        "type": "integer"
+      "vpnDnsServer": {
+        "type": "string"
+      },
+      "vpnPrivateRanges": {
+        "type": "string"
+      },
+      "vpnRangeMode": {
+        "enum": [
+          "all",
+          "custom"
+        ],
+        "type": "string"
       },
       "webBasePath": {
-        "type": "string"
-      },
-      "webCertFile": {
-        "type": "string"
-      },
-      "webDomain": {
-        "type": "string"
-      },
-      "webKeyFile": {
-        "type": "string"
-      },
-      "webListen": {
         "type": "string"
       },
       "webPort": {
@@ -1375,363 +118,25 @@ export const SCHEMAS: Record<string, unknown> = {
       }
     },
     "required": [
-      "datepicker",
-      "discordAdminIds",
-      "discordBotBackup",
-      "discordBotEnable",
-      "discordBotToken",
-      "discordChannelId",
-      "discordCpu",
-      "discordEnabledEvents",
-      "discordLang",
-      "discordMemory",
-      "discordRunTime",
-      "expireDiff",
-      "externalSubUserAgent",
-      "externalTrafficInformEnable",
-      "externalTrafficInformURI",
-      "happLinkEnable",
-      "hasApiToken",
-      "hasDiscordBotToken",
-      "hasLdapPassword",
-      "hasNordSecret",
-      "hasSmtpPassword",
-      "hasTgBotToken",
+      "deviceLimit",
       "hasTwoFactorToken",
-      "hasWarpSecret",
-      "ipLimitAllowlist",
-      "ldapAutoCreate",
-      "ldapAutoDelete",
-      "ldapBaseDN",
-      "ldapBindDN",
-      "ldapDefaultExpiryDays",
-      "ldapDefaultLimitIP",
-      "ldapDefaultTotalGB",
-      "ldapEnable",
-      "ldapFlagField",
-      "ldapHost",
-      "ldapInboundTags",
-      "ldapInsecureSkipVerify",
-      "ldapInvertFlag",
-      "ldapPassword",
-      "ldapPort",
-      "ldapSyncCron",
-      "ldapTruthyValues",
-      "ldapUseTLS",
-      "ldapUserAttr",
-      "ldapUserFilter",
-      "ldapVlessField",
-      "nodeDownThreshold",
-      "outboundDownThreshold",
-      "pageSize",
-      "panelOutbound",
-      "realityScanCandidates",
       "remarkTemplate",
       "restartXrayOnClientDisable",
       "sessionMaxAge",
-      "smtpCpu",
-      "smtpEnable",
-      "smtpEnabledEvents",
-      "smtpEncryptionType",
-      "smtpFrom",
-      "smtpFromName",
-      "smtpHost",
-      "smtpMemory",
-      "smtpPassword",
-      "smtpPort",
-      "smtpTo",
-      "smtpUsername",
-      "subAnnounce",
-      "subCalendarExpireInclusive",
-      "subCertFile",
-      "subClashAutoDetect",
-      "subClashEnable",
-      "subClashEnableRouting",
-      "subClashPath",
-      "subClashRemoteDNS",
-      "subClashRules",
-      "subClashURI",
-      "subClashUserAgentRegex",
-      "subDomain",
-      "subEnable",
-      "subEnableRouting",
-      "subEncrypt",
-      "subExpiredTemplate",
-      "subHappAlwaysHwid",
-      "subHappAutoConnect",
-      "subHappAutoConnectType",
-      "subHappAutoDetect",
-      "subHappColorProfile",
-      "subHappExcludeApns",
-      "subHappExcludeRoutes",
-      "subHappFallbackUrl",
-      "subHappLocalProxyAuth",
-      "subHappNewUrl",
-      "subHappNoLimit",
-      "subHappNotificationExpire",
-      "subHappPerAppList",
-      "subHappPerAppMode",
-      "subHappPingType",
-      "subHappProviderId",
-      "subHappSubExpire",
-      "subHappSubExpireButtonLink",
-      "subHappSubInfoButtonLink",
-      "subHappSubInfoButtonText",
-      "subHappSubInfoColor",
-      "subHappSubInfoText",
-      "subHappTunMode",
-      "subHappTunType",
-      "subHideSettings",
-      "subHostSortMode",
-      "subIncyAnnounceUrl",
-      "subIncyAppAutoDetect",
-      "subIncyBannerBgColor",
-      "subIncyBannerButtonColor",
-      "subIncyBannerButtonText",
-      "subIncyBannerButtonUrl",
-      "subIncyBannerText",
-      "subIncyEnableRouting",
-      "subIncyFragmentInterval",
-      "subIncyFragmentLength",
-      "subIncyFragmentPackets",
-      "subIncyFragmentationEnable",
-      "subIncyHideCheck",
-      "subIncyHideUrl",
-      "subIncyNoLimitEnabled",
-      "subIncyNoisesDelay",
-      "subIncyNoisesEnable",
-      "subIncyNoisesPacket",
-      "subIncyNoisesType",
-      "subIncyPerAppEnable",
-      "subIncyPerAppList",
-      "subIncyPerAppMode",
-      "subIncyPremiumUrl",
-      "subIncyProfileDescription",
-      "subIncyResolveDnsDomain",
-      "subIncyResolveDnsIp",
-      "subIncyResolveEnable",
-      "subIncyRoutingRules",
-      "subIncySortOrder",
-      "subIncySupportEmail",
-      "subInfoNodeEnable",
-      "subJsonAlwaysArray",
-      "subJsonAutoDetect",
-      "subJsonDns",
-      "subJsonEnable",
-      "subJsonFinalMask",
-      "subJsonMux",
-      "subJsonObservatory",
-      "subJsonPath",
-      "subJsonRoutingRules",
-      "subJsonRules",
-      "subJsonURI",
-      "subJsonUserAgentRegex",
-      "subKeyFile",
-      "subListen",
-      "subPath",
-      "subPort",
-      "subProfileMode",
-      "subProfileUrl",
-      "subRoutingRules",
-      "subShowIdentityOnAllLinks",
-      "subSupportUrl",
-      "subThemeDir",
-      "subTitle",
-      "subTrafficDepletedTemplate",
-      "subURI",
-      "subUpdates",
-      "tgBotAPIServer",
-      "tgBotBackup",
-      "tgBotChatId",
-      "tgBotEnable",
-      "tgBotProxy",
-      "tgBotToken",
-      "tgCpu",
-      "tgEnabledEvents",
-      "tgLang",
-      "tgMemory",
-      "tgRunTime",
-      "timeLocation",
-      "trafficDiff",
       "trustedProxyCIDRs",
       "twoFactorEnable",
       "twoFactorToken",
-      "warpUpdateInterval",
+      "vpnDnsServer",
+      "vpnPrivateRanges",
+      "vpnRangeMode",
       "webBasePath",
-      "webCertFile",
-      "webDomain",
-      "webKeyFile",
-      "webListen",
       "webPort"
-    ],
-    "type": "object"
-  },
-  "AmneziaWGLogs": {
-    "description": "AmneziaWGLogs is what the overview's AmneziaWG log view renders: the live\nper-peer activity of every running embedded interface, plus the panel's\nown recent AmneziaWG lifecycle log lines that explain a peer being absent\nfrom Peers at all.",
-    "properties": {
-      "events": {
-        "example": [
-          "2025/01/01 12:00:00 amneziawg: started interface awg1 for inbound 1"
-        ],
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "peers": {
-        "items": {
-          "$ref": "#/components/schemas/PeerActivity"
-        },
-        "type": "array"
-      },
-      "running": {
-        "example": true,
-        "type": "boolean"
-      }
-    },
-    "required": [
-      "events",
-      "peers",
-      "running"
-    ],
-    "type": "object"
-  },
-  "ApiToken": {
-    "properties": {
-      "createdAt": {
-        "format": "int64",
-        "type": "integer"
-      },
-      "enabled": {
-        "type": "boolean"
-      },
-      "expiresAt": {
-        "format": "int64",
-        "type": "integer"
-      },
-      "id": {
-        "type": "integer"
-      },
-      "name": {
-        "type": "string"
-      },
-      "scope": {
-        "type": "string"
-      },
-      "token": {
-        "description": "SHA-256 hash; the plaintext is shown only once at creation",
-        "type": "string"
-      }
-    },
-    "required": [
-      "createdAt",
-      "enabled",
-      "expiresAt",
-      "id",
-      "name",
-      "scope",
-      "token"
-    ],
-    "type": "object"
-  },
-  "ApiTokenView": {
-    "properties": {
-      "createdAt": {
-        "example": 1736000000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "enabled": {
-        "example": true,
-        "type": "boolean"
-      },
-      "expiresAt": {
-        "example": 0,
-        "format": "int64",
-        "type": "integer"
-      },
-      "id": {
-        "example": 2,
-        "type": "integer"
-      },
-      "name": {
-        "example": "central-panel-a",
-        "type": "string"
-      },
-      "scope": {
-        "example": "admin",
-        "type": "string"
-      },
-      "token": {
-        "example": "new-token-string",
-        "type": "string"
-      }
-    },
-    "required": [
-      "createdAt",
-      "enabled",
-      "expiresAt",
-      "id",
-      "name",
-      "scope"
-    ],
-    "type": "object"
-  },
-  "Blocker": {
-    "description": "Blocker is one unmet requirement.",
-    "properties": {
-      "code": {
-        "example": "tools",
-        "type": "string"
-      },
-      "detail": {
-        "example": "awg",
-        "type": "string"
-      }
-    },
-    "required": [
-      "code"
     ],
     "type": "object"
   },
   "Client": {
     "description": "Client represents a client configuration for Xray inbounds with traffic limits and settings.",
     "properties": {
-      "adTag": {
-        "example": "0123456789abcdef0123456789abcdef",
-        "type": "string"
-      },
-      "allowedIPs": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "allowedIPsByInbound": {
-        "additionalProperties": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "description": "AllowedIPsByInbound optionally overrides AllowedIPs on a per-inbound\nbasis, keyed by inbound id. Lets one identity attached to both\nWireGuard and AmneziaWG carry two genuinely different addresses in a\nsingle Create/Update call instead of the shared AllowedIPs field\nbeing broadcast to every attached tunnel inbound. Absent/unset for a\ngiven inbound id falls back to the shared AllowedIPs exactly as\nbefore -- fully backward compatible for callers that never set this.",
-        "type": "object"
-      },
-      "auth": {
-        "description": "Auth password (Hysteria)",
-        "type": "string"
-      },
-      "clientHostRuleIds": {
-        "description": "ClientHostRuleIds binds the client to these host rules, one link each; nil preserves, empty\nclears, and bindings with no usable host leave that inbound out of the subscription.",
-        "example": [
-          1,
-          2
-        ],
-        "items": {
-          "type": "integer"
-        },
-        "type": "array"
-      },
       "comment": {
         "description": "Client comment",
         "type": "string"
@@ -1758,45 +163,13 @@ export const SCHEMAS: Record<string, unknown> = {
         "description": "Flow control (XTLS)",
         "type": "string"
       },
-      "forwardedPorts": {
-        "description": "AmneziaWG per-client port-forwarding spec, e.g. \"80,443,8000-8100\"",
-        "type": "string"
-      },
-      "group": {
-        "description": "Logical grouping label",
-        "type": "string"
-      },
       "id": {
         "description": "Unique client identifier",
         "type": "string"
       },
-      "keepAlive": {
-        "description": "Numeric values or AmneziaWG ranges; 0 disables, omission preserves.",
-        "oneOf": [
-          {
-            "type": "integer"
-          },
-          {
-            "type": "string"
-          }
-        ]
-      },
       "limitIp": {
         "description": "IP limit for this client",
         "type": "integer"
-      },
-      "password": {
-        "description": "Client password",
-        "type": "string"
-      },
-      "preSharedKey": {
-        "type": "string"
-      },
-      "privateKey": {
-        "type": "string"
-      },
-      "publicKey": {
-        "type": "string"
       },
       "reset": {
         "description": "Reset period in days",
@@ -1822,14 +195,6 @@ export const SCHEMAS: Record<string, unknown> = {
         ],
         "description": "VLESS simple reverse proxy settings",
         "nullable": true
-      },
-      "secret": {
-        "example": "ee1234567890abcdef1234567890abcd7777772e636c6f7564666c6172652e636f6d",
-        "type": "string"
-      },
-      "security": {
-        "description": "Security method (e.g., \"auto\", \"aes-128-gcm\")",
-        "type": "string"
       },
       "subId": {
         "description": "Subscription identifier",
@@ -1877,7 +242,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "resetDay",
       "resetMax",
       "resetWeekday",
-      "security",
       "subId",
       "tgId",
       "totalGB"
@@ -1915,16 +279,6 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 47,
         "type": "integer"
       },
-      "groups": {
-        "example": [
-          "staff",
-          "trial"
-        ],
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
       "items": {
         "items": {
           "$ref": "#/components/schemas/ClientSlim"
@@ -1949,7 +303,6 @@ export const SCHEMAS: Record<string, unknown> = {
     },
     "required": [
       "filtered",
-      "groups",
       "items",
       "page",
       "pageSize",
@@ -1958,27 +311,34 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "ClientProfile": {
+    "description": "ClientProfile holds a client's sing-box profiles on one connection.",
+    "properties": {
+      "full": {
+        "$ref": "#/components/schemas/ProfileMode"
+      },
+      "name": {
+        "example": "Direct",
+        "type": "string"
+      },
+      "slug": {
+        "example": "direct",
+        "type": "string"
+      },
+      "split": {
+        "$ref": "#/components/schemas/ProfileMode"
+      }
+    },
+    "required": [
+      "full",
+      "name",
+      "slug",
+      "split"
+    ],
+    "type": "object"
+  },
   "ClientRecord": {
     "properties": {
-      "adTag": {
-        "type": "string"
-      },
-      "allowedIPs": {
-        "type": "string"
-      },
-      "auth": {
-        "type": "string"
-      },
-      "clientHostRuleIds": {
-        "example": [
-          1,
-          2
-        ],
-        "items": {
-          "type": "integer"
-        },
-        "type": "array"
-      },
       "comment": {
         "type": "string"
       },
@@ -1999,43 +359,14 @@ export const SCHEMAS: Record<string, unknown> = {
       "flow": {
         "type": "string"
       },
-      "forwardedPorts": {
-        "type": "string"
-      },
-      "group": {
-        "type": "string"
-      },
       "id": {
         "type": "integer"
-      },
-      "keepAlive": {
-        "description": "Numeric values or AmneziaWG ranges.",
-        "oneOf": [
-          {
-            "type": "integer"
-          },
-          {
-            "type": "string"
-          }
-        ]
       },
       "limitHwid": {
         "type": "integer"
       },
       "limitIp": {
         "type": "integer"
-      },
-      "password": {
-        "type": "string"
-      },
-      "preSharedKey": {
-        "type": "string"
-      },
-      "privateKey": {
-        "type": "string"
-      },
-      "publicKey": {
-        "type": "string"
       },
       "reset": {
         "type": "integer"
@@ -2050,12 +381,6 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "integer"
       },
       "reverse": {},
-      "secret": {
-        "type": "string"
-      },
-      "security": {
-        "type": "string"
-      },
       "subId": {
         "type": "string"
       },
@@ -2082,32 +407,20 @@ export const SCHEMAS: Record<string, unknown> = {
       }
     },
     "required": [
-      "adTag",
-      "allowedIPs",
-      "auth",
       "comment",
       "createdAt",
       "email",
       "enable",
       "expiryTime",
       "flow",
-      "forwardedPorts",
-      "group",
       "id",
-      "keepAlive",
       "limitHwid",
       "limitIp",
-      "password",
-      "preSharedKey",
-      "privateKey",
-      "publicKey",
       "reset",
       "resetDay",
       "resetMax",
       "resetWeekday",
       "reverse",
-      "secret",
-      "security",
       "subId",
       "tgId",
       "totalGB",
@@ -2221,7 +534,7 @@ export const SCHEMAS: Record<string, unknown> = {
     "type": "object"
   },
   "ClientSlim": {
-    "description": "ClientSlim is the row-shape used by the clients page. It drops fields the\ntable never reads (UUID, password, auth, flow, security, reverse, tgId)\nso the list payload stays compact even when the panel manages thousands\nof clients. Modals that need the full record still call /get/:email.",
+    "description": "ClientSlim is the row-shape used by the clients page. It drops fields the\ntable never reads (UUID, flow, reverse, tgId)\nso the list payload stays compact even when the panel manages thousands\nof clients. Modals that need the full record still call /get/:email.",
     "properties": {
       "comment": {
         "example": "Primary device",
@@ -2231,6 +544,10 @@ export const SCHEMAS: Record<string, unknown> = {
         "example": 1735000000000,
         "format": "int64",
         "type": "integer"
+      },
+      "deviceName": {
+        "example": "Laptop",
+        "type": "string"
       },
       "email": {
         "example": "alice@example.com",
@@ -2245,10 +562,6 @@ export const SCHEMAS: Record<string, unknown> = {
         "format": "int64",
         "type": "integer"
       },
-      "group": {
-        "example": "staff",
-        "type": "string"
-      },
       "inboundIds": {
         "example": [
           3,
@@ -2259,13 +572,13 @@ export const SCHEMAS: Record<string, unknown> = {
         },
         "type": "array"
       },
-      "limitHwid": {
-        "example": 0,
-        "type": "integer"
-      },
       "limitIp": {
         "example": 0,
         "type": "integer"
+      },
+      "ownerEmail": {
+        "example": "alice@example.com",
+        "type": "string"
       },
       "reset": {
         "example": 0,
@@ -2312,7 +625,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "enable",
       "expiryTime",
       "inboundIds",
-      "limitHwid",
       "limitIp",
       "reset",
       "resetDay",
@@ -2501,6 +813,219 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
+  "ConnectedDevice": {
+    "description": "ConnectedDevice is one client in the online set; OwnerEmail and DeviceName are\nempty when it has no device row.",
+    "properties": {
+      "connectedSince": {
+        "example": 1735689600000,
+        "format": "int64",
+        "type": "integer"
+      },
+      "deviceName": {
+        "example": "Laptop",
+        "type": "string"
+      },
+      "down": {
+        "example": 10485760,
+        "format": "int64",
+        "type": "integer"
+      },
+      "email": {
+        "example": "alice@example.com~k3f9",
+        "type": "string"
+      },
+      "ips": {
+        "example": [
+          "203.0.113.7"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "ownerEmail": {
+        "example": "alice@example.com",
+        "type": "string"
+      },
+      "up": {
+        "example": 1048576,
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "connectedSince",
+      "deviceName",
+      "down",
+      "email",
+      "ips",
+      "ownerEmail",
+      "up"
+    ],
+    "type": "object"
+  },
+  "Connection": {
+    "description": "Connection is an admin-defined public endpoint of an inbound.\nAddress and Port are what clients dial; the listen port stays on the inbound.",
+    "properties": {
+      "address": {
+        "example": "vpn.example.com",
+        "type": "string"
+      },
+      "certFile": {
+        "type": "string"
+      },
+      "certMode": {
+        "description": "Hysteria2 only.",
+        "type": "string"
+      },
+      "enabled": {
+        "example": true,
+        "type": "boolean"
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "inboundId": {
+        "example": 1,
+        "type": "integer"
+      },
+      "keyFile": {
+        "type": "string"
+      },
+      "name": {
+        "example": "Cloudflare",
+        "type": "string"
+      },
+      "port": {
+        "example": 443,
+        "type": "integer"
+      },
+      "publicKeySha256": {
+        "type": "string"
+      },
+      "slug": {
+        "example": "cloudflare",
+        "type": "string"
+      },
+      "sortOrder": {
+        "example": 1,
+        "type": "integer"
+      },
+      "type": {
+        "example": "ws-cdn",
+        "type": "string"
+      }
+    },
+    "required": [
+      "address",
+      "certFile",
+      "certMode",
+      "enabled",
+      "id",
+      "inboundId",
+      "keyFile",
+      "name",
+      "port",
+      "publicKeySha256",
+      "slug",
+      "sortOrder",
+      "type"
+    ],
+    "type": "object"
+  },
+  "ConnectionTestResult": {
+    "description": "ConnectionTestResult is a short status only: the admin picks the target, so no response is relayed.",
+    "properties": {
+      "ok": {
+        "example": true,
+        "type": "boolean"
+      },
+      "status": {
+        "example": "ok",
+        "type": "string"
+      }
+    },
+    "required": [
+      "ok",
+      "status"
+    ],
+    "type": "object"
+  },
+  "ConnectionView": {
+    "properties": {
+      "address": {
+        "example": "vpn.example.com",
+        "type": "string"
+      },
+      "certFile": {
+        "type": "string"
+      },
+      "certMode": {
+        "description": "Hysteria2 only.",
+        "type": "string"
+      },
+      "enabled": {
+        "example": true,
+        "type": "boolean"
+      },
+      "id": {
+        "example": 1,
+        "type": "integer"
+      },
+      "inboundId": {
+        "example": 1,
+        "type": "integer"
+      },
+      "keyFile": {
+        "type": "string"
+      },
+      "listenPort": {
+        "example": 8443,
+        "type": "integer"
+      },
+      "name": {
+        "example": "Cloudflare",
+        "type": "string"
+      },
+      "port": {
+        "example": 443,
+        "type": "integer"
+      },
+      "publicKeySha256": {
+        "type": "string"
+      },
+      "slug": {
+        "example": "cloudflare",
+        "type": "string"
+      },
+      "sortOrder": {
+        "example": 1,
+        "type": "integer"
+      },
+      "type": {
+        "example": "ws-cdn",
+        "type": "string"
+      }
+    },
+    "required": [
+      "address",
+      "certFile",
+      "certMode",
+      "enabled",
+      "id",
+      "inboundId",
+      "keyFile",
+      "listenPort",
+      "name",
+      "port",
+      "publicKeySha256",
+      "slug",
+      "sortOrder",
+      "type"
+    ],
+    "type": "object"
+  },
   "FallbackParentInfo": {
     "description": "FallbackParentInfo carries everything the frontend needs to rewrite a\nchild inbound's client link: where to connect (the master's address\nand port) and which path matched on the master's fallbacks array.\nThe frontend already has the master inbound in its dbInbounds list,\nso we only ship identifiers + the match path here.",
     "properties": {
@@ -2667,18 +1192,6 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
-  "HappLinkResult": {
-    "properties": {
-      "encryptedLink": {
-        "example": "happ://crypt5/example",
-        "type": "string"
-      }
-    },
-    "required": [
-      "encryptedLink"
-    ],
-    "type": "object"
-  },
   "HistoryOfSeeders": {
     "description": "HistoryOfSeeders tracks which database seeders have been executed to prevent re-running.",
     "properties": {
@@ -2692,429 +1205,6 @@ export const SCHEMAS: Record<string, unknown> = {
     "required": [
       "id",
       "seederName"
-    ],
-    "type": "object"
-  },
-  "Host": {
-    "properties": {
-      "address": {
-        "example": "cdn.example.com",
-        "type": "string"
-      },
-      "allowInsecure": {
-        "type": "boolean"
-      },
-      "alpn": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "cipherSuites": {
-        "type": "string"
-      },
-      "createdAt": {
-        "format": "int64",
-        "type": "integer"
-      },
-      "echConfigList": {
-        "type": "string"
-      },
-      "excludeFromSubTypes": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "finalMask": {
-        "description": "FinalMask is a JSON object of xray finalmask masks (tcp/udp/quicParams),\nmerged into this host's JSON-subscription stream. Empty = no override.",
-        "type": "string"
-      },
-      "fingerprint": {
-        "type": "string"
-      },
-      "groupId": {
-        "type": "string"
-      },
-      "hostHeader": {
-        "type": "string"
-      },
-      "id": {
-        "example": 1,
-        "type": "integer"
-      },
-      "inboundId": {
-        "example": 1,
-        "type": "integer"
-      },
-      "isDisabled": {
-        "type": "boolean"
-      },
-      "isHidden": {
-        "type": "boolean"
-      },
-      "keepSniBlank": {
-        "type": "boolean"
-      },
-      "mihomoIpVersion": {
-        "enum": [
-          "dual",
-          "ipv4",
-          "ipv6",
-          "ipv4-prefer",
-          "ipv6-prefer"
-        ],
-        "type": "string"
-      },
-      "mihomoX25519": {
-        "type": "boolean"
-      },
-      "muxParams": {},
-      "nodeGuids": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "overrideSniFromAddress": {
-        "type": "boolean"
-      },
-      "path": {
-        "type": "string"
-      },
-      "pinnedPeerCertSha256": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "port": {
-        "example": 8443,
-        "maximum": 65535,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "randomCount": {
-        "example": 1,
-        "type": "integer"
-      },
-      "remark": {
-        "example": "cdn-front",
-        "maxLength": 256,
-        "type": "string"
-      },
-      "security": {
-        "enum": [
-          "same",
-          "tls",
-          "none",
-          "reality"
-        ],
-        "example": "same",
-        "type": "string"
-      },
-      "serverDescription": {
-        "maxLength": 64,
-        "type": "string"
-      },
-      "shuffleHost": {
-        "type": "boolean"
-      },
-      "sni": {
-        "type": "string"
-      },
-      "sniSharedRandom": {
-        "type": "boolean"
-      },
-      "snis": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "sockoptParams": {},
-      "sortOrder": {
-        "type": "integer"
-      },
-      "tags": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "updatedAt": {
-        "format": "int64",
-        "type": "integer"
-      },
-      "verifyPeerCertByName": {
-        "type": "string"
-      },
-      "vlessRoute": {
-        "description": "Single VLESS route value (0-65535) baked into the subscription UUID's 3rd\ngroup (bytes 6-7), which xray reads via net.PortFromBytes(id[6:8]). Empty = none.",
-        "example": "443",
-        "type": "string"
-      }
-    },
-    "required": [
-      "address",
-      "allowInsecure",
-      "alpn",
-      "cipherSuites",
-      "createdAt",
-      "echConfigList",
-      "excludeFromSubTypes",
-      "finalMask",
-      "fingerprint",
-      "groupId",
-      "hostHeader",
-      "id",
-      "inboundId",
-      "isDisabled",
-      "isHidden",
-      "keepSniBlank",
-      "mihomoIpVersion",
-      "mihomoX25519",
-      "muxParams",
-      "overrideSniFromAddress",
-      "path",
-      "pinnedPeerCertSha256",
-      "port",
-      "randomCount",
-      "remark",
-      "security",
-      "serverDescription",
-      "shuffleHost",
-      "sni",
-      "sniSharedRandom",
-      "sockoptParams",
-      "sortOrder",
-      "tags",
-      "updatedAt",
-      "verifyPeerCertByName",
-      "vlessRoute"
-    ],
-    "type": "object"
-  },
-  "HostGroup": {
-    "properties": {
-      "allowInsecure": {
-        "type": "boolean"
-      },
-      "alpn": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "cipherSuites": {
-        "type": "string"
-      },
-      "echConfigList": {
-        "type": "string"
-      },
-      "excludeFromSubTypes": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "finalMask": {
-        "type": "string"
-      },
-      "fingerprint": {
-        "type": "string"
-      },
-      "groupId": {
-        "type": "string"
-      },
-      "hostHeader": {
-        "type": "string"
-      },
-      "hosts": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "inboundIds": {
-        "items": {
-          "type": "integer"
-        },
-        "type": "array"
-      },
-      "isDisabled": {
-        "type": "boolean"
-      },
-      "isHidden": {
-        "type": "boolean"
-      },
-      "keepSniBlank": {
-        "type": "boolean"
-      },
-      "mihomoIpVersion": {
-        "enum": [
-          "dual",
-          "ipv4",
-          "ipv6",
-          "ipv4-prefer",
-          "ipv6-prefer"
-        ],
-        "type": "string"
-      },
-      "mihomoX25519": {
-        "type": "boolean"
-      },
-      "muxParams": {
-        "type": "string"
-      },
-      "nodeGuids": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "overrideSniFromAddress": {
-        "type": "boolean"
-      },
-      "path": {
-        "type": "string"
-      },
-      "pinnedPeerCertSha256": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "port": {
-        "maximum": 65535,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "randomCount": {
-        "maximum": 100,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "remark": {
-        "maxLength": 256,
-        "type": "string"
-      },
-      "security": {
-        "enum": [
-          "same",
-          "tls",
-          "none",
-          "reality"
-        ],
-        "type": "string"
-      },
-      "serverDescription": {
-        "maxLength": 64,
-        "type": "string"
-      },
-      "shuffleHost": {
-        "type": "boolean"
-      },
-      "sni": {
-        "type": "string"
-      },
-      "sniSharedRandom": {
-        "type": "boolean"
-      },
-      "snis": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "sockoptParams": {
-        "type": "string"
-      },
-      "sortOrder": {
-        "type": "integer"
-      },
-      "tags": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "verifyPeerCertByName": {
-        "type": "string"
-      },
-      "vlessRoute": {
-        "type": "string"
-      }
-    },
-    "required": [
-      "allowInsecure",
-      "alpn",
-      "cipherSuites",
-      "echConfigList",
-      "excludeFromSubTypes",
-      "finalMask",
-      "fingerprint",
-      "groupId",
-      "hostHeader",
-      "hosts",
-      "inboundIds",
-      "isDisabled",
-      "isHidden",
-      "keepSniBlank",
-      "mihomoIpVersion",
-      "mihomoX25519",
-      "muxParams",
-      "nodeGuids",
-      "overrideSniFromAddress",
-      "path",
-      "pinnedPeerCertSha256",
-      "port",
-      "randomCount",
-      "remark",
-      "security",
-      "serverDescription",
-      "shuffleHost",
-      "sni",
-      "sniSharedRandom",
-      "snis",
-      "sockoptParams",
-      "sortOrder",
-      "tags",
-      "verifyPeerCertByName",
-      "vlessRoute"
-    ],
-    "type": "object"
-  },
-  "HwidSlotStatus": {
-    "description": "HwidSlotStatus is the aggregate device-slot view exposed to subscribers:\ncounters only, no hwid value or hash, no email, no device metadata.",
-    "properties": {
-      "active": {
-        "example": true,
-        "type": "boolean"
-      },
-      "full": {
-        "example": false,
-        "type": "boolean"
-      },
-      "limit": {
-        "example": 2,
-        "type": "integer"
-      },
-      "registered": {
-        "example": 1,
-        "type": "integer"
-      },
-      "remaining": {
-        "example": 1,
-        "type": "integer"
-      }
-    },
-    "required": [
-      "active",
-      "full",
-      "limit",
-      "registered",
-      "remaining"
     ],
     "type": "object"
   },
@@ -3175,14 +1265,6 @@ export const SCHEMAS: Record<string, unknown> = {
         "description": "Xray configuration fields",
         "type": "string"
       },
-      "nodeId": {
-        "nullable": true,
-        "type": "integer"
-      },
-      "originNodeGuid": {
-        "description": "OriginNodeGuid is the panelGuid of the node that physically hosts this\ninbound, propagated up across hops (#4983). Empty for an inbound that\nlives on this panel's own xray; set to the originating node's GUID when\nthe inbound was synced from a node (kept as-is across further hops). Lets\nthe master attribute a deeply nested inbound to the real node instead of\nthe intermediate one it was fetched through.",
-        "type": "string"
-      },
       "port": {
         "example": 443,
         "maximum": 65535,
@@ -3191,20 +1273,8 @@ export const SCHEMAS: Record<string, unknown> = {
       },
       "protocol": {
         "enum": [
-          "vmess",
           "vless",
-          "trojan",
-          "shadowsocks",
-          "wireguard",
-          "hysteria",
-          "http",
-          "mixed",
-          "tunnel",
-          "tun",
-          "mtproto",
-          "amneziawg",
-          "tuic",
-          "masque"
+          "hysteria"
         ],
         "example": "vless",
         "type": "string"
@@ -3356,15 +1426,6 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   "InboundOption": {
     "properties": {
-      "awgServer": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ServerSettings"
-          }
-        ],
-        "description": "AwgServer carries the full AmneziaWG server block (keys, subnet,\nobfuscation params) so the clients page can render a downloadable\nper-client .conf without a second round trip.",
-        "nullable": true
-      },
       "enable": {
         "example": true,
         "type": "boolean"
@@ -3374,22 +1435,11 @@ export const SCHEMAS: Record<string, unknown> = {
         "type": "integer"
       },
       "listen": {
-        "type": "string"
-      },
-      "mtprotoDomain": {
+        "description": "Share-host resolution inputs: the clients page builds share links from\nthe listen address and share-address strategy.",
         "type": "string"
       },
       "network": {
         "type": "string"
-      },
-      "nodeAddress": {
-        "description": "Share-host resolution inputs, mirroring the subscription's\nresolveInboundAddress so the clients page renders a node-managed WireGuard\nEndpoint that points at the node, not the master panel. NodeAddress is the\nhosting node's externally reachable address (empty for this panel's own\ninbounds); Listen and ShareAddrStrategy/ShareAddr feed the same\nnode→listen→custom fallback the share/QR links already use.",
-        "type": "string"
-      },
-      "nodeId": {
-        "description": "Hosting node; nil for this panel's own inbounds. Lets the clients\npage map a node filter onto inbound IDs (#4997).",
-        "nullable": true,
-        "type": "integer"
       },
       "port": {
         "example": 443,
@@ -3412,9 +1462,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "shareAddrStrategy": {
         "type": "string"
       },
-      "ssMethod": {
-        "type": "string"
-      },
       "tag": {
         "example": "in-443-tcp",
         "type": "string"
@@ -3422,23 +1469,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "tlsFlowCapable": {
         "example": true,
         "type": "boolean"
-      },
-      "tuicServer": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/TuicServerSettings"
-          }
-        ],
-        "nullable": true
-      },
-      "wgDns": {
-        "type": "string"
-      },
-      "wgMtu": {
-        "type": "integer"
-      },
-      "wgPublicKey": {
-        "type": "string"
       }
     },
     "required": [
@@ -3447,7 +1477,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "port",
       "protocol",
       "remark",
-      "ssMethod",
       "tag",
       "tlsFlowCapable"
     ],
@@ -3594,762 +1623,21 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
-  "Node": {
-    "description": "Node represents a remote 3x-ui panel registered with the central panel.\nThe central panel polls each node's existing /panel/api/server/status\nendpoint over HTTP using the per-node ApiToken to populate the runtime\nstatus fields below.",
+  "ProfileMode": {
+    "description": "ProfileMode is one sing-box profile: its secret URL and the link that imports it into the app.",
     "properties": {
-      "activeCount": {
-        "example": 23,
-        "type": "integer"
-      },
-      "address": {
-        "example": "node1.example.com",
+      "importUrl": {
+        "example": "sing-box://import-remote-profile?url=https%3A%2F%2Fvpn.example.com%2Fp%2Fabcdefgh12345678%2Fdirect%2Fsplit.json#Direct%20%28private%20only%29",
         "type": "string"
       },
-      "allowPrivateAddress": {
-        "type": "boolean"
-      },
-      "basePath": {
-        "example": "/",
-        "type": "string"
-      },
-      "clientCount": {
-        "example": 27,
-        "type": "integer"
-      },
-      "configDirty": {
-        "type": "boolean"
-      },
-      "configDirtyAt": {
-        "format": "int64",
-        "type": "integer"
-      },
-      "cpuPct": {
-        "example": 23.5,
-        "type": "number"
-      },
-      "createdAt": {
-        "example": 1700000000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "depletedCount": {
-        "example": 1,
-        "type": "integer"
-      },
-      "disabledCount": {
-        "example": 3,
-        "type": "integer"
-      },
-      "enable": {
-        "example": true,
-        "type": "boolean"
-      },
-      "guid": {
-        "description": "Guid is the remote panel's stable self-identifier (its panelGuid),\nlearned from each heartbeat. It is the globally stable node identity used\nto attribute online clients/inbounds to the physical node across a chain\nof nodes (#4983); panel-local autoincrement ids don't survive a hop.\nObserved-state only — never user-edited.",
-        "type": "string"
-      },
-      "id": {
-        "example": 1,
-        "type": "integer"
-      },
-      "inboundCount": {
-        "example": 5,
-        "type": "integer"
-      },
-      "inboundSyncMode": {
-        "enum": [
-          "all",
-          "selected"
-        ],
-        "type": "string"
-      },
-      "inboundTags": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "lastError": {
-        "type": "string"
-      },
-      "lastHeartbeat": {
-        "description": "unix seconds, 0 = never",
-        "example": 1700000000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "latencyMs": {
-        "example": 42,
-        "type": "integer"
-      },
-      "memPct": {
-        "example": 45.1,
-        "type": "number"
-      },
-      "name": {
-        "example": "de-fra-1",
-        "type": "string"
-      },
-      "netDown": {
-        "example": 2097152,
-        "format": "int64",
-        "type": "integer"
-      },
-      "netUp": {
-        "example": 1048576,
-        "format": "int64",
-        "type": "integer"
-      },
-      "onlineCount": {
-        "example": 3,
-        "type": "integer"
-      },
-      "outboundTag": {
-        "type": "string"
-      },
-      "panelVersion": {
-        "example": "v3.x.x",
-        "type": "string"
-      },
-      "parentGuid": {
-        "description": "ParentGuid + Transitive are set only when a node is surfaced as part of a\nnode tree (#4983): direct nodes carry the master panel's own GUID, a\ntransitive sub-node carries its parent node's GUID. Transitive nodes are\nread-only projections (Id == 0, not persisted) — never edited or deployed.",
-        "type": "string"
-      },
-      "pinnedCertSha256": {
-        "type": "string"
-      },
-      "port": {
-        "example": 2053,
-        "maximum": 65535,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "remark": {
-        "type": "string"
-      },
-      "scheme": {
-        "enum": [
-          "http",
-          "https"
-        ],
-        "example": "https",
-        "type": "string"
-      },
-      "status": {
-        "description": "Heartbeat-updated fields. UpdatedAt advances on every probe even when\nthe row is otherwise unchanged so the UI's \"last seen\" tooltip is\ntruthful without us having to read LastHeartbeat separately.\nonline|offline|unknown",
-        "example": "online",
-        "type": "string"
-      },
-      "tlsVerifyMode": {
-        "enum": [
-          "verify",
-          "skip",
-          "pin",
-          "mtls"
-        ],
-        "type": "string"
-      },
-      "transitive": {
-        "type": "boolean"
-      },
-      "unavailableMetrics": {
-        "description": "Nil on legacy rows and responses: zero remains a valid measured value.",
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "updatedAt": {
-        "example": 1700000000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "uptimeSecs": {
-        "example": 86400,
-        "format": "int64",
-        "type": "integer"
-      },
-      "xrayError": {
-        "type": "string"
-      },
-      "xrayState": {
-        "description": "XrayState and XrayError are captured from the remote node's /panel/api/server/status\nduring heartbeats. They let the central panel distinguish \"panel API reachable\"\n(status=online) from \"Xray core itself has failed on the node\" for monitoring.",
-        "type": "string"
-      },
-      "xrayVersion": {
-        "example": "25.10.31",
+      "url": {
+        "example": "https://vpn.example.com/p/abcdefgh12345678/direct/split.json",
         "type": "string"
       }
     },
     "required": [
-      "activeCount",
-      "address",
-      "allowPrivateAddress",
-      "basePath",
-      "clientCount",
-      "configDirty",
-      "configDirtyAt",
-      "cpuPct",
-      "createdAt",
-      "depletedCount",
-      "disabledCount",
-      "enable",
-      "guid",
-      "id",
-      "inboundCount",
-      "inboundSyncMode",
-      "inboundTags",
-      "lastError",
-      "lastHeartbeat",
-      "latencyMs",
-      "memPct",
-      "name",
-      "netDown",
-      "netUp",
-      "onlineCount",
-      "outboundTag",
-      "panelVersion",
-      "pinnedCertSha256",
-      "port",
-      "remark",
-      "scheme",
-      "status",
-      "tlsVerifyMode",
-      "updatedAt",
-      "uptimeSecs",
-      "xrayError",
-      "xrayState",
-      "xrayVersion"
-    ],
-    "type": "object"
-  },
-  "NodeMutationRequest": {
-    "description": "NodeMutationRequest is the node write/probe contract. ApiToken is accepted\nonly as input. On update, nil means keep the stored token; replacement and\nclearing are explicit and mutually exclusive.",
-    "properties": {
-      "address": {
-        "type": "string"
-      },
-      "allowPrivateAddress": {
-        "type": "boolean"
-      },
-      "apiToken": {
-        "nullable": true,
-        "type": "string"
-      },
-      "basePath": {
-        "type": "string"
-      },
-      "clearApiToken": {
-        "type": "boolean"
-      },
-      "enable": {
-        "type": "boolean"
-      },
-      "id": {
-        "type": "integer"
-      },
-      "inboundSyncMode": {
-        "enum": [
-          "all",
-          "selected"
-        ],
-        "type": "string"
-      },
-      "inboundTags": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "name": {
-        "type": "string"
-      },
-      "outboundTag": {
-        "type": "string"
-      },
-      "pinnedCertSha256": {
-        "type": "string"
-      },
-      "port": {
-        "maximum": 65535,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "remark": {
-        "type": "string"
-      },
-      "scheme": {
-        "enum": [
-          "http",
-          "https"
-        ],
-        "type": "string"
-      },
-      "tlsVerifyMode": {
-        "enum": [
-          "verify",
-          "skip",
-          "pin",
-          "mtls"
-        ],
-        "type": "string"
-      }
-    },
-    "required": [
-      "address",
-      "allowPrivateAddress",
-      "basePath",
-      "enable",
-      "id",
-      "inboundSyncMode",
-      "inboundTags",
-      "name",
-      "outboundTag",
-      "pinnedCertSha256",
-      "port",
-      "remark",
-      "scheme",
-      "tlsVerifyMode"
-    ],
-    "type": "object"
-  },
-  "NodeView": {
-    "description": "NodeView is the browser/API read contract for nodes. Credentials are\nwrite-only: responses expose only whether a node has a token configured.",
-    "properties": {
-      "activeCount": {
-        "example": 20,
-        "type": "integer"
-      },
-      "address": {
-        "example": "node.example.com",
-        "type": "string"
-      },
-      "allowPrivateAddress": {
-        "example": false,
-        "type": "boolean"
-      },
-      "basePath": {
-        "example": "/",
-        "type": "string"
-      },
-      "clientCount": {
-        "example": 25,
-        "type": "integer"
-      },
-      "configDirty": {
-        "example": false,
-        "type": "boolean"
-      },
-      "configDirtyAt": {
-        "example": 0,
-        "format": "int64",
-        "type": "integer"
-      },
-      "cpuPct": {
-        "example": 12.5,
-        "type": "number"
-      },
-      "createdAt": {
-        "example": 1700000000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "depletedCount": {
-        "example": 1,
-        "type": "integer"
-      },
-      "disabledCount": {
-        "example": 2,
-        "type": "integer"
-      },
-      "enable": {
-        "example": true,
-        "type": "boolean"
-      },
-      "guid": {
-        "example": "node-guid",
-        "type": "string"
-      },
-      "hasApiToken": {
-        "example": true,
-        "type": "boolean"
-      },
-      "id": {
-        "example": 1,
-        "type": "integer"
-      },
-      "inboundCount": {
-        "example": 3,
-        "type": "integer"
-      },
-      "inboundSyncMode": {
-        "example": "all",
-        "type": "string"
-      },
-      "inboundTags": {
-        "example": [
-          "in-443-tcp"
-        ],
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "lastError": {
-        "type": "string"
-      },
-      "lastHeartbeat": {
-        "example": 1700000000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "latencyMs": {
-        "example": 42,
-        "type": "integer"
-      },
-      "memPct": {
-        "example": 45.2,
-        "type": "number"
-      },
-      "name": {
-        "example": "edge-1",
-        "type": "string"
-      },
-      "netDown": {
-        "example": 1048576,
-        "format": "int64",
-        "type": "integer"
-      },
-      "netUp": {
-        "example": 2097152,
-        "format": "int64",
-        "type": "integer"
-      },
-      "onlineCount": {
-        "example": 5,
-        "type": "integer"
-      },
-      "outboundTag": {
-        "example": "direct",
-        "type": "string"
-      },
-      "panelVersion": {
-        "example": "v3.x.x",
-        "type": "string"
-      },
-      "parentGuid": {
-        "type": "string"
-      },
-      "pinnedCertSha256": {
-        "type": "string"
-      },
-      "port": {
-        "example": 2053,
-        "type": "integer"
-      },
-      "remark": {
-        "example": "Primary edge",
-        "type": "string"
-      },
-      "scheme": {
-        "example": "https",
-        "type": "string"
-      },
-      "status": {
-        "example": "online",
-        "type": "string"
-      },
-      "tlsVerifyMode": {
-        "example": "verify",
-        "type": "string"
-      },
-      "transitive": {
-        "example": false,
-        "type": "boolean"
-      },
-      "unavailableMetrics": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "updatedAt": {
-        "example": 1700003600,
-        "format": "int64",
-        "type": "integer"
-      },
-      "uptimeSecs": {
-        "example": 86400,
-        "format": "int64",
-        "type": "integer"
-      },
-      "xrayError": {
-        "type": "string"
-      },
-      "xrayState": {
-        "example": "running",
-        "type": "string"
-      },
-      "xrayVersion": {
-        "example": "25.10.31",
-        "type": "string"
-      }
-    },
-    "required": [
-      "activeCount",
-      "address",
-      "allowPrivateAddress",
-      "basePath",
-      "clientCount",
-      "configDirty",
-      "configDirtyAt",
-      "cpuPct",
-      "createdAt",
-      "depletedCount",
-      "disabledCount",
-      "enable",
-      "guid",
-      "hasApiToken",
-      "id",
-      "inboundCount",
-      "inboundSyncMode",
-      "inboundTags",
-      "lastError",
-      "lastHeartbeat",
-      "latencyMs",
-      "memPct",
-      "name",
-      "netDown",
-      "netUp",
-      "onlineCount",
-      "outboundTag",
-      "panelVersion",
-      "pinnedCertSha256",
-      "port",
-      "remark",
-      "scheme",
-      "status",
-      "tlsVerifyMode",
-      "updatedAt",
-      "uptimeSecs",
-      "xrayError",
-      "xrayState",
-      "xrayVersion"
-    ],
-    "type": "object"
-  },
-  "OutboundTraffics": {
-    "description": "OutboundTraffics tracks traffic statistics for Xray outbound connections.",
-    "properties": {
-      "down": {
-        "format": "int64",
-        "type": "integer"
-      },
-      "id": {
-        "type": "integer"
-      },
-      "tag": {
-        "type": "string"
-      },
-      "total": {
-        "format": "int64",
-        "type": "integer"
-      },
-      "up": {
-        "format": "int64",
-        "type": "integer"
-      }
-    },
-    "required": [
-      "down",
-      "id",
-      "tag",
-      "total",
-      "up"
-    ],
-    "type": "object"
-  },
-  "PanelUpdateStatus": {
-    "description": "PanelUpdateStatus reports the outcome of the most recently launched panel\nself-update. RunID lets the caller confirm this status belongs to the\nupdate it started rather than a stale result left over from an earlier\nrun; State is one of \"pending\", \"success\", or \"failed\". RunID is a decimal\nstring, not a JSON number: it's a formatted UnixNano timestamp, and\nJavaScript's number type can't represent that precisely (it exceeds\nNumber.MAX_SAFE_INTEGER), which would let two different runs round to the\nsame value on the wire and defeat the whole point of this field.",
-    "properties": {
-      "exitCode": {
-        "example": 0,
-        "type": "integer"
-      },
-      "finishedAt": {
-        "example": 1735689612,
-        "format": "int64",
-        "type": "integer"
-      },
-      "runId": {
-        "example": "1735689600123456789",
-        "type": "string"
-      },
-      "state": {
-        "example": "success",
-        "type": "string"
-      }
-    },
-    "required": [
-      "exitCode",
-      "finishedAt",
-      "runId",
-      "state"
-    ],
-    "type": "object"
-  },
-  "PeerActivity": {
-    "description": "PeerActivity is one peer's live embedded-Device-reported state, the\ncounterpart of an Xray access-log entry: a tunnel logs no requests, only\nhandshakes and bytes.",
-    "properties": {
-      "allowedIPs": {
-        "example": "10.8.1.2/32",
-        "type": "string"
-      },
-      "down": {
-        "example": 4194304,
-        "format": "int64",
-        "type": "integer"
-      },
-      "email": {
-        "example": "peer@example.com",
-        "type": "string"
-      },
-      "endpoint": {
-        "example": "203.0.113.9:51820",
-        "type": "string"
-      },
-      "handshake": {
-        "description": "Handshake is unix milliseconds, 0 when the peer has never connected.",
-        "example": 1735732800000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "inboundId": {
-        "example": 1,
-        "type": "integer"
-      },
-      "interface": {
-        "example": "awg1",
-        "type": "string"
-      },
-      "online": {
-        "example": true,
-        "type": "boolean"
-      },
-      "tag": {
-        "example": "inbound-51820",
-        "type": "string"
-      },
-      "up": {
-        "example": 1048576,
-        "format": "int64",
-        "type": "integer"
-      }
-    },
-    "required": [
-      "allowedIPs",
-      "down",
-      "email",
-      "endpoint",
-      "handshake",
-      "inboundId",
-      "interface",
-      "online",
-      "tag",
-      "up"
-    ],
-    "type": "object"
-  },
-  "ProbeResultUI": {
-    "properties": {
-      "cpuPct": {
-        "example": 12.5,
-        "type": "number"
-      },
-      "error": {
-        "type": "string"
-      },
-      "latencyMs": {
-        "example": 42,
-        "type": "integer"
-      },
-      "memPct": {
-        "example": 45.2,
-        "type": "number"
-      },
-      "panelVersion": {
-        "example": "v3.x.x",
-        "type": "string"
-      },
-      "status": {
-        "example": "online",
-        "type": "string"
-      },
-      "unavailableMetrics": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "uptimeSecs": {
-        "example": 86400,
-        "format": "int64",
-        "type": "integer"
-      },
-      "xrayError": {
-        "type": "string"
-      },
-      "xrayState": {
-        "description": "XrayState/XrayError are populated on successful probes even when the node's\nXray core is not healthy. The UI uses them for a distinct \"panel ok, xray failed\" indicator.",
-        "type": "string"
-      },
-      "xrayVersion": {
-        "example": "25.10.31",
-        "type": "string"
-      }
-    },
-    "required": [
-      "cpuPct",
-      "error",
-      "latencyMs",
-      "memPct",
-      "panelVersion",
-      "status",
-      "uptimeSecs",
-      "xrayError",
-      "xrayState",
-      "xrayVersion"
-    ],
-    "type": "object"
-  },
-  "Readiness": {
-    "description": "Readiness is the host's ability to run any kernel-mode inbound at all.",
-    "properties": {
-      "blockers": {
-        "example": [
-          {
-            "code": "tools",
-            "detail": "awg"
-          }
-        ],
-        "items": {
-          "$ref": "#/components/schemas/Blocker"
-        },
-        "type": "array"
-      },
-      "installCommand": {
-        "example": "sudo /usr/local/x-ui/x-ui install-awg-kernel",
-        "type": "string"
-      },
-      "ready": {
-        "example": false,
-        "type": "boolean"
-      }
-    },
-    "required": [
-      "blockers",
-      "installCommand",
-      "ready"
+      "importUrl",
+      "url"
     ],
     "type": "object"
   },
@@ -4469,156 +1757,8 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
-  "ServerSettings": {
-    "description": "ServerSettings is the \"server\" block of an AmneziaWG inbound's Settings\nJSON: the interface-level configuration shared by every client/peer. The\nlisten port is deliberately not duplicated here — it lives on the inbound\nrow itself (Inbound.Port), like every other protocol.",
-    "properties": {
-      "contentPaddingAddition": {
-        "type": "string"
-      },
-      "disableCookies": {
-        "type": "boolean"
-      },
-      "externalInterface": {
-        "description": "ExternalInterface, IPv6Enabled, and IPv6ExternalInterface are live\nagain as of Phase 3.5 -- see the matching fields on Instance for what\nthey gate (internal/amneziawgnet's IPv6-address-alias mechanism).\nIPv6Subnet was never actually vestigial either: InstanceFromInbound\nalready consumes it (via serverAddressV6) to build the server's own\ntunnel address, same as always. Only RouteThroughXray, below, remains\ngenuinely vestigial as of the hard cutover to the embedded path\n(internal/amneziawgnet) -- read from existing stored settings for\nbackward compatibility, but not acted on by anything.",
-        "type": "string"
-      },
-      "h1": {
-        "type": "string"
-      },
-      "h2": {
-        "type": "string"
-      },
-      "h3": {
-        "type": "string"
-      },
-      "h4": {
-        "type": "string"
-      },
-      "headerProtectionKey": {
-        "description": "HeaderProtectionKey and ContentPaddingAddition are AmneziaWG 3.0\nfields, flat and top-level for the same tools/openapigen reason as\nthe block above; Obfuscation() below folds them back into\nObfuscation31's own identically named fields.\nHeaderProtectionKey is a base64 32-byte key; empty (the default)\ndisables AWG 3.0 header protection. A non-empty value requires\nevery one of S1-S4 above to be \u003e= 12 -- ValidateObfuscation\nenforces this at save time, not just at IpcSet time.\nContentPaddingAddition is a \"low-high\" range or bare integer, the\nsame grammar and uint32 cap as H1-H4.",
-        "type": "string"
-      },
-      "i1": {
-        "type": "string"
-      },
-      "i2": {
-        "type": "string"
-      },
-      "i3": {
-        "type": "string"
-      },
-      "i4": {
-        "type": "string"
-      },
-      "i5": {
-        "type": "string"
-      },
-      "ipv6Enabled": {
-        "type": "boolean"
-      },
-      "ipv6ExternalInterface": {
-        "type": "string"
-      },
-      "ipv6Subnet": {
-        "type": "string"
-      },
-      "jc": {
-        "description": "Obfuscation31's fields, repeated flat (not embedded) rather than\nnested under their own key: encoding/json would happily inline an\nembedded Obfuscation31 the same way, but the frontend's Go-\u003eZod/TS\ngenerator (tools/openapigen) does not — it emits a genuinely nested\n`obfuscation31` object, which would silently diverge from the real\nwire JSON. See Obfuscation() below for the manager-facing conversion.",
-        "type": "integer"
-      },
-      "jmax": {
-        "type": "integer"
-      },
-      "jmin": {
-        "type": "integer"
-      },
-      "keepaliveTimeout": {
-        "type": "string"
-      },
-      "kernelMode": {
-        "description": "KernelMode runs this inbound on the AmneziaWG kernel module (internal/amneziawgkern)\ninstead of the embedded amneziawg-go + gVisor stack.",
-        "type": "boolean"
-      },
-      "maxHandshakeAttempts": {
-        "type": "string"
-      },
-      "mtu": {
-        "type": "integer"
-      },
-      "primaryDns": {
-        "description": "PrimaryDNS/SecondaryDNS seed client configs' DNS line. Blank is\nmeaningful, so no omitempty: a dropped key resurrects frontend defaults.",
-        "type": "string"
-      },
-      "privateKey": {
-        "type": "string"
-      },
-      "publicKey": {
-        "type": "string"
-      },
-      "randomTrailers": {
-        "description": "RandomTrailers/DisableCookies mirror Instance's identically named\nAmneziaWG 3.1 fields -- see that type's own doc comment for the real\nprotocol/interop details. Both real bool fields (not omitempty):\nbuildUAPIConfig always emits both lines explicitly so the\nreconfigure-in-place diff correctly notices a true-\u003efalse edit, not\njust false-\u003etrue.",
-        "type": "boolean"
-      },
-      "rejectAfterTime": {
-        "type": "string"
-      },
-      "rekeyAfterTime": {
-        "description": "RekeyAfterTime/RekeyTimeout/RejectAfterTime/KeepaliveTimeout/\nMaxHandshakeAttempts mirror Instance's identically named fields --\nsee that type's own doc comment for the grammar/width/real-default\ndetails. Flat and top-level for the same tools/openapigen reason as\nthe rest of this struct.",
-        "type": "string"
-      },
-      "rekeyTimeout": {
-        "type": "string"
-      },
-      "routeThroughXray": {
-        "type": "boolean"
-      },
-      "s1": {
-        "type": "integer"
-      },
-      "s2": {
-        "type": "integer"
-      },
-      "s3": {
-        "type": "integer"
-      },
-      "s4": {
-        "type": "integer"
-      },
-      "secondaryDns": {
-        "type": "string"
-      },
-      "subnetCidr": {
-        "type": "integer"
-      },
-      "subnetIp": {
-        "type": "string"
-      }
-    },
-    "required": [
-      "disableCookies",
-      "h1",
-      "h2",
-      "h3",
-      "h4",
-      "jc",
-      "jmax",
-      "jmin",
-      "primaryDns",
-      "privateKey",
-      "publicKey",
-      "randomTrailers",
-      "s1",
-      "s2",
-      "s3",
-      "s4",
-      "secondaryDns",
-      "subnetCidr",
-      "subnetIp"
-    ],
-    "type": "object"
-  },
   "Setting": {
-    "description": "Setting stores key-value configuration settings for the 3x-ui panel.",
+    "description": "Setting stores key-value configuration settings for the panel.",
     "properties": {
       "id": {
         "type": "integer"
@@ -4634,191 +1774,6 @@ export const SCHEMAS: Record<string, unknown> = {
       "id",
       "key",
       "value"
-    ],
-    "type": "object"
-  },
-  "Sponsor": {
-    "description": "Sponsor is one paid placement published in the repo's sponsors.json.",
-    "properties": {
-      "enable": {
-        "example": true,
-        "nullable": true,
-        "type": "boolean"
-      },
-      "from": {
-        "example": "2026-10-01T00:00:00Z",
-        "format": "date-time",
-        "nullable": true,
-        "type": "string"
-      },
-      "id": {
-        "example": "acme-2026-10",
-        "type": "string"
-      },
-      "link": {
-        "example": "https://acme.example/?utm_source=3x-ui",
-        "type": "string"
-      },
-      "logo": {
-        "example": "/sponsors/logo/acme.png",
-        "type": "string"
-      },
-      "name": {
-        "example": "Acme VPS",
-        "type": "string"
-      },
-      "slots": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "text": {
-        "additionalProperties": {
-          "type": "string"
-        },
-        "type": "object"
-      },
-      "title": {
-        "additionalProperties": {
-          "type": "string"
-        },
-        "type": "object"
-      },
-      "until": {
-        "example": "2026-11-01T00:00:00Z",
-        "format": "date-time",
-        "type": "string"
-      }
-    },
-    "required": [
-      "id",
-      "link",
-      "name",
-      "slots",
-      "text",
-      "title",
-      "until"
-    ],
-    "type": "object"
-  },
-  "SponsorList": {
-    "description": "SponsorList is the active sponsor set plus the contact link for new sponsors.",
-    "properties": {
-      "contact": {
-        "example": "https://t.me/example",
-        "type": "string"
-      },
-      "sponsors": {
-        "items": {
-          "$ref": "#/components/schemas/Sponsor"
-        },
-        "type": "array"
-      }
-    },
-    "required": [
-      "sponsors"
-    ],
-    "type": "object"
-  },
-  "SubBalancer": {
-    "description": "SubBalancer is one extra JSON-subscription config document whose members are\nthe selected inbounds' proxy outbounds. SortOrder shares SubSortIndex semantics.",
-    "properties": {
-      "createdAt": {
-        "example": 1710000000000,
-        "format": "int64",
-        "type": "integer"
-      },
-      "enabled": {
-        "description": "No gorm default:true — a bool default makes an explicit false at insert\ncollapse back to the column default (zero value is skipped).",
-        "example": true,
-        "type": "boolean"
-      },
-      "id": {
-        "example": 1,
-        "type": "integer"
-      },
-      "inboundIds": {
-        "example": [
-          1,
-          3
-        ],
-        "items": {
-          "type": "integer"
-        },
-        "type": "array"
-      },
-      "memberWeights": {
-        "additionalProperties": {
-          "type": "number"
-        },
-        "description": "inboundId -\u003e leastLoad weight; absent entries mean 1.0. Only meaningful\nwith Strategy \"leastLoad\" — xray ignores costs on every other strategy.",
-        "type": "object"
-      },
-      "remark": {
-        "example": "auto-fastest",
-        "maxLength": 256,
-        "type": "string"
-      },
-      "sortOrder": {
-        "example": 1,
-        "minimum": 1,
-        "type": "integer"
-      },
-      "strategy": {
-        "enum": [
-          "leastLoad",
-          "leastPing",
-          "random",
-          "roundRobin"
-        ],
-        "example": "random",
-        "type": "string"
-      },
-      "updatedAt": {
-        "example": 1710000000000,
-        "format": "int64",
-        "type": "integer"
-      }
-    },
-    "required": [
-      "createdAt",
-      "enabled",
-      "id",
-      "inboundIds",
-      "remark",
-      "sortOrder",
-      "strategy",
-      "updatedAt"
-    ],
-    "type": "object"
-  },
-  "TgBotCapabilities": {
-    "description": "TgBotCapabilities is the browser-safe shape of the bot's own capabilities.",
-    "properties": {
-      "groupPrivacy": {
-        "description": "GroupPrivacy off means the bot reads every group message; when it is on,\na bare /start in a group is invisible to the bot.",
-        "example": false,
-        "type": "boolean"
-      },
-      "inlineEnabled": {
-        "example": true,
-        "type": "boolean"
-      },
-      "running": {
-        "example": true,
-        "type": "boolean"
-      },
-      "username": {
-        "example": "xui_bot",
-        "type": "string"
-      }
-    },
-    "required": [
-      "groupPrivacy",
-      "inlineEnabled",
-      "running",
-      "username"
     ],
     "type": "object"
   },
@@ -4857,80 +1812,8 @@ export const SCHEMAS: Record<string, unknown> = {
     ],
     "type": "object"
   },
-  "TuicClientSettings": {
-    "properties": {
-      "email": {
-        "type": "string"
-      },
-      "password": {
-        "type": "string"
-      },
-      "uuid": {
-        "type": "string"
-      }
-    },
-    "required": [
-      "email",
-      "password",
-      "uuid"
-    ],
-    "type": "object"
-  },
-  "TuicServerSettings": {
-    "properties": {
-      "alpn": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "authentication_timeout": {
-        "type": "integer"
-      },
-      "certificate": {
-        "type": "string"
-      },
-      "congestion_control": {
-        "type": "string"
-      },
-      "log_level": {
-        "type": "string"
-      },
-      "max_idle_time": {
-        "type": "integer"
-      },
-      "max_udp_relay_packet_size": {
-        "type": "integer"
-      },
-      "private_key": {
-        "type": "string"
-      },
-      "sni": {
-        "type": "string"
-      },
-      "udp_relay_mode": {
-        "type": "string"
-      },
-      "zero_rtt_handshake": {
-        "type": "boolean"
-      }
-    },
-    "required": [
-      "alpn",
-      "authentication_timeout",
-      "certificate",
-      "congestion_control",
-      "log_level",
-      "max_idle_time",
-      "max_udp_relay_packet_size",
-      "private_key",
-      "udp_relay_mode",
-      "zero_rtt_handshake"
-    ],
-    "type": "object"
-  },
   "User": {
-    "description": "User represents a user account in the 3x-ui panel.",
+    "description": "User represents a user account in the panel.",
     "properties": {
       "id": {
         "type": "integer"

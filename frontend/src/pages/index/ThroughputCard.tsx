@@ -6,7 +6,7 @@ import { ArrowDownOutlined, ArrowUpOutlined } from '@ant-design/icons';
 import { SizeFormatter } from '@/utils';
 import { Sparkline } from '@/components/viz';
 import type { Status } from '@/models/status';
-import { mean, peak } from './useOverviewHistory';
+import { mean } from './useOverviewHistory';
 
 interface ThroughputCardProps {
   status: Status;
@@ -37,29 +37,24 @@ export default function ThroughputCard({
   );
 
   return (
-    <Card hoverable styles={{ body: { padding: 0 } }}>
-      <div className="ov-wide-head">
-        <div>
-          <div className="ov-kicker">{t('pages.index.overallSpeed')}</div>
-          <div className="ov-sub">
-            {`${t('pages.index.throughputSub')} · ${t('pages.index.peak')} ${SizeFormatter.speedFormat(peak(down))}`}
-          </div>
+    <Card
+      size="small"
+      title={t('pages.index.overallSpeed')}
+      styles={{ body: { padding: 0 } }}
+      extra={
+        <div className="ov-legend">
+          <span>
+            <ArrowUpOutlined aria-hidden style={{ color: accent }} /> {t('pages.index.upload')}{' '}
+            <b>{SizeFormatter.speedFormat(status.netIO.up)}</b>
+          </span>
+          <span>
+            <ArrowDownOutlined aria-hidden style={{ color: downColor }} />{' '}
+            {t('pages.index.download')} <b>{SizeFormatter.speedFormat(status.netIO.down)}</b>
+          </span>
         </div>
-        <div className="ov-wide-legend">
-          <div className="ov-legend-label">
-            <ArrowUpOutlined aria-hidden style={{ color: accent }} />
-            {t('pages.index.upload')}
-            <span className="ov-legend-num">{SizeFormatter.speedFormat(status.netIO.up)}</span>
-          </div>
-          <div className="ov-legend-label">
-            <ArrowDownOutlined aria-hidden style={{ color: downColor }} />
-            {t('pages.index.download')}
-            <span className="ov-legend-num">{SizeFormatter.speedFormat(status.netIO.down)}</span>
-          </div>
-        </div>
-      </div>
-
-      <div className="ov-wide-chart">
+      }
+    >
+      <div className="ov-chart">
         <Sparkline
           data={up}
           data2={down}
@@ -79,25 +74,20 @@ export default function ThroughputCard({
         />
       </div>
 
-      <div className="ov-wide-foot">
+      <dl className="ov-facts ov-traffic-facts">
         <div>
-          <div className="ov-kicker">{t('pages.index.sent')}</div>
-          <div className="ov-foot-value">{SizeFormatter.sizeFormat(status.netTraffic.sent)}</div>
+          <dt>{t('pages.index.sent')}</dt>
+          <dd>{SizeFormatter.sizeFormat(status.netTraffic.sent)}</dd>
         </div>
-        <span className="ov-foot-sep" />
         <div>
-          <div className="ov-kicker">{t('pages.index.received')}</div>
-          <div className="ov-foot-value">{SizeFormatter.sizeFormat(status.netTraffic.recv)}</div>
+          <dt>{t('pages.index.received')}</dt>
+          <dd>{SizeFormatter.sizeFormat(status.netTraffic.recv)}</dd>
         </div>
-        <span className="ov-foot-sep" />
         <div>
-          <div className="ov-kicker">{t('pages.index.avgWindow')}</div>
-          <div className="ov-foot-value">
-            <span className="ov-foot-part">{`↑ ${SizeFormatter.speedFormat(mean(up))}`}</span>{' '}
-            <span className="ov-foot-part">{`↓ ${SizeFormatter.speedFormat(mean(down))}`}</span>
-          </div>
+          <dt>{t('pages.index.avgWindow')}</dt>
+          <dd>{`↑ ${SizeFormatter.speedFormat(mean(up))}  ↓ ${SizeFormatter.speedFormat(mean(down))}`}</dd>
         </div>
-      </div>
+      </dl>
     </Card>
   );
 }

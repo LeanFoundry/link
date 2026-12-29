@@ -2,30 +2,9 @@ package service
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
-	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
-	"github.com/mhsanaei/3x-ui/v3/internal/util/version"
-
-	"gorm.io/gorm"
 )
-
-// inboundShadowsocksMethod extracts settings.method for Shadowsocks inbounds so
-// the client UI can generate a valid PSK (base64 of the method's key length)
-// for Shadowsocks 2022 ciphers. Returns "" for non-Shadowsocks inbounds.
-func inboundShadowsocksMethod(protocol, settings string) string {
-	if protocol != string(model.Shadowsocks) || settings == "" {
-		return ""
-	}
-	var s struct {
-		Method string `json:"method"`
-	}
-	if err := json.Unmarshal([]byte(settings), &s); err != nil {
-		return ""
-	}
-	return s.Method
-}
 
 // inboundCanEnableTlsFlow mirrors the frontend's canEnableTlsFlow: xray-core runs Vision over
 // TLS/REALITY on raw TCP, or inside VLESS encryption on any transport but XDRIVE (#7182).
@@ -45,56 +24,6 @@ func inboundCanEnableTlsFlow(protocol, streamSettings, settings string) bool {
 		return true
 	}
 	return vlessEncryptionEnabled(settings)
-}
-
-// nodeEligibleProtocols mirrors the frontend's NODE_ELIGIBLE_PROTOCOLS. A sidecar
-// protocol's row is local on the node it is pushed to, so that panel runs it.
-var nodeEligibleProtocols = map[model.Protocol]bool{
-	model.VLESS:       true,
-	model.VMESS:       true,
-	model.Trojan:      true,
-	model.Shadowsocks: true,
-	model.Hysteria:    true,
-	model.WireGuard:   true,
-	model.MTProto:     true,
-	model.AmneziaWG:   true,
-	model.TUIC:        true,
-	model.MASQUE:      true,
-}
-
-// nodeProtocolFirstRelease is the panel release that introduced each protocol
-// newer than node support itself; an older node would hand it to Xray as-is.
-var nodeProtocolFirstRelease = map[model.Protocol]string{
-	model.MTProto:   "v3.5.0",
-	model.AmneziaWG: "v3.7.0",
-	model.TUIC:      "v3.8.0",
-	model.MASQUE:    "v3.9.1",
-}
-
-// checkNodeCanHostProtocol refuses assigning protocol to nodeID unless the
-// protocol may live on a node and that node's panel is new enough to run it.
-func checkNodeCanHostProtocol(db *gorm.DB, nodeID int, protocol model.Protocol) error {
-	if !nodeEligibleProtocols[protocol] {
-		return common.NewErrorf("%s inbounds cannot be assigned to a node", protocol)
-	}
-	firstRelease, ok := nodeProtocolFirstRelease[protocol]
-	if !ok {
-		return nil
-	}
-	var node model.Node
-	if err := db.Select("id", "name", "panel_version").First(&node, nodeID).Error; err != nil {
-		return err
-	}
-	if strings.TrimSpace(node.PanelVersion) == "" {
-		return common.NewErrorf("node %q has not reported its panel version yet; %s inbounds need %s or newer",
-			node.Name, protocol, firstRelease)
-	}
-	// A dev build reports "dev+<sha>": it tracks main, which carries every protocol.
-	if cmp, ok := version.Compare(node.PanelVersion, firstRelease); ok && cmp < 0 {
-		return common.NewErrorf("node %q runs panel %s; %s inbounds need %s or newer",
-			node.Name, node.PanelVersion, protocol, firstRelease)
-	}
-	return nil
 }
 
 // vlessEncryptionEnabled reports whether a VLESS inbound has VLESS-level
@@ -128,7 +57,7 @@ func vlessEncValueSet(v string) bool {
 }
 
 // inboundCanHostFallbacks gates the settings.fallbacks injection.
-// Xray only honors fallbacks on VLESS and Trojan inbounds carried over
+// Xray only honors fallbacks on VLESS inbounds carried over
 // TCP transport with TLS or Reality security. This is intentionally stricter
 // than inboundCanEnableTlsFlow (which also accepts any vlessenc stream): fallbacks
 // are a raw-TCP-only feature.
@@ -136,7 +65,7 @@ func inboundCanHostFallbacks(ib *model.Inbound) bool {
 	if ib == nil {
 		return false
 	}
-	if ib.Protocol != model.VLESS && ib.Protocol != model.Trojan {
+	if ib.Protocol != model.VLESS {
 		return false
 	}
 	return streamSupportsFallbacks(ib.StreamSettings)

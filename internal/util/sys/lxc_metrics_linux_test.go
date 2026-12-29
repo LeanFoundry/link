@@ -22,7 +22,6 @@ func lxcFixture(t *testing.T) *LXCReader {
 	fixtures := map[string]string{
 		filepath.Join(r.ProcRoot, "self/mountinfo"): lxcMountFixture + "4 0 0:28 / " + r.CgroupRoot + " rw - cgroup2 cgroup rw\n",
 		filepath.Join(r.ProcRoot, "1/cgroup"):       "0::/init.scope\n",
-		filepath.Join(r.ProcRoot, "meminfo"):        "MemTotal: 2097152 kB\nMemAvailable: 1966080 kB\nSwapTotal: 524288 kB\nSwapFree: 505384 kB\n",
 		filepath.Join(r.ProcRoot, "cpuinfo"):        "processor : 0\ncpu cores : 16\n\nprocessor : 1\ncpu cores : 16\n",
 		filepath.Join(r.ProcRoot, "uptime"):         "52624.93 52624.93\n",
 		filepath.Join(r.CgroupRoot, "cpu.stat"):     "usage_usec 222772076\nuser_usec 101515374\n",
@@ -50,7 +49,7 @@ func TestLXCResourcesIgnoreHostTopologyAndInheritedMax(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("sample=%+v err=%v", got, err)
 	}
-	if got.CPUs != 2 || got.SwapTotal != 512<<20 || got.SwapUsed != 19357696 || got.Uptime != 52624 {
+	if got.CPUs != 2 || got.Uptime != 52624 {
 		t.Fatalf("wrong container resources: %+v", got)
 	}
 	if !slices.Equal(got.Unavailable, []string{"cpu"}) {
@@ -128,11 +127,6 @@ func TestLXCCounterClockAndCapacityChangesResetBaseline(t *testing.T) {
 
 func TestLXCInvalidMetricsNeverUseHostFallback(t *testing.T) {
 	for _, tc := range []struct{ path, content, metric string }{
-		{"meminfo", "SwapTotal: 1 kB\nSwapFree: 2 kB\n", "swap"},
-		{"meminfo", "SwapTotal: 18446744073709551615 kB\nSwapFree: 0 kB\n", "swap"},
-		{"meminfo", "SwapTotal: 1 MB\nSwapFree: 0 kB\n", "swap"},
-		{"meminfo", "SwapTotal: 1 kB\nSwapTotal: 1 kB\nSwapFree: 0 kB\n", "swap"},
-		{"meminfo", "SwapTotal: 1 kB\n", "swap"},
 		{"uptime", "NaN 0\n", "uptime"},
 		{"uptime", "+Inf 0\n", "uptime"},
 		{"uptime", "-1 0\n", "uptime"},
@@ -149,7 +143,7 @@ func TestLXCInvalidMetricsNeverUseHostFallback(t *testing.T) {
 				t.Fatalf("invalid sample=%+v err=%v", got, err)
 			}
 			for _, v := range got.Unavailable {
-				if v != "cpu" && v != "swap" && v != "uptime" {
+				if v != "cpu" && v != "uptime" {
 					t.Fatalf("unrelated metric changed: %s", v)
 				}
 			}
@@ -179,17 +173,8 @@ func TestLXCCPURejectsMalformedCgroupData(t *testing.T) {
 	}
 }
 
-func TestLXCZeroSwapIsValidAndRAMIsNotParsed(t *testing.T) {
-	r := lxcFixture(t)
-	fixtureWrite(t, filepath.Join(r.ProcRoot, "meminfo"), "MemTotal: not-a-number kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
-	got, err := r.Read(time.Unix(100, 0))
-	if err != nil || got.SwapTotal != 0 || got.SwapUsed != 0 || slices.Contains(got.Unavailable, "swap") {
-		t.Fatalf("disabled swap=%+v err=%v", got, err)
-	}
-}
-
 func TestLXCEachProcSourceRequiresItsOwnMount(t *testing.T) {
-	for _, tc := range []struct{ path, metric string }{{"meminfo", "swap"}, {"cpuinfo", "cpu"}, {"uptime", "uptime"}} {
+	for _, tc := range []struct{ path, metric string }{{"cpuinfo", "cpu"}, {"uptime", "uptime"}} {
 		t.Run(tc.path, func(t *testing.T) {
 			r := lxcFixture(t)
 			var lines []string
@@ -227,7 +212,7 @@ func TestUnreadableScopeNeverSelectsNativeHostMetrics(t *testing.T) {
 				fixtureWrite(t, filepath.Join(r.ProcRoot, "self/mountinfo"), "invalid")
 			}
 			got, err := r.Read(time.Unix(100, 0))
-			if err == nil || got == nil || got.Scope != "unknown" || !slices.Equal(got.Unavailable, []string{"cpu", "swap", "uptime"}) || !r.UseScopedHistory() {
+			if err == nil || got == nil || got.Scope != "unknown" || !slices.Equal(got.Unavailable, []string{"cpu", "uptime"}) || !r.UseScopedHistory() {
 				t.Fatalf("unknown=%+v err=%v", got, err)
 			}
 		})
@@ -255,7 +240,7 @@ func TestLXCCPURejectsUnverifiedCgroupRoot(t *testing.T) {
 			fixtureWrite(t, filepath.Join(r.ProcRoot, "self/mountinfo"), mounts)
 			fixtureWrite(t, filepath.Join(r.CgroupRoot, "cpu.stat"), "usage_usec 223772076\n")
 			got, err := r.Read(time.Unix(101, 0))
-			if err != nil || got == nil || !slices.Contains(got.Unavailable, "cpu") || got.CPU != 0 || got.SwapTotal != 512<<20 || got.Uptime != 52624 {
+			if err != nil || got == nil || !slices.Contains(got.Unavailable, "cpu") || got.CPU != 0 || got.Uptime != 52624 {
 				t.Fatalf("unverified cgroup leaked CPU or changed proc metrics: %+v err=%v", got, err)
 			}
 		})

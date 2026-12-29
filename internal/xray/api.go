@@ -19,24 +19,21 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
-	wgutil "github.com/mhsanaei/3x-ui/v3/internal/util/wireguard"
 
 	"github.com/xtls/xray-core/app/proxyman/command"
 	"github.com/xtls/xray-core/app/router"
 	routerService "github.com/xtls/xray-core/app/router/command"
 	statsService "github.com/xtls/xray-core/app/stats/command"
 	xnet "github.com/xtls/xray-core/common/net"
-	"github.com/xtls/xray-core/common/platform"
+	"github.com/xtls/xray-core/common/platform/filesystem"
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/common/serial"
+
+	// Fills the transport table; without it building an mKCP stream panics.
+	_ "github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf"
-	hysteriaAccount "github.com/xtls/xray-core/proxy/hysteria/account"
-	"github.com/xtls/xray-core/proxy/masque"
-	"github.com/xtls/xray-core/proxy/shadowsocks"
-	"github.com/xtls/xray-core/proxy/shadowsocks_2022"
-	"github.com/xtls/xray-core/proxy/trojan"
+	hysteriaaccount "github.com/xtls/xray-core/proxy/hysteria/account"
 	"github.com/xtls/xray-core/proxy/vless"
-	"github.com/xtls/xray-core/proxy/vmess"
 	wireguard "github.com/xtls/xray-core/proxy/wireguard"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -46,9 +43,10 @@ import (
 
 // Compiled once at package load: GetTraffic runs on every traffic-stats tick,
 // so recompiling these per call is wasted work.
+// A user counter embeds the email verbatim, so it is matched by its fixed ends.
 var (
-	trafficRegex       = regexp.MustCompile(`(inbound|outbound)>>>([^>]+)>>>traffic>>>(downlink|uplink)`)
-	clientTrafficRegex = regexp.MustCompile(`user>>>([^>]+)>>>traffic>>>(downlink|uplink)`)
+	trafficRegex       = regexp.MustCompile(`^(inbound|outbound)>>>([^>]+)>>>traffic>>>(downlink|uplink)`)
+	clientTrafficRegex = regexp.MustCompile(`^user>>>(.+)>>>traffic>>>(downlink|uplink)$`)
 )
 
 // XrayAPI is a gRPC client for managing Xray core configuration, inbounds, outbounds, and statistics.
@@ -299,61 +297,6 @@ func buildReloadableRouting(routing []byte) (*router.Config, error) {
 	return routerConf.Build()
 }
 
-// BalancerInfo is the live state of one balancer inside the running core.
-type BalancerInfo struct {
-	Tag string `json:"tag"`
-	// Override is the outbound tag an admin forced via the API; empty when
-	// the strategy is in control.
-	Override string `json:"override"`
-	// Selected are the outbound tags the strategy currently prefers, best
-	// first (xray's "principle target" list).
-	Selected []string `json:"selected"`
-}
-
-// GetBalancerInfo queries the running core for a balancer's current override
-// and the targets its strategy would pick right now.
-func (x *XrayAPI) GetBalancerInfo(tag string) (*BalancerInfo, error) {
-	if x.RoutingServiceClient == nil {
-		return nil, common.NewError("xray RoutingServiceClient is not initialized")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	resp, err := (*x.RoutingServiceClient).GetBalancerInfo(ctx, &routerService.GetBalancerInfoRequest{Tag: tag})
-	if err != nil {
-		return nil, err
-	}
-
-	info := &BalancerInfo{Tag: tag}
-	if balancer := resp.GetBalancer(); balancer != nil {
-		if balancer.Override != nil {
-			info.Override = balancer.Override.Target
-		}
-		if balancer.PrincipleTarget != nil {
-			info.Selected = balancer.PrincipleTarget.Tag
-		}
-	}
-	return info, nil
-}
-
-// SetBalancerTarget forces a balancer to always pick the given outbound tag.
-// An empty target clears the override and hands control back to the strategy.
-func (x *XrayAPI) SetBalancerTarget(tag, target string) error {
-	if x.RoutingServiceClient == nil {
-		return common.NewError("xray RoutingServiceClient is not initialized")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	_, err := (*x.RoutingServiceClient).OverrideBalancerTarget(ctx, &routerService.OverrideBalancerTargetRequest{
-		BalancerTag: tag,
-		Target:      target,
-	})
-	return err
-}
-
 // RouteTestRequest describes a synthetic connection to ask the running core
 // which outbound its router would pick for it.
 type RouteTestRequest struct {
@@ -513,7 +456,7 @@ func childLuaScriptPath(script string) string {
 	if script == "" || filepath.IsAbs(script) {
 		return script
 	}
-	if _, err := platform.ResolveLuaFile(script); err == nil {
+	if _, err := filesystem.ResolveLuaFile(script); err == nil {
 		return script
 	}
 	binDir, err := filepath.Abs(config.GetBinFolderPath())
@@ -536,62 +479,6 @@ func ensureXrayAssetLocation() {
 	}
 }
 
-// collectStringSlice normalizes a JSON-decoded value into a slice of non-empty
-// strings, accepting both []string (typed maps) and []any (json.Unmarshal output).
-func collectStringSlice(value any) []string {
-	switch v := value.(type) {
-	case []string:
-		out := make([]string, 0, len(v))
-		for _, s := range v {
-			if s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, e := range v {
-			if s, ok := e.(string); ok && s != "" {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
-// legacyShadowsocksAccountType is the type URL serial.ToTypedMessage stamps on
-// a pre-2022 shadowsocks account, which identifies the one inbound whose user
-// list tolerates duplicate emails.
-const legacyShadowsocksAccountType = "xray.proxy.shadowsocks.Account"
-
-// shadowsocks2022Ciphers are the methods that select xray's shadowsocks-2022
-// inbound (sing's shadowaead_2022 list). They take a different account type
-// than the legacy AEAD ciphers, and the running inbound casts the account it
-// receives without checking, so a wrong guess takes the whole core down.
-var shadowsocks2022Ciphers = map[string]struct{}{
-	"2022-blake3-aes-128-gcm":       {},
-	"2022-blake3-aes-256-gcm":       {},
-	"2022-blake3-chacha20-poly1305": {},
-}
-
-// shadowsocksCipherName resolves the cipher a shadowsocks user's account must
-// be built for. Panel-built user maps carry it under "cipher"; client objects
-// taken verbatim from an inbound's settings carry the inbound's method under
-// "method" instead (HealShadowsocksClientMethods writes it onto every
-// legacy-cipher client).
-func shadowsocksCipherName(user map[string]any) (string, error) {
-	cipher, err := getOptionalUserString(user, "cipher")
-	if err != nil {
-		return "", err
-	}
-	if cipher != "" {
-		return cipher, nil
-	}
-	return getOptionalUserString(user, "method")
-}
-
 // reverseTag reads a vless reverse proxy tag from either shape a caller can
 // carry: the settings JSON object, or a typed client value marshalling alike.
 func reverseTag(value any) string {
@@ -611,51 +498,10 @@ func reverseTag(value any) string {
 	return parsed.Tag
 }
 
-// shadowsocksCipherType mirrors xray-core's infra/conf cipherFromString,
-// aliases and case-insensitivity included, so the account the panel builds for
-// a live user matches the one the core built for that inbound from its config.
-func shadowsocksCipherType(cipher string) shadowsocks.CipherType {
-	switch strings.ToLower(cipher) {
-	case "aes-128-gcm", "aead_aes_128_gcm":
-		return shadowsocks.CipherType_AES_128_GCM
-	case "aes-256-gcm", "aead_aes_256_gcm":
-		return shadowsocks.CipherType_AES_256_GCM
-	case "chacha20-poly1305", "aead_chacha20_poly1305", "chacha20-ietf-poly1305":
-		return shadowsocks.CipherType_CHACHA20_POLY1305
-	case "xchacha20-poly1305", "aead_xchacha20_poly1305", "xchacha20-ietf-poly1305":
-		return shadowsocks.CipherType_XCHACHA20_POLY1305
-	default:
-		return shadowsocks.CipherType_UNKNOWN
-	}
-}
-
-// isShadowsocks2022Cipher reports whether the method selects the
-// shadowsocks-2022 inbound rather than the legacy AEAD one.
-func isShadowsocks2022Cipher(cipher string) bool {
-	_, ok := shadowsocks2022Ciphers[strings.ToLower(cipher)]
-	return ok
-}
-
 // buildUserAccount constructs the typed xray account for a user of the given
-// protocol. It returns (nil, nil) for protocols that cannot be altered live so
-// callers skip the AlterInbound call. WireGuard keys must be converted to the
-// hex form xray's wireguard proxy expects (its ParseKey uses hex.DecodeString),
-// unlike the file-config path which accepts base64 and converts internally.
-// Shadowsocks is resolved strictly from the inbound's cipher: the legacy and
-// 2022 inbounds take different account types and cast whatever they receive
-// without checking, so an unrecognized cipher is an error rather than a guess
-// that would panic the core and kill every connection on the server.
+// protocol, and fails for one it cannot alter live.
 func buildUserAccount(protocolName string, user map[string]any) (*serial.TypedMessage, error) {
 	switch protocolName {
-	case "vmess":
-		userID, err := getRequiredUserString(user, "id")
-		if err != nil {
-			return nil, err
-		}
-
-		return serial.ToTypedMessage(&vmess.Account{
-			Id: userID,
-		}), nil
 	case "vless":
 		userID, err := getRequiredUserString(user, "id")
 		if err != nil {
@@ -697,112 +543,24 @@ func buildUserAccount(protocolName string, user map[string]any) (*serial.TypedMe
 			}
 		}
 		return serial.ToTypedMessage(vlessAccount), nil
-	case "trojan":
-		password, err := getRequiredUserString(user, "password")
-		if err != nil {
-			return nil, err
-		}
-
-		return serial.ToTypedMessage(&trojan.Account{
-			Password: password,
-		}), nil
-	case "shadowsocks":
-		cipher, err := shadowsocksCipherName(user)
-		if err != nil {
-			return nil, err
-		}
-
-		password, err := getRequiredUserString(user, "password")
-		if err != nil {
-			return nil, err
-		}
-
-		if isShadowsocks2022Cipher(cipher) {
-			return serial.ToTypedMessage(&shadowsocks_2022.Account{
-				Key: password,
-			}), nil
-		}
-
-		ssCipherType := shadowsocksCipherType(cipher)
-		if ssCipherType == shadowsocks.CipherType_UNKNOWN {
-			return nil, common.NewErrorf("shadowsocks: unknown cipher %q, cannot build an account for the running inbound", cipher)
-		}
-		return serial.ToTypedMessage(&shadowsocks.Account{
-			Password:   password,
-			CipherType: ssCipherType,
-		}), nil
 	case "hysteria":
-		auth, err := getRequiredUserString(user, "auth")
+		auth, err := getOptionalUserString(user, "id")
 		if err != nil {
 			return nil, err
 		}
-
-		return serial.ToTypedMessage(&hysteriaAccount.Account{
-			Auth: auth,
-		}), nil
-	case "masque":
-		pass, err := masqueUserPassword(user)
-		if err != nil {
-			return nil, err
+		if auth == "" {
+			if auth, err = getRequiredUserString(user, "auth"); err != nil {
+				return nil, err
+			}
 		}
-
-		return serial.ToTypedMessage(&masque.Account{
-			Password: pass,
-		}), nil
-	case "wireguard":
-		pubB64, err := getRequiredUserString(user, "publicKey")
-		if err != nil {
-			return nil, err
-		}
-		pubHex, err := wgutil.KeyToHex(pubB64)
-		if err != nil {
-			return nil, fmt.Errorf("wireguard publicKey: %w", err)
-		}
-
-		pskB64, err := getOptionalUserString(user, "preSharedKey")
-		if err != nil {
-			return nil, err
-		}
-		pskHex, err := wgutil.KeyToHex(pskB64)
-		if err != nil {
-			return nil, fmt.Errorf("wireguard preSharedKey: %w", err)
-		}
-
-		allowed := collectStringSlice(user["allowedIPs"])
-		if len(allowed) == 0 {
-			return nil, common.NewError("wireguard: allowedIPs required")
-		}
-
-		keepAlive, err := getOptionalUserString(user, "keepAlive")
-		if err != nil {
-			return nil, err
-		}
-
-		return serial.ToTypedMessage(&wireguard.PeerConfig{
-			PublicKey:    pubHex,
-			PreSharedKey: pskHex,
-			AllowedIps:   allowed,
-			KeepAlive:    keepAlive,
-		}), nil
+		return serial.ToTypedMessage(&hysteriaaccount.Account{Auth: auth}), nil
 	default:
-		return nil, nil
+		return nil, common.NewErrorf("cannot add a live user to a %q inbound", protocolName)
 	}
-}
-
-// masqueUserPassword reads a MASQUE user's password: panel callers send the client's
-// "password", the hot diff sends the user as emitted for the core, keyed "pass".
-func masqueUserPassword(user map[string]any) (string, error) {
-	if pass, err := getOptionalUserString(user, "pass"); err != nil || pass != "" {
-		return pass, err
-	}
-	return getRequiredUserString(user, "password")
 }
 
 // AddUser adds a user to an inbound in the Xray core using the specified
-// protocol and user data. On a legacy shadowsocks inbound the add first drops
-// any existing holder of the email: that is the one inbound whose validator
-// does not reject a duplicate email, and a later removal would then drop just
-// one of the two registrations, leaving a disabled client able to connect.
+// protocol and user data.
 func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]any) error {
 	userEmail, err := getRequiredUserString(user, "email")
 	if err != nil {
@@ -813,17 +571,15 @@ func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]an
 	if err != nil {
 		return err
 	}
-	if account == nil {
-		return nil
-	}
-
 	if x.HandlerServiceClient == nil {
 		return common.NewError("xray HandlerServiceClient is not initialized")
 	}
 	client := *x.HandlerServiceClient
-
-	if account.Type == legacyShadowsocksAccountType {
-		_ = x.RemoveUser(inboundTag, userEmail)
+	if wanted, ok := accountOf(account).(*hysteriaaccount.Account); ok {
+		done, err := x.prepareHysteriaUser(client, inboundTag, userEmail, wanted.Auth)
+		if done || err != nil {
+			return err
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), handlerRPCTimeout)
@@ -838,6 +594,35 @@ func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]an
 		}),
 	})
 	return err
+}
+
+func accountOf(message *serial.TypedMessage) any {
+	account, err := message.GetInstance()
+	if err != nil {
+		return nil
+	}
+	return account
+}
+
+// prepareHysteriaUser reports whether the core already holds this user, and removes one with
+// another key. Adding over a user would leave their open session beyond the reach of RemoveUser.
+func (x *XrayAPI) prepareHysteriaUser(client command.HandlerServiceClient, inboundTag, email, auth string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), handlerRPCTimeout)
+	defer cancel()
+	held, err := client.GetInboundUsers(ctx, &command.GetInboundUserRequest{Tag: inboundTag})
+	if err != nil {
+		return false, err
+	}
+	for _, user := range held.Users {
+		if user.Email != email {
+			continue
+		}
+		if account, ok := accountOf(user.Account).(*hysteriaaccount.Account); ok && account.Auth == auth {
+			return true, nil
+		}
+		return false, x.RemoveUser(inboundTag, email)
+	}
+	return false, nil
 }
 
 // RemoveUser removes a user from an inbound in the Xray core by email.
@@ -866,11 +651,7 @@ func (x *XrayAPI) RemoveUser(inboundTag, email string) error {
 
 // GetTraffic queries traffic statistics from the Xray core and reports what
 // accrued since the previous call; the counters themselves are never reset.
-// The first call of a process only records baselines, since it may be reading
-// counters that already hold traffic the panel cannot attribute. After that a
-// name the panel has not seen — xray creates a counter on a user's first use —
-// and a counter that moved backwards because the core restarted both count
-// from zero, so no client's traffic is dropped for a whole polling interval.
+// A name not seen before and a counter that moved backwards both count from zero.
 func (x *XrayAPI) GetTraffic() ([]*Traffic, []*ClientTraffic, error) {
 	if x.grpcClient == nil {
 		return nil, nil, common.NewError("xray api is not initialized")
@@ -892,14 +673,9 @@ func (x *XrayAPI) GetTraffic() ([]*Traffic, []*ClientTraffic, error) {
 	tagTrafficMap := make(map[string]*Traffic)
 	emailTrafficMap := make(map[string]*ClientTraffic)
 
-	baselinePass := len(x.StatsLastValues) == 0
-
 	for _, stat := range resp.GetStat() {
 		lastValue, ok := x.StatsLastValues[stat.Name]
 		x.StatsLastValues[stat.Name] = stat.Value
-		if baselinePass {
-			continue
-		}
 		if !ok || stat.Value < lastValue {
 			lastValue = 0
 		}

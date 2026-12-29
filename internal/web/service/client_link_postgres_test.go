@@ -9,12 +9,12 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
-// PostgreSQL before 16 rejects a FROM subquery without an alias, so the TUIC
-// duplicate-UUID guard must not break client sync for every protocol there.
+// PostgreSQL before 16 rejects a FROM subquery without an alias, so client sync
+// must not use one.
 func TestSyncInboundClientsOnPostgres(t *testing.T) {
 	db := durablePostgresDB(t)
 	suffix := time.Now().UnixNano()
-	inbound := durableTestInbound(nil, fmt.Sprintf("pg-sync-%d", suffix), 20000+int(suffix%20000))
+	inbound := durableTestInbound(fmt.Sprintf("pg-sync-%d", suffix), 20000+int(suffix%20000))
 	if err := db.Create(inbound).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
 	}

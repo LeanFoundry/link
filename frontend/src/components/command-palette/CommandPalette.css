@@ -333,61 +333,6 @@ html[data-theme='ultra-dark'] .command-palette-modal {
   flex-shrink: 0;
 }
 
-.command-palette-action-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-  font-size: 15px;
-  transition: all 0.15s ease;
-}
-
-.command-palette-modal.light .command-palette-action-btn {
-  color: rgba(0, 0, 0, 0.4);
-}
-
-.command-palette-modal.light .command-palette-action-btn:hover {
-  color: #0958d9;
-  background: rgba(0, 0, 0, 0.06);
-}
-
-.command-palette-modal.dark .command-palette-action-btn {
-  color: rgba(255, 255, 255, 0.45);
-}
-
-.command-palette-modal.dark .command-palette-action-btn:hover {
-  color: #4096ff;
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.command-palette-modal.ultra .command-palette-action-btn {
-  color: rgba(255, 255, 255, 0.5);
-}
-
-.command-palette-modal.ultra .command-palette-action-btn:hover {
-  color: #69b1ff;
-  background: rgba(255, 255, 255, 0.15);
-}
-
-.command-palette-item.active .command-palette-action-btn {
-  color: inherit;
-  opacity: 0.8;
-}
-
-.command-palette-item.active .command-palette-action-btn:hover {
-  opacity: 1;
-}
-
-.command-palette-tooltip {
-  z-index: 2500 !important;
-}
-
 .command-palette-empty {
   padding: 36px 16px;
   text-align: center;

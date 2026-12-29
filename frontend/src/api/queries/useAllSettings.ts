@@ -4,11 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { HttpUtil, Msg } from '@/utils';
 import { parseMsg } from '@/utils/zodValidate';
 import { AllSetting } from '@/models/setting';
-import {
-  AllSettingResponseSchema,
-  AllSettingSchema,
-  type AllSettingInput,
-} from '@/schemas/setting';
+import { AllSettingSchema, type AllSettingInput } from '@/schemas/setting';
 import { keys } from '@/api/queryKeys';
 import { useServerDraft } from '@/hooks/useServerDraft';
 
@@ -21,7 +17,7 @@ type SettingSaveResult = {
 async function fetchAllSetting(): Promise<AllSettingInput | null> {
   const msg = await HttpUtil.post('/panel/api/setting/all', undefined, { silent: true });
   if (!msg?.success) throw new Error(msg?.msg || 'Failed to fetch settings');
-  const validated = parseMsg(msg, AllSettingResponseSchema, 'setting/all');
+  const validated = parseMsg(msg, AllSettingSchema, 'setting/all');
   return validated.obj;
 }
 
@@ -85,13 +81,14 @@ export function useAllSettings() {
     const saved = new AllSetting(allSetting);
     return (await saveMut.mutateAsync({ payload: { ...saved }, saved })).msg;
   }, [allSetting, saveMut]);
+  // Saves the patch over the stored settings, so unsaved edits stay in the draft.
   const savePayload = useCallback(
-    async (payload: SettingSavePayload) => {
-      const saved = new AllSetting(allSetting);
-      Object.assign(saved, payload);
-      return (await saveMut.mutateAsync({ payload, saved })).msg;
+    async (patch: SettingSavePayload) => {
+      const saved = new AllSetting(server);
+      Object.assign(saved, patch);
+      return (await saveMut.mutateAsync({ payload: { ...saved, ...patch }, saved })).msg;
     },
-    [allSetting, saveMut],
+    [server, saveMut],
   );
   const saveDisabled = !isDirty;
 

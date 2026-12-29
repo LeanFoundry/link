@@ -68,6 +68,13 @@ describe('inbound transport forms', () => {
     expect(fieldLabels()).toMatchSnapshot();
   });
 
+  // Save drops packet-up fields in stream-up, so the form must not offer them there.
+  it('XhttpForm offers no buffered-upload limit in stream-up mode', () => {
+    renderInForm(<XhttpForm />, { streamSettings: { xhttpSettings: { mode: 'stream-up' } } });
+    expect(fieldLabels()).toContain('Stream-Up Server');
+    expect(fieldLabels()).not.toContain('Max Buffered Upload');
+  });
+
   it('SockoptForm field structure is stable (server-side fields only)', () => {
     /* The inbound sockopt form shows only server/listening-side fields;
        outbound-only fields (dialerProxy, domainStrategy, interface,
@@ -84,7 +91,6 @@ describe('inbound security forms', () => {
     renderInForm(
       <TlsForm
         saving={false}
-        setCertFromPanel={noop}
         clearCertFiles={noop}
         pinFromCert={noop}
         pinFromRemote={noop}

@@ -45,7 +45,6 @@ describe('client summary always reflects the server, never a client_stats recomp
     filtered: 3,
     page: 1,
     pageSize: 25,
-    groups: [],
     summary: serverSummary,
   };
 
@@ -56,7 +55,7 @@ describe('client summary always reflects the server, never a client_stats recomp
       return new Msg(true, '', null);
     });
     vi.spyOn(HttpUtil, 'post').mockImplementation(async (url: string) => {
-      if (url.includes('/setting/defaultSettings')) return new Msg(true, '', { pageSize: 25 });
+      if (url.includes('/setting/defaultSettings')) return new Msg(true, '', {});
       if (url.includes('/clients/onlines')) return new Msg(true, '', []);
       return new Msg(true, '', null);
     });
@@ -72,7 +71,6 @@ describe('client summary always reflects the server, never a client_stats recomp
   async function loadedHook() {
     mockPanel();
     const { result } = renderHook(() => useClients(), { wrapper: wrapperFor() });
-    await waitFor(() => expect(result.current.settingsReady).toBe(true));
     act(() => {
       result.current.setQuery({ page: 1, pageSize: 25, sort: 'createdAt', order: 'ascend' });
     });
@@ -116,7 +114,7 @@ describe('client summary always reflects the server, never a client_stats recomp
     expect(result.current.summary).toEqual(serverSummary);
   });
 
-  it('combines independently sampled TUIC and Xray speeds and replaces each source snapshot', async () => {
+  it('replaces the client speed snapshot on every traffic event', async () => {
     const result = await loadedHook();
 
     act(() => {
@@ -128,55 +126,32 @@ describe('client summary always reflects the server, never a client_stats recomp
 
     act(() => {
       result.current.applyTrafficEvent({
-        clientTrafficSource: 'tuic',
-        clientTrafficIntervalMs: 10_000,
-        clientTraffics: [
-          { email: 'shared@example.test', up: 300, down: 100 },
-          { email: 'shared@example.test', up: 100, down: 100 },
-        ],
-      });
-    });
-    expect(result.current.clientSpeed['shared@example.test']).toEqual({ up: 60, down: 50 });
-
-    act(() => {
-      result.current.applyTrafficEvent({
         clientTraffics: [{ email: 'shared@example.test', up: 50, down: 25 }],
       });
     });
-    expect(result.current.clientSpeed['shared@example.test']).toEqual({ up: 50, down: 25 });
+    expect(result.current.clientSpeed['shared@example.test']).toEqual({ up: 10, down: 5 });
 
     act(() => {
-      result.current.applyTrafficEvent({
-        clientTrafficSource: 'tuic',
-        clientTrafficIntervalMs: 10_000,
-        clientTraffics: [],
-      });
+      result.current.applyTrafficEvent({ clientTraffics: [] });
     });
-    expect(result.current.clientSpeed['shared@example.test']).toEqual({ up: 10, down: 5 });
+    expect(result.current.clientSpeed).toEqual({});
   });
 
-  it('expires stale per-source speeds without clearing the other source', async () => {
+  it('expires a stale client speed snapshot', async () => {
     const result = await loadedHook();
     vi.useFakeTimers();
     try {
       act(() => {
         result.current.applyTrafficEvent({
-          clientTrafficSource: 'xray',
-          clientTrafficIntervalMs: 1_000,
           clientTraffics: [{ email: 'shared@example.test', up: 100, down: 200 }],
         });
-        result.current.applyTrafficEvent({
-          clientTrafficSource: 'tuic',
-          clientTrafficIntervalMs: 2_000,
-          clientTraffics: [{ email: 'shared@example.test', up: 300, down: 400 }],
-        });
       });
-      expect(result.current.clientSpeed['shared@example.test']).toEqual({ up: 250, down: 400 });
+      expect(result.current.clientSpeed['shared@example.test']).toEqual({ up: 20, down: 40 });
 
-      act(() => vi.advanceTimersByTime(2_000));
-      expect(result.current.clientSpeed['shared@example.test']).toEqual({ up: 150, down: 200 });
+      act(() => vi.advanceTimersByTime(9_999));
+      expect(result.current.clientSpeed['shared@example.test']).toEqual({ up: 20, down: 40 });
 
-      act(() => vi.advanceTimersByTime(2_000));
+      act(() => vi.advanceTimersByTime(1));
       expect(result.current.clientSpeed).toEqual({});
     } finally {
       vi.useRealTimers();

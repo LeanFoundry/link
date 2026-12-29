@@ -46,7 +46,7 @@ describe('NetworkSettingsSchema method alias', () => {
 });
 
 // xray-core 26.10.17 (#7182) renamed the XDRIVE service, reading "Google Drive" only as an alias.
-// XDRIVE's and MASQUE's xmux are client keys a JSON subscription hands on from the inbound.
+// XDRIVE's xmux is a client key a JSON subscription hands on from the inbound.
 describe('NetworkSettingsSchema xray-core 26.10.21 keys', () => {
   it('folds the "Google Drive" service into google-drive', () => {
     const parsed = NetworkSettingsSchema.parse({
@@ -56,17 +56,12 @@ describe('NetworkSettingsSchema xray-core 26.10.21 keys', () => {
     expect(parsed.xdriveSettings.service).toBe('google-drive');
   });
 
-  it('keeps the XDRIVE and MASQUE xmux', () => {
+  it('keeps the XDRIVE xmux', () => {
     const xmux = { maxConnections: 2, hMaxReusableSecs: '1800-3000' };
     const xdrive = NetworkSettingsSchema.parse({
       network: 'xdrive',
       xdriveSettings: { service: 'local', remoteFolder: '/srv/drive', xmux },
     }) as { xdriveSettings: { xmux?: unknown } };
-    const masque = NetworkSettingsSchema.parse({
-      network: 'masque',
-      masqueSettings: { host: 'masque.example.com', xmux },
-    }) as { masqueSettings: { xmux?: unknown } };
     expect(xdrive.xdriveSettings.xmux).toEqual(xmux);
-    expect(masque.masqueSettings.xmux).toEqual(xmux);
   });
 });

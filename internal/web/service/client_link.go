@@ -1,11 +1,8 @@
 package service
 
 import (
-	"fmt"
 	"reflect"
 	"strings"
-
-	"github.com/google/uuid"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
@@ -27,41 +24,9 @@ func applyClientRecordMerge(row *model.ClientRecord, incoming *model.ClientRecor
 	if incoming.UUID != "" {
 		row.UUID = incoming.UUID
 	}
-	if incoming.Password != "" {
-		row.Password = incoming.Password
-	}
-	if incoming.Auth != "" {
-		row.Auth = incoming.Auth
-	}
-	if incoming.Secret != "" {
-		row.Secret = incoming.Secret
-	}
-	if incoming.AdTag != "" {
-		row.AdTag = incoming.AdTag
-	}
 	row.Flow = incoming.Flow
-	if incoming.Security != "" {
-		row.Security = incoming.Security
-	}
-	// nil preserves the stored binding, empty clears it via Update's write.
-	if ids := model.NormalizeClientHostRuleIds(incoming.ClientHostRuleIds); ids != nil {
-		row.ClientHostRuleIds = ids
-	}
 	if incoming.Reverse != "" {
 		row.Reverse = incoming.Reverse
-	}
-	if incoming.PrivateKey != "" {
-		row.PrivateKey = incoming.PrivateKey
-	}
-	if incoming.PublicKey != "" {
-		row.PublicKey = incoming.PublicKey
-	}
-	if incoming.AllowedIPs != "" {
-		row.AllowedIPs = incoming.AllowedIPs
-	}
-	row.PreSharedKey = incoming.PreSharedKey
-	if incoming.KeepAlive != "" {
-		row.KeepAlive = incoming.KeepAlive
 	}
 	row.SubID = incoming.SubID
 	row.LimitIP = incoming.LimitIP
@@ -69,16 +34,12 @@ func applyClientRecordMerge(row *model.ClientRecord, incoming *model.ClientRecor
 	row.ExpiryTime = incoming.ExpiryTime
 	row.Enable = incoming.Enable
 	row.TgID = incoming.TgID
-	if incoming.Group != "" {
-		row.Group = incoming.Group
-	}
 	row.Comment = incoming.Comment
 	row.Reset = incoming.Reset
 	row.ResetDay = incoming.ResetDay
 	row.ResetWeekday = incoming.ResetWeekday
 	row.ResetMax = incoming.ResetMax
-	// Guarded like Group and AdTag: a node snapshot rebuilt from settings that
-	// predate the cycle would otherwise silently erase it.
+	// A node snapshot from before traffic cycles existed must not erase the cycle.
 	if incoming.TrafficReset != "" {
 		row.TrafficReset = incoming.TrafficReset
 	}
@@ -112,11 +73,7 @@ func (s *ClientService) syncInboundClients(tx *gorm.DB, inboundId int, clients [
 		tx = database.GetDB()
 	}
 
-	var inbound model.Inbound
-	if err := tx.Select("protocol").Where("id = ?", inboundId).Take(&inbound).Error; err != nil {
-		return err
-	}
-	if err := s.validateProtocolClients(tx, inbound.Protocol, inboundId, clients, detachEmails, prune); err != nil {
+	if err := tx.Select("id").Where("id = ?", inboundId).Take(&model.Inbound{}).Error; err != nil {
 		return err
 	}
 
@@ -148,19 +105,6 @@ func (s *ClientService) syncInboundClients(tx *gorm.DB, inboundId int, clients [
 		}
 	}
 
-	isTunnel := inbound.Protocol == model.WireGuard || inbound.Protocol == model.AmneziaWG
-	var onLowerTunnel map[int]struct{}
-	if isTunnel && len(existing) > 0 {
-		ids := make([]int, 0, len(existing))
-		for _, row := range existing {
-			ids = append(ids, row.Id)
-		}
-		var err error
-		if onLowerTunnel, err = clientsOnLowerTunnel(tx, inboundId, ids); err != nil {
-			return err
-		}
-	}
-
 	idByEmail := make(map[string]int, len(emails))
 	pending := make(map[string]*model.ClientRecord, len(emails))
 	toCreate := make([]*model.ClientRecord, 0, len(emails))
@@ -174,7 +118,6 @@ func (s *ClientService) syncInboundClients(tx *gorm.DB, inboundId int, clients [
 		// ToRecord copies the raw email; store the trimmed key this function
 		// looks up by, or a padded email is inserted and never found again.
 		incoming.Email = email
-		incoming.ClientHostRuleIds = model.NormalizeClientHostRuleIds(incoming.ClientHostRuleIds)
 		row, ok := existing[email]
 		if !ok {
 			if _, dup := pending[email]; !dup {
@@ -186,15 +129,12 @@ func (s *ClientService) syncInboundClients(tx *gorm.DB, inboundId int, clients [
 
 		before := *row
 		applyClientRecordMerge(row, incoming)
-		_, outranked := onLowerTunnel[row.Id]
-		keepLinkOwnedFields(row, &before, isTunnel && !outranked)
+		row.Flow = before.Flow
 		preservedUpdatedAt := max(incoming.UpdatedAt, row.UpdatedAt)
 		row.UpdatedAt = preservedUpdatedAt
 
 		idByEmail[email] = row.Id
 
-		// DeepEqual: ClientRecord now carries a slice (ClientHostRuleIds)
-		// and is no longer ==-comparable.
 		if reflect.DeepEqual(*row, before) {
 			continue
 		}
@@ -258,42 +198,7 @@ func (s *ClientService) syncInboundClients(tx *gorm.DB, inboundId int, clients [
 	if err != nil {
 		return err
 	}
-	if err := settleRecordFlows(tx, relinked); err != nil {
-		return err
-	}
-
-	affected := map[int]struct{}{inboundId: {}}
-	for _, ids := range chunkInts(wantedIds, sqlInChunk) {
-		var inboundIDs []int
-		if err := tx.Model(&model.ClientInbound{}).Distinct("inbound_id").Where("client_id IN ?", ids).Pluck("inbound_id", &inboundIDs).Error; err != nil {
-			return err
-		}
-		for _, id := range inboundIDs {
-			affected[id] = struct{}{}
-		}
-	}
-	affectedIDs := make([]int, 0, len(affected))
-	for id := range affected {
-		affectedIDs = append(affectedIDs, id)
-	}
-	for _, ids := range chunkInts(affectedIDs, sqlInChunk) {
-		var duplicates int64
-		err := tx.Raw(`SELECT COUNT(*) FROM (
-            SELECT ci.inbound_id, LOWER(c.uuid) FROM clients c
-            JOIN client_inbounds ci ON ci.client_id = c.id
-            JOIN inbounds i ON i.id = ci.inbound_id
-            WHERE i.protocol = ? AND c.uuid <> '' AND ci.inbound_id IN ?
-            GROUP BY ci.inbound_id, LOWER(c.uuid) HAVING COUNT(*) > 1
-        ) AS duplicate_uuids`, model.TUIC, ids).Scan(&duplicates).Error
-		if err != nil {
-			return err
-		}
-		if duplicates > 0 {
-			return fmt.Errorf("TUIC: duplicate client UUID within inbound")
-		}
-	}
-
-	return nil
+	return settleRecordFlows(tx, relinked)
 }
 
 // reconcileInboundLinks writes only the client_inbounds rows that differ and returns
@@ -392,40 +297,6 @@ func (s *ClientService) reconcileInboundLinks(tx *gorm.DB, inboundId int, wanted
 		relinked = append(relinked, link.ClientId)
 	}
 	return relinked, nil
-}
-
-// keepLinkOwnedFields undoes the merge of the record fields one inbound cannot decide
-// alone, or syncing a client's inbounds in turn rewrites the record back and forth.
-func keepLinkOwnedFields(row, before *model.ClientRecord, ownsTunnelPeer bool) {
-	row.Flow = before.Flow
-	if ownsTunnelPeer {
-		return
-	}
-	row.PrivateKey = before.PrivateKey
-	row.PublicKey = before.PublicKey
-	row.AllowedIPs = before.AllowedIPs
-	row.PreSharedKey = before.PreSharedKey
-	row.KeepAlive = before.KeepAlive
-}
-
-// clientsOnLowerTunnel returns the clients also attached to a WireGuard/AmneziaWG
-// inbound with a lower id than inboundId: that tunnel owns their record's peer fields.
-func clientsOnLowerTunnel(tx *gorm.DB, inboundId int, clientIds []int) (map[int]struct{}, error) {
-	out := make(map[int]struct{})
-	for _, batch := range chunkInts(clientIds, sqlInChunk) {
-		var ids []int
-		if err := tx.Table("client_inbounds").
-			Joins("JOIN inbounds ON inbounds.id = client_inbounds.inbound_id").
-			Where("client_inbounds.client_id IN ? AND client_inbounds.inbound_id < ? AND inbounds.protocol IN ?",
-				batch, inboundId, []model.Protocol{model.WireGuard, model.AmneziaWG}).
-			Distinct().Pluck("client_inbounds.client_id", &ids).Error; err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			out[id] = struct{}{}
-		}
-	}
-	return out, nil
 }
 
 // settleRecordFlows sets the record flow of each still-linked client to its
@@ -565,64 +436,4 @@ func (s *ClientService) ListForInboundBySubId(tx *gorm.DB, inboundId int, subId 
 		out = append(out, *c)
 	}
 	return out, nil
-}
-
-// validateProtocolClients runs inside the write every path linking clients to an inbound
-// shares, so a client the protocol's core config would refuse never reaches it.
-func (s *ClientService) validateProtocolClients(tx *gorm.DB, protocol model.Protocol, inboundID int, changed []model.Client, detached []string, prune bool) error {
-	switch protocol {
-	case model.TUIC:
-		return s.validateTuicIdentities(tx, inboundID, changed, detached, prune)
-	case model.MASQUE:
-		return validateMasqueEmails(changed)
-	}
-	return nil
-}
-
-// MASQUE sends the email as the Basic-auth user, so xray-core refuses the whole inbound,
-// and with it the Xray start, over one email holding ":".
-func validateMasqueEmails(clients []model.Client) error {
-	for _, client := range clients {
-		if strings.Contains(client.Email, ":") {
-			return fmt.Errorf("MASQUE: client email %q cannot contain \":\"", client.Email)
-		}
-	}
-	return nil
-}
-
-func (s *ClientService) validateTuicIdentities(tx *gorm.DB, inboundID int, changed []model.Client, detached []string, prune bool) error {
-	candidates := append([]model.Client(nil), changed...)
-	if !prune {
-		current, err := s.ListForInbound(tx, inboundID)
-		if err != nil {
-			return err
-		}
-		excluded := make(map[string]bool)
-		for _, client := range changed {
-			excluded[client.Email] = true
-		}
-		for _, email := range detached {
-			excluded[email] = true
-		}
-		for _, client := range current {
-			if !excluded[client.Email] {
-				candidates = append(candidates, client)
-			}
-		}
-	}
-	seen := make(map[uuid.UUID]string)
-	for _, client := range candidates {
-		if client.ID == "" {
-			continue
-		}
-		id, err := uuid.Parse(client.ID)
-		if err != nil {
-			return fmt.Errorf("TUIC: invalid client UUID")
-		}
-		if email, exists := seen[id]; exists && email != client.Email {
-			return fmt.Errorf("TUIC: duplicate client UUID within inbound")
-		}
-		seen[id] = client.Email
-	}
-	return nil
 }

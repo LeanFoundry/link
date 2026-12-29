@@ -64,10 +64,6 @@ const METRICS: MetricDef[] = [
     valueMax: 100,
     unit: '%',
     stroke: '#7c4dff',
-    key2: 'swap',
-    stroke2: '#ffa940',
-    name1: 'pages.index.memory',
-    name2: 'pages.index.swap',
   },
   {
     key: 'netUp',
@@ -293,36 +289,27 @@ export default function SystemHistoryModal({ open, status, onClose }: SystemHist
     [tsLookup],
   );
 
-  const fetchBucket = useCallback(async () => {
-    if (!activeMetric) return;
-    const next = await loadBucket(activeMetric, bucket);
-    setChart(next);
-  }, [activeMetric, bucket]);
-
   const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) setActiveKey('cpu');
   }
 
+  // One flag for the first load and the refreshes: a reply for a left tab or range is dropped.
   useEffect(() => {
     if (!open || !activeMetric) return;
     let cancelled = false;
-    void (async () => {
+    const load = async () => {
       const next = await loadBucket(activeMetric, bucket);
       if (!cancelled) setChart(next);
-    })();
+    };
+    void load();
+    const id = window.setInterval(load, bucket <= 30 ? 2000 : 10000);
     return () => {
       cancelled = true;
+      window.clearInterval(id);
     };
   }, [open, activeMetric, bucket]);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const ms = bucket <= 30 ? 2000 : 10000;
-    const id = window.setInterval(() => fetchBucket(), ms);
-    return () => window.clearInterval(id);
-  }, [open, bucket, fetchBucket]);
 
   return (
     <Modal

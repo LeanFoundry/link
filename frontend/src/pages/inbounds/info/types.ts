@@ -1,6 +1,3 @@
-import type { SubSettings } from '../useInbounds';
-import type { HostRecord } from '@/schemas/api/host';
-
 export interface ClientStats {
   email: string;
   up: number;
@@ -13,14 +10,11 @@ export interface ClientStats {
 export interface ClientSetting {
   email?: string;
   id?: string;
-  security?: string;
-  password?: string;
   flow?: string;
   subId?: string;
   totalGB?: number;
   expiryTime?: number;
   comment?: string;
-  tgId?: string;
   enable?: boolean;
   limitIp?: number;
   created_at?: number;
@@ -36,7 +30,6 @@ export interface InboundInfo {
   isHttpupgrade: boolean;
   isXHTTP: boolean;
   isGrpc: boolean;
-  isSS2022: boolean;
   isVlessTlsFlow: boolean;
   host: string | null;
   path: string | null;
@@ -58,13 +51,7 @@ export interface DBInboundLike {
   protocol: string;
   remark: string;
   enable?: boolean;
-  isVMess?: boolean;
   isVLess?: boolean;
-  isTrojan?: boolean;
-  isSS?: boolean;
-  isMixed?: boolean;
-  isHTTP?: boolean;
-  isWireguard?: boolean;
   settings: unknown;
   streamSettings: unknown;
   sniffing: unknown;
@@ -79,9 +66,5 @@ export interface InboundInfoModalProps {
   expireDiff?: number;
   trafficDiff?: number;
   ipLimitEnable?: boolean;
-  tgBotEnable?: boolean;
-  nodeAddress?: string;
-  subSettings?: SubSettings;
-  hosts?: HostRecord[];
   lastOnlineMap?: Record<string, number>;
 }

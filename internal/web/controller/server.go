@@ -9,11 +9,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/netsafe"
-	"github.com/mhsanaei/3x-ui/v3/internal/web/entity"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/global"
+	"github.com/mhsanaei/3x-ui/v3/internal/web/middleware"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service/panel"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/websocket"
@@ -27,10 +26,8 @@ var filenameRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-.]+$`)
 type ServerController struct {
 	BaseController
 
-	serverService      service.ServerService
-	settingService     service.SettingService
-	panelService       panel.PanelService
-	xrayMetricsService service.XrayMetricsService
+	serverService service.ServerService
+	panelService  panel.PanelService
 }
 
 // NewServerController creates a new ServerController, initializes routes, and starts background tasks.
@@ -47,49 +44,34 @@ func (a *ServerController) initRouter(g *gin.RouterGroup) {
 	g.GET("/status", a.status)
 	g.GET("/cpuHistory/:bucket", a.getCpuHistoryBucket)
 	g.GET("/history/:metric/:bucket", a.getMetricHistoryBucket)
-	g.GET("/xrayMetricsState", a.getXrayMetricsState)
-	g.GET("/xrayMetricsHistory/:metric/:bucket", a.getXrayMetricsHistoryBucket)
-	g.GET("/xrayObservatory", a.getXrayObservatory)
-	g.GET("/xrayObservatoryHistory/:tag/:bucket", a.getXrayObservatoryHistoryBucket)
 	g.GET("/getXrayVersion", a.getXrayVersion)
-	g.GET("/getPanelUpdateInfo", a.getPanelUpdateInfo)
-	g.GET("/getUpdateStatus", a.getUpdateStatus)
 	g.GET("/getConfigJson", a.getConfigJson)
-	g.GET("/getDb", a.getDb)
-	g.GET("/getMigration", a.getMigration)
+	g.GET("/getDb", middleware.LongTransfer, a.getDb)
+	g.GET("/getMigration", middleware.LongTransfer, a.getMigration)
 	g.GET("/getNewUUID", a.getNewUUID)
-	g.GET("/getWebCertFiles", a.getWebCertFiles)
-	g.GET("/descendants", a.descendants)
 	g.GET("/getNewX25519Cert", a.getNewX25519Cert)
 	g.GET("/getNewmldsa65", a.getNewmldsa65)
 	g.GET("/getNewmlkem768", a.getNewmlkem768)
 	g.GET("/getNewVlessEnc", a.getNewVlessEnc)
-	g.GET("/clientIps", a.getClientIps)
 	g.GET("/fail2banStatus", a.getFail2banStatus)
 
 	g.POST("/stopXrayService", a.stopXrayService)
 	g.POST("/restartXrayService", a.restartXrayService)
-	g.POST("/installXray/:version", a.installXray)
-	g.POST("/updatePanel", a.updatePanel)
-	g.POST("/setUpdateChannel", a.setUpdateChannel)
-	g.POST("/updateGeofile", a.updateGeofile)
-	g.POST("/updateGeofile/:fileName", a.updateGeofile)
+	g.POST("/installXray/:version", middleware.LongTransfer, a.installXray)
+	g.POST("/updateGeofile", middleware.LongTransfer, a.updateGeofile)
+	g.POST("/updateGeofile/:fileName", middleware.LongTransfer, a.updateGeofile)
 	g.POST("/logs/:count", a.getLogs)
 	g.POST("/xraylogs/:count", a.getXrayLogs)
-	g.POST("/amneziawglogs/:count", a.getAmneziaWGLogs)
-	g.POST("/importDB", a.importDB)
+	g.POST("/importDB", middleware.LongTransfer, a.importDB)
 	g.POST("/getNewEchCert", a.getNewEchCert)
 	g.POST("/getCertHash", a.getCertHash)
 	g.POST("/getRemoteCertHash", a.getRemoteCertHash)
 	g.POST("/scanRealityTarget", a.scanRealityTarget)
 	g.POST("/scanRealityTargets", a.scanRealityTargets)
-	g.POST("/clientIps", a.setClientIps)
 }
 
-// startTask registers the @2s ticker that refreshes server status, samples
-// xray metrics, and pushes the new snapshot to all websocket subscribers.
-// State + sampling live in ServerService; the controller only orchestrates
-// the cross-service side effects (xrayMetrics sample + websocket broadcast).
+// startTask registers the @2s ticker that refreshes server status and pushes
+// the new snapshot to all websocket subscribers.
 func (a *ServerController) startTask() {
 	c := global.GetWebServer().GetCron()
 	_, _ = c.AddFunc("@every 2s", func() {
@@ -97,7 +79,6 @@ func (a *ServerController) startTask() {
 		if status == nil {
 			return
 		}
-		a.xrayMetricsService.Sample(time.Now())
 		websocket.BroadcastStatus(status)
 	})
 	_, _ = c.AddFunc("@every 1m", func() {
@@ -150,40 +131,6 @@ func (a *ServerController) getMetricHistoryBucket(c *gin.Context) {
 	jsonObj(c, a.serverService.AggregateSystemMetric(metric, bucket, 60), nil)
 }
 
-func (a *ServerController) getXrayMetricsState(c *gin.Context) {
-	jsonObj(c, a.xrayMetricsService.State(), nil)
-}
-
-func (a *ServerController) getXrayMetricsHistoryBucket(c *gin.Context) {
-	metric := c.Param("metric")
-	if !slices.Contains(service.XrayMetricKeys, metric) {
-		jsonMsg(c, "invalid metric", fmt.Errorf("unknown metric"))
-		return
-	}
-	bucket, ok := parseHistoryBucket(c)
-	if !ok {
-		return
-	}
-	jsonObj(c, a.xrayMetricsService.AggregateMetric(metric, bucket, 60), nil)
-}
-
-func (a *ServerController) getXrayObservatory(c *gin.Context) {
-	jsonObj(c, a.xrayMetricsService.ObservatorySnapshot(), nil)
-}
-
-func (a *ServerController) getXrayObservatoryHistoryBucket(c *gin.Context) {
-	tag := c.Param("tag")
-	if !a.xrayMetricsService.HasObservatoryTag(tag) {
-		jsonMsg(c, "invalid tag", fmt.Errorf("unknown observatory tag"))
-		return
-	}
-	bucket, ok := parseHistoryBucket(c)
-	if !ok {
-		return
-	}
-	jsonObj(c, a.xrayMetricsService.AggregateObservatory(tag, bucket, 60), nil)
-}
-
 func (a *ServerController) getXrayVersion(c *gin.Context) {
 	versions, err := a.serverService.GetXrayVersionsCached()
 	if err != nil {
@@ -193,65 +140,11 @@ func (a *ServerController) getXrayVersion(c *gin.Context) {
 	jsonObj(c, versions, nil)
 }
 
-// getPanelUpdateInfo retrieves the current and latest panel version.
-func (a *ServerController) getPanelUpdateInfo(c *gin.Context) {
-	info, err := a.panelService.GetUpdateInfo()
-	if err != nil {
-		logger.Debug("panel update check failed:", err)
-		c.JSON(http.StatusOK, entity.Msg{Success: false})
-		return
-	}
-	jsonObj(c, info, nil)
-}
-
 // installXray installs or updates Xray to the specified version.
 func (a *ServerController) installXray(c *gin.Context) {
 	version := c.Param("version")
 	err := a.serverService.UpdateXray(version)
 	jsonMsg(c, I18nWeb(c, "pages.index.xraySwitchVersionPopover"), err)
-}
-
-// updatePanel starts a panel self-update. With no "dev" form value it follows
-// this panel's own channel setting; an explicit "dev" (sent by the master node
-// updater) overrides it for this run. The response's runId identifies this
-// update for a later getUpdateStatus poll.
-func (a *ServerController) updatePanel(c *gin.Context) {
-	devParam := c.PostForm("dev")
-	var runID int64
-	var err error
-	if devParam == "" {
-		runID, err = a.panelService.StartUpdate()
-	} else {
-		dev, perr := strconv.ParseBool(devParam)
-		if perr != nil {
-			jsonMsg(c, "invalid data", perr)
-			return
-		}
-		runID, err = a.panelService.StartUpdateChannel(dev)
-	}
-	var obj any
-	if err == nil {
-		obj = gin.H{"runId": strconv.FormatInt(runID, 10)}
-	}
-	jsonMsgObj(c, I18nWeb(c, "pages.index.panelUpdateStartedPopover"), obj, err)
-}
-
-// getUpdateStatus reports the outcome of the most recently launched panel
-// self-update (see updatePanel). Compare the returned runId against the one
-// updatePanel returned to tell this run's result apart from a stale one.
-func (a *ServerController) getUpdateStatus(c *gin.Context) {
-	jsonObj(c, a.panelService.GetUpdateStatus(), nil)
-}
-
-// setUpdateChannel toggles whether self-update tracks the rolling dev release.
-func (a *ServerController) setUpdateChannel(c *gin.Context) {
-	dev, err := strconv.ParseBool(c.PostForm("dev"))
-	if err != nil {
-		jsonMsg(c, "invalid data", err)
-		return
-	}
-	err = a.settingService.SetDevChannelEnable(dev)
-	jsonMsg(c, I18nWeb(c, "pages.index.updateChannelChanged"), err)
 }
 
 // updateGeofile updates the specified geo file for Xray.
@@ -323,13 +216,6 @@ func (a *ServerController) getXrayLogs(c *gin.Context) {
 	jsonObj(c, logs, nil)
 }
 
-// getAmneziaWGLogs retrieves the live AmneziaWG peer activity and the panel's
-// own AmneziaWG event lines, optionally narrowed by a free-text filter.
-func (a *ServerController) getAmneziaWGLogs(c *gin.Context) {
-	logs := a.serverService.GetAmneziaWGLogs(c.Param("count"), c.PostForm("filter"))
-	jsonObj(c, logs, nil)
-}
-
 // getConfigJson retrieves the Xray configuration as JSON.
 func (a *ServerController) getConfigJson(c *gin.Context) {
 	configJson, err := a.serverService.GetConfigJson()
@@ -385,8 +271,8 @@ func (a *ServerController) importDB(c *gin.Context) {
 		return
 	}
 	defer file.Close()
-	// Absent field keeps this machine's own listen addresses, certificates and
-	// node identity: the safe default for the common case of moving a config to
+	// Absent field keeps this machine's own listen addresses and certificates:
+	// the safe default for the common case of moving a config to
 	// a new host. Send keepHostSettings=false to clone a machine wholesale.
 	keepHostSettings := c.Request.FormValue("keepHostSettings") != "false"
 	if err := a.serverService.ImportDB(file, keepHostSettings); err != nil {
@@ -397,32 +283,6 @@ func (a *ServerController) importDB(c *gin.Context) {
 	// browser's restartPanel follow-up can 401 once the imported users land (#6446).
 	_ = a.panelService.RestartPanel(3 * time.Second)
 	jsonObj(c, I18nWeb(c, "pages.index.importDatabaseSuccess"), nil)
-}
-
-// descendants publishes read-only summaries of the nodes this panel manages so
-// a parent panel can surface them as transitive sub-nodes in a chained
-// topology. Called by the parent via the node's API token (#4983).
-func (a *ServerController) descendants(c *gin.Context) {
-	data, err := (&service.NodeService{}).LocalDescendants()
-	jsonObj(c, data, err)
-}
-
-// getWebCertFiles returns this panel's own web TLS certificate and key file
-// paths. The central panel calls it on a node (via the node's API token) so
-// "Set Cert from Panel" can fill a node-assigned inbound with paths that exist
-// on the node's filesystem instead of the central panel's — see issue #4854.
-func (a *ServerController) getWebCertFiles(c *gin.Context) {
-	certFile, err := a.settingService.GetCertFile()
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
-		return
-	}
-	keyFile, err := a.settingService.GetKeyFile()
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
-		return
-	}
-	jsonObj(c, gin.H{"webCertFile": certFile, "webKeyFile": keyFile}, nil)
 }
 
 // getNewX25519Cert generates a new X25519 certificate.
@@ -496,7 +356,7 @@ func (a *ServerController) scanRealityTarget(c *gin.Context) {
 }
 
 // scanRealityTargets probes the supplied comma-separated targets, or the
-// realityScanCandidates setting when empty, ranked by feasibility then latency.
+// built-in candidate list when empty, ranked by feasibility then latency.
 func (a *ServerController) scanRealityTargets(c *gin.Context) {
 	res, err := a.serverService.ScanRealityTargets(c.PostForm("targets"))
 	if err != nil {
@@ -534,19 +394,4 @@ func (a *ServerController) getNewmlkem768(c *gin.Context) {
 		return
 	}
 	jsonObj(c, out, nil)
-}
-
-func (a *ServerController) getClientIps(c *gin.Context) {
-	ips, err := (&service.InboundService{}).GetAllInboundClientIps()
-	jsonObj(c, ips, err)
-}
-
-func (a *ServerController) setClientIps(c *gin.Context) {
-	var ips []model.InboundClientIps
-	if err := c.ShouldBindJSON(&ips); err != nil {
-		jsonMsg(c, "invalid data", err)
-		return
-	}
-	err := (&service.InboundService{}).MergeInboundClientIps(ips)
-	jsonMsg(c, "Client IPs merged", err)
 }

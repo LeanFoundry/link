@@ -29,12 +29,13 @@ function renderRoutingRules(routing: Record<string, unknown>) {
 // xray-core 26.10.10 routes only through routing.script once it is set, skipping
 // every rule, the panel's api rule included.
 describe('routing script', () => {
-  it('writes the script path from Basics and drops the key once cleared', () => {
+  // The panel refuses every routing script, so Basics only offers to remove a stored one.
+  it('offers no field for a new script and removes a stored one', () => {
     const seen = vi.fn();
     const latest = () => seen.mock.lastCall?.[0] as { routing: Record<string, unknown> };
-    function Harness() {
+    function Harness({ script }: { script?: string }) {
       const [templateSettings, setTemplateSettings] = useState<XraySettingsValue | null>({
-        routing: { domainStrategy: 'AsIs', rules: [] },
+        routing: { domainStrategy: 'AsIs', rules: [], ...(script ? { script } : {}) },
         outbounds: [],
       } as unknown as XraySettingsValue);
       useEffect(() => seen(templateSettings), [templateSettings]);
@@ -45,19 +46,17 @@ describe('routing script', () => {
         <BasicsTab
           templateSettings={templateSettings}
           setTemplateSettings={updateTemplate}
-          outboundTestUrl=""
-          onChangeOutboundTestUrl={vi.fn()}
           onResetDefault={vi.fn()}
         />
       );
     }
 
-    renderWithProviders(<Harness />);
-    const script = screen.getByRole('textbox', { name: 'Routing Script' });
-    fireEvent.change(script, { target: { value: 'route.lua' } });
-    expect(latest().routing.script).toBe('route.lua');
+    const { unmount } = renderWithProviders(<Harness />);
+    expect(screen.queryByRole('textbox', { name: 'Routing Script' })).toBeNull();
+    unmount();
 
-    fireEvent.change(script, { target: { value: '  ' } });
+    renderWithProviders(<Harness script="route.lua" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(latest().routing).not.toHaveProperty('script');
   });
 

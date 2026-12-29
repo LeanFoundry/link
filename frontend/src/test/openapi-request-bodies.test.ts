@@ -44,9 +44,6 @@ describe('generated OpenAPI request bodies', () => {
     expect(login.schema.properties).toHaveProperty('username');
     expect(login.schema.required).toEqual(['username', 'password']);
 
-    const json = requestBody('/panel/api/inbounds/pushClientTraffics').content['application/json'];
-    expect(json.schema.properties).toHaveProperty('traffics');
-
     const form = requestBody('/panel/api/inbounds/import').content[
       'application/x-www-form-urlencoded'
     ];
@@ -57,24 +54,6 @@ describe('generated OpenAPI request bodies', () => {
     expect(logs.content['application/x-www-form-urlencoded'].schema.properties).toHaveProperty(
       'syslog',
     );
-
-    const outboundTest = requestBody('/panel/api/xray/testOutbound').content[
-      'application/x-www-form-urlencoded'
-    ];
-    expect(outboundTest.schema.required).toEqual(['outbound']);
-
-    const outboundUpdate = requestBody('/panel/api/xray/outbound-subs/{id}').content[
-      'application/x-www-form-urlencoded'
-    ];
-    expect(outboundUpdate.schema.required).toEqual(['url']);
-    expect(outboundUpdate.schema.properties).toHaveProperty('allowInsecure');
-
-    const balancerUpdate = requestBody('/panel/api/sub-balancers/{id}').content[
-      'application/x-www-form-urlencoded'
-    ];
-    expect(balancerUpdate.schema.required).toEqual(['remark', 'inboundIds']);
-    expect(balancerUpdate.encoding?.inboundIds).toEqual({ style: 'form', explode: true });
-    expect(balancerUpdate.encoding?.memberWeights).toEqual({ contentType: 'application/json' });
 
     const inboundUpdate = requestBody('/panel/api/inbounds/update/{id}').content[
       'application/json'
@@ -89,27 +68,6 @@ describe('generated OpenAPI request bodies', () => {
     });
     expect(multipart.schema.properties).toHaveProperty('keepHostSettings');
     expect(multipart.schema.properties?.keepHostSettings?.default).toBe(true);
-
-    const array = requestBody('/panel/api/server/clientIps').content['application/json'];
-    expect(array.schema).toEqual({
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          clientEmail: { type: 'string' },
-          ips: {
-            type: 'array',
-            nullable: true,
-            items: {
-              type: 'object',
-              properties: { ip: { type: 'string' }, timestamp: { type: 'integer' } },
-              required: ['ip', 'timestamp'],
-            },
-          },
-        },
-        required: ['clientEmail', 'ips'],
-      },
-    });
 
     const certHash = requestBody('/panel/api/server/getCertHash');
     expect(certHash.required).toBe(true);
@@ -138,3 +96,14 @@ describe('generated OpenAPI request bodies', () => {
     expect(paths['/panel/api/server/updateGeofile'].post).not.toHaveProperty('requestBody');
   });
 });
+
+it.each(['/panel/api/setting/update', '/panel/api/setting/updateUser'])(
+  'documents twoFactorCode as an optional field of %s',
+  (path) => {
+    const content = requestBody(path).content;
+    const schema = Object.values(content)[0].schema;
+
+    expect(schema.properties?.twoFactorCode?.type).toBe('string');
+    expect(schema.required ?? []).not.toContain('twoFactorCode');
+  },
+);

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
@@ -177,5 +178,27 @@ func TestGetXrayConfig_KeepsVisionFlowWhereTheCoreRunsIt(t *testing.T) {
 				t.Fatalf("flow = %#v, want xtls-rprx-vision kept on %s", entry["flow"], tc.name)
 			}
 		})
+	}
+}
+
+// A row left over from a removed protocol must not reach the core: xray would
+// refuse it and take every other inbound down with it.
+func TestGetXrayConfigSkipsUnsupportedProtocolRows(t *testing.T) {
+	seedVlessInbound(t, "in-vless", 41100, nil)
+	legacy := &model.Inbound{Tag: "in-legacy", Enable: true, Port: 41101, Protocol: model.Protocol("trojan"), Settings: `{"clients":[]}`}
+	if err := database.GetDB().Create(legacy).Error; err != nil {
+		t.Fatalf("create legacy inbound: %v", err)
+	}
+
+	cfg, err := (&XrayService{}).GetXrayConfig()
+	if err != nil {
+		t.Fatalf("GetXrayConfig: %v", err)
+	}
+	var tags []string
+	for _, ic := range cfg.InboundConfigs {
+		tags = append(tags, ic.Tag)
+	}
+	if !slices.Contains(tags, "in-vless") || slices.Contains(tags, "in-legacy") {
+		t.Fatalf("emitted inbound tags = %v, want in-vless and not in-legacy", tags)
 	}
 }

@@ -1,6 +1,7 @@
 import type { StorybookConfig } from '@storybook/react-vite';
 
 const config: StorybookConfig = {
+  core: { disableTelemetry: true },
   framework: {
     name: '@storybook/react-vite',
     options: {},

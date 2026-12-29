@@ -7,7 +7,6 @@ import {
   Checkbox,
   Dropdown,
   Input,
-  Select,
   Space,
   Switch,
   Table,
@@ -17,7 +16,6 @@ import {
 } from 'antd';
 import {
   PlusOutlined,
-  MenuOutlined,
   MoreOutlined,
   ExportOutlined,
   ImportOutlined,
@@ -29,23 +27,16 @@ import {
 
 import { HttpUtil } from '@/utils';
 import { activateOnKey } from '@/utils/a11y';
+import { useConnections } from '@/api/queries/useConnections';
 
 import { buildRowActionsMenu } from './RowActions';
 import { useInboundColumns } from './useInboundColumns';
-import { buildHostRemarksByInboundId, formatHostRemarksLabel } from './helpers';
 import InboundStatsModal from './InboundStatsModal';
 import type { DBInboundRecord, GeneralAction, InboundListProps, RowAction } from './types';
 import './InboundList.css';
 
-function HostRemarksSuffix({ remarks }: { remarks: string[] }) {
-  if (remarks.length === 0) return null;
-  const { display, full } = formatHostRemarksLabel(remarks);
-  return (
-    <Tooltip title={full}>
-      <span className="inbound-host-remarks"> ({display})</span>
-    </Tooltip>
-  );
-}
+const SORTABLE_MIN_ROWS = 10;
+const PAGINATION = { pageSize: 25, showSizeChanger: false, hideOnSinglePage: true };
 
 export default function InboundList({
   dbInbounds,
@@ -54,12 +45,7 @@ export default function InboundList({
   inboundSpeed,
   expireDiff,
   trafficDiff,
-  pageSize,
   isMobile,
-  subEnable,
-  nodesById,
-  hasActiveNode,
-  hosts,
   onAddInbound,
   onGeneralAction,
   onRowAction,
@@ -68,9 +54,6 @@ export default function InboundList({
   const { t } = useTranslation();
   const [statsRecord, setStatsRecord] = useState<DBInboundRecord | null>(null);
   const [selectedRowKeys, setSelectedRowKeys] = useState<number[]>([]);
-  // Node filter (#4997): 'all' shows everything, 0 is the local-panel
-  // sentinel (inbounds without a nodeId), otherwise a node id. Session-only.
-  const [nodeFilter, setNodeFilter] = useState<number | 'all'>('all');
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const searchParam = searchParams.get('search');
@@ -84,36 +67,16 @@ export default function InboundList({
     }
   }
 
-  const showNodeFilter = useMemo(
-    () => nodesById.size > 0 || dbInbounds.some((ib) => ib.nodeId != null),
-    [nodesById, dbInbounds],
-  );
-
-  const nodeFilterOptions = useMemo(
-    () => [
-      { value: 'all' as const, label: t('pages.clients.filters.nodes') },
-      { value: 0, label: t('pages.clients.filters.localPanel') },
-      ...Array.from(nodesById.values()).map((n) => ({ value: n.id, label: n.name || `#${n.id}` })),
-    ],
-    [nodesById, t],
-  );
-
-  const hostRemarksByInboundId = useMemo(() => buildHostRemarksByInboundId(hosts), [hosts]);
-
   const visibleInbounds = useMemo(() => {
-    let list = dbInbounds;
-    if (nodeFilter === 0) list = list.filter((ib) => ib.nodeId == null);
-    else if (nodeFilter !== 'all') list = list.filter((ib) => ib.nodeId === nodeFilter);
+    const list = dbInbounds;
     const q = searchKey.trim().toLowerCase();
     if (!q) return list;
     return list.filter((ib) => {
       if ((ib.remark || '').toLowerCase().includes(q)) return true;
       if (String(ib.port).includes(q)) return true;
-      if ((ib.protocol || '').toLowerCase().includes(q)) return true;
-      const hostRemarks = hostRemarksByInboundId.get(ib.id) ?? [];
-      return hostRemarks.some((remark) => remark.toLowerCase().includes(q));
+      return (ib.protocol || '').toLowerCase().includes(q);
     });
-  }, [dbInbounds, nodeFilter, searchKey, hostRemarksByInboundId]);
+  }, [dbInbounds, searchKey]);
 
   const onSwitchEnable = useCallback(async (dbInbound: DBInboundRecord, next: boolean) => {
     const previous = dbInbound.enable;
@@ -129,10 +92,8 @@ export default function InboundList({
   }, []);
 
   const hasAnyRemark = useMemo(
-    () =>
-      dbInbounds.some((i) => typeof i.remark === 'string' && i.remark.trim() !== '') ||
-      dbInbounds.some((i) => (hostRemarksByInboundId.get(i.id)?.length ?? 0) > 0),
-    [dbInbounds, hostRemarksByInboundId],
+    () => dbInbounds.some((i) => typeof i.remark === 'string' && i.remark.trim() !== ''),
+    [dbInbounds],
   );
 
   const hasAnySubSortIndex = useMemo(
@@ -166,17 +127,22 @@ export default function InboundList({
     if (ok) setSelectedRowKeys([]);
   }, [onBulkDelete, selectedRowKeys]);
 
+  const { data: connections } = useConnections();
+  // The server refuses to edit or toggle an inbound a Hysteria2 connection owns.
+  const managedIds = useMemo(
+    () => new Set(connections?.filter((c) => c.type === 'hysteria2').map((c) => c.inboundId) ?? []),
+    [connections],
+  );
+
   const columns = useInboundColumns({
     hasAnyRemark,
     hasAnySubSortIndex,
-    hasActiveNode,
-    nodesById,
-    hostRemarksByInboundId,
     clientCount,
     inboundSpeed,
-    subEnable,
     expireDiff,
     trafficDiff,
+    sortable: dbInbounds.length >= SORTABLE_MIN_ROWS,
+    managedIds,
     onRowAction,
     onSwitchEnable,
   });
@@ -186,11 +152,6 @@ export default function InboundList({
     [columns],
   );
 
-  const paginationFor = (rows: DBInboundRecord[]) => {
-    const size = pageSize > 0 ? pageSize : rows.length || 1;
-    return { pageSize: size, showSizeChanger: false, hideOnSinglePage: true };
-  };
-
   const generalActionsMenu: MenuProps = {
     items: [
       {
@@ -199,15 +160,6 @@ export default function InboundList({
         label: t('pages.inbounds.importInbound'),
       },
       { key: 'export', icon: <ExportOutlined aria-hidden />, label: t('pages.inbounds.export') },
-      ...(subEnable
-        ? [
-            {
-              key: 'subs',
-              icon: <ExportOutlined aria-hidden />,
-              label: `${t('pages.inbounds.export')} — ${t('pages.settings.subSettings')}`,
-            },
-          ]
-        : []),
       {
         key: 'resetInbounds',
         icon: <ReloadOutlined aria-hidden />,
@@ -219,9 +171,10 @@ export default function InboundList({
 
   return (
     <Card
+      size="small"
       hoverable
       title={
-        <Space>
+        <Space style={{ padding: '6px 0' }}>
           <Button
             type="primary"
             onClick={onAddInbound}
@@ -231,25 +184,10 @@ export default function InboundList({
             {!isMobile && t('pages.inbounds.addInbound')}
           </Button>
           <Dropdown trigger={['click']} menu={generalActionsMenu}>
-            <Button
-              type="primary"
-              icon={<MenuOutlined aria-hidden />}
-              aria-label={t('pages.inbounds.generalActions')}
-            >
-              {!isMobile && t('pages.inbounds.generalActions')}
+            <Button icon={<MoreOutlined aria-hidden />} aria-label={t('more')}>
+              {!isMobile && t('more')}
             </Button>
           </Dropdown>
-          {showNodeFilter && (
-            <Select
-              value={nodeFilter}
-              onChange={(v) => setNodeFilter(v)}
-              options={nodeFilterOptions}
-              showSearch
-              popupMatchSelectWidth={false}
-              style={{ minWidth: isMobile ? 90 : 140 }}
-              aria-label={t('pages.clients.filters.nodes')}
-            />
-          )}
           <Input
             value={searchKey}
             onChange={(e) => setSearchKey(e.target.value)}
@@ -317,7 +255,6 @@ export default function InboundList({
                       <span className="card-id">#{record.id}</span>
                       <span className="tag-name">
                         <span className="inbound-remark">{record.remark}</span>
-                        <HostRemarksSuffix remarks={hostRemarksByInboundId.get(record.id) ?? []} />
                       </span>
                       <div className="card-actions">
                         <Tooltip title={t('pages.inbounds.inboundInfo')}>
@@ -331,8 +268,9 @@ export default function InboundList({
                           />
                         </Tooltip>
                         <Switch
-                          aria-label={t('pages.inbounds.enable')}
+                          aria-label={t('enabled')}
                           checked={record.enable}
+                          disabled={managedIds.has(record.id)}
                           size="small"
                           onChange={(next) => onSwitchEnable(record, next)}
                         />
@@ -342,10 +280,10 @@ export default function InboundList({
                           menu={{
                             items: buildRowActionsMenu({
                               record,
-                              subEnable,
                               t,
                               isMobile: true,
                               hasClients: (clientCount[record.id]?.clients || 0) > 0,
+                              managed: managedIds.has(record.id),
                             }),
                             onClick: ({ key }) =>
                               onRowAction({ key: key as RowAction, dbInbound: record }),
@@ -375,9 +313,8 @@ export default function InboundList({
               selectedRowKeys,
               onChange: (keys: Key[]) => setSelectedRowKeys(keys as number[]),
             }}
-            pagination={paginationFor(visibleInbounds)}
+            pagination={PAGINATION}
             scroll={{ x: tableScrollX }}
-            style={{ marginTop: 10 }}
             size="small"
             locale={{
               emptyText: (
@@ -394,8 +331,6 @@ export default function InboundList({
       <InboundStatsModal
         open={isMobile && !!statsRecord}
         record={statsRecord}
-        hasActiveNode={hasActiveNode}
-        nodesById={nodesById}
         clientCount={clientCount}
         inboundSpeed={inboundSpeed}
         trafficDiff={trafficDiff}

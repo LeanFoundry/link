@@ -2,47 +2,39 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Drawer, Layout, Menu, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import {
-  ApartmentOutlined,
   CloseOutlined,
-  CloudServerOutlined,
-  ClusterOutlined,
-  CodeOutlined,
-  DatabaseOutlined,
-  DiscordOutlined,
-  GithubOutlined,
-  HeartOutlined,
   LogoutOutlined,
-  MailOutlined,
   MenuOutlined,
   MoonFilled,
   MoonOutlined,
   PushpinFilled,
   PushpinOutlined,
-  ReadOutlined,
-  SafetyOutlined,
   SearchOutlined,
-  SettingOutlined,
   SunOutlined,
-  TelegramFilled,
 } from '@ant-design/icons';
 
 import { HttpUtil } from '@/utils';
+import LinkMark from '@/components/ui/LinkMark';
 import { formatPanelVersion } from '@/lib/panel-version';
+import { isAdmin, MY_VPN_PATH } from '@/lib/session';
 import { pauseAnimationsUntilLeave, useTheme } from '@/hooks/useTheme';
-import { useAllSettings } from '@/api/queries/useAllSettings';
 import { useCommandPalette } from '@/components/command-palette/useCommandPalette';
 import { PANEL_ROUTES } from '@/routes/panelRoutes';
+import {
+  SETTINGS_SECTIONS,
+  XRAY_SECTIONS,
+  activeSection,
+  type PanelSection,
+} from '@/routes/panelSections';
 import './AppSidebar.css';
 
-const DONATE_URL = 'https://donate.sanaei.dev/';
 // The palette listens for Ctrl as well as Cmd, so the chip must not show a
 // Mac glyph to the Linux and Windows operators who are most of this panel's.
 const SHORTCUT_MODIFIER = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
-const DOCS_URL = 'https://docs.sanaei.dev/';
-const REPO_URL = 'https://github.com/MHSanaei/3x-ui';
 const LOGOUT_KEY = '__logout__';
 const RAIL_WIDTH = 72;
 const SIDER_WIDTH = 220;
@@ -50,51 +42,13 @@ const SIDEBAR_PINNED_KEY = 'sidebar-pinned';
 
 let hoveredAcrossRemounts = false;
 
-function DonateButton({ ariaLabel }: { ariaLabel: string }) {
-  return (
-    <a
-      href={DONATE_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="sidebar-donate"
-      aria-label={ariaLabel}
-      title={ariaLabel}
-    >
-      <HeartOutlined aria-hidden />
-    </a>
-  );
-}
-
-function DocsButton({ ariaLabel }: { ariaLabel: string }) {
-  return (
-    <a
-      href={DOCS_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="sidebar-docs"
-      aria-label={ariaLabel}
-      title={ariaLabel}
-    >
-      <ReadOutlined aria-hidden />
-    </a>
-  );
-}
-
-function VersionBadge({ version, collapsed }: { version: string; collapsed?: boolean }) {
+function VersionBadge({ version }: { version: string }) {
   if (!version) return null;
   const label = formatPanelVersion(version);
   return (
-    <a
-      href={REPO_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="sider-version"
-      aria-label={`GitHub ${label}`}
-      title={label}
-    >
-      <GithubOutlined aria-hidden />
-      {!collapsed && <span className="sider-version-text">{label}</span>}
-    </a>
+    <span className="sider-version" title={label}>
+      {label}
+    </span>
   );
 }
 
@@ -134,9 +88,9 @@ function ThemeCycleButton({
 
 function readSidebarPinned() {
   try {
-    return localStorage.getItem(SIDEBAR_PINNED_KEY) === 'true';
+    return localStorage.getItem(SIDEBAR_PINNED_KEY) !== 'false';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -146,22 +100,31 @@ function saveSidebarPinned(pinned: boolean) {
   } catch {}
 }
 
+function sectionItems(path: string, sections: PanelSection[], t: TFunction) {
+  return sections.map(({ slug, icon: Icon, titleKey }) => ({
+    key: `${path}#${slug}`,
+    icon: <Icon aria-hidden />,
+    label: t(titleKey),
+  }));
+}
+
 export default function AppSidebar() {
   const { t } = useTranslation();
   const { isDark, isUltra, toggleTheme, toggleUltra } = useTheme();
   const { open: openCommandPalette } = useCommandPalette();
   const navigate = useNavigate();
   const { pathname, hash } = useLocation();
-  const { allSetting } = useAllSettings();
-  const showSubFormats = !!(allSetting.subJsonEnable || allSetting.subClashEnable);
-  const showSubBalancers = !!allSetting.subJsonEnable;
 
   const [hovered, setHovered] = useState(() => hoveredAcrossRemounts);
   const [pinned, setPinned] = useState(readSidebarPinned);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const railCollapsed = !hovered && !pinned;
+  const admin = isAdmin();
   const railStyle = useMemo(
-    () => ({ '--sider-rail': `${pinned ? SIDER_WIDTH : RAIL_WIDTH}px` }) as CSSProperties,
+    () =>
+      ({
+        '--sider-rail': `${pinned ? SIDER_WIDTH : RAIL_WIDTH}px`,
+      }) as CSSProperties,
     [pinned],
   );
   const rootRef = useRef<HTMLDivElement>(null);
@@ -190,97 +153,28 @@ export default function AppSidebar() {
 
   const tabs = useMemo<{ key: string; icon: ComponentType; title: string }[]>(
     () => [
-      ...PANEL_ROUTES.map((route) => ({
+      ...PANEL_ROUTES.filter((route) => admin || route.path === MY_VPN_PATH).map((route) => ({
         key: route.path,
         icon: route.icon,
         title: t(route.titleKey),
       })),
       { key: LOGOUT_KEY, icon: LogoutOutlined, title: t('logout') },
     ],
-    [t],
+    [t, admin],
   );
 
   const navItems = useMemo(() => tabs.filter((tab) => tab.key !== LOGOUT_KEY), [tabs]);
   const utilItems = useMemo(() => tabs.filter((tab) => tab.key === LOGOUT_KEY), [tabs]);
 
-  const settingsChildren = useMemo<NonNullable<MenuProps['items']>>(() => {
-    const children: NonNullable<MenuProps['items']> = [
-      {
-        key: '/settings#general',
-        icon: <SettingOutlined aria-hidden />,
-        label: t('pages.settings.panelSettings'),
-      },
-      {
-        key: '/settings#security',
-        icon: <SafetyOutlined aria-hidden />,
-        label: t('pages.settings.securitySettings'),
-      },
-      {
-        key: '/settings#telegram',
-        icon: <TelegramFilled aria-hidden />,
-        label: t('pages.settings.TGBotSettings'),
-      },
-      {
-        key: '/settings#email',
-        icon: <MailOutlined aria-hidden />,
-        label: t('pages.settings.emailSettings'),
-      },
-      {
-        key: '/settings#discord',
-        icon: <DiscordOutlined aria-hidden />,
-        label: t('pages.settings.discordSettings'),
-      },
-      {
-        key: '/settings#subscription',
-        icon: <CloudServerOutlined aria-hidden />,
-        label: t('pages.settings.subSettings'),
-      },
-    ];
-    if (showSubFormats) {
-      children.push({
-        key: '/settings#subscription-formats',
-        icon: <CodeOutlined aria-hidden />,
-        label: t('menu.subFormats'),
-      });
-    }
-    if (showSubBalancers) {
-      children.push({
-        key: '/settings#subscription-balancers',
-        icon: <ApartmentOutlined aria-hidden />,
-        label: t('pages.settings.subBalancers.menu'),
-      });
-    }
-    return children;
-  }, [t, showSubFormats, showSubBalancers]);
-
-  const xrayChildren = useMemo<NonNullable<MenuProps['items']>>(
-    () => [
-      {
-        key: '/xray#basic',
-        icon: <SettingOutlined aria-hidden />,
-        label: t('pages.xray.basicTemplate'),
-      },
-      {
-        key: '/xray#balancer',
-        icon: <ClusterOutlined aria-hidden />,
-        label: t('pages.xray.Balancers'),
-      },
-      { key: '/xray#dns', icon: <DatabaseOutlined aria-hidden />, label: 'DNS' },
-      {
-        key: '/xray#advanced',
-        icon: <CodeOutlined aria-hidden />,
-        label: t('pages.xray.advancedTemplate'),
-      },
-    ],
-    [t],
-  );
+  const settingsChildren = useMemo(() => sectionItems('/settings', SETTINGS_SECTIONS, t), [t]);
+  const xrayChildren = useMemo(() => sectionItems('/xray', XRAY_SECTIONS, t), [t]);
 
   const settingsActive = pathname === '/settings';
   const xrayActive = pathname === '/xray';
   const selectedKey = settingsActive
-    ? `/settings${hash || '#general'}`
+    ? `/settings#${activeSection(SETTINGS_SECTIONS, hash).slug}`
     : xrayActive
-      ? `/xray${hash || '#basic'}`
+      ? `/xray#${activeSection(XRAY_SECTIONS, hash).slug}`
       : pathname === ''
         ? '/'
         : pathname;
@@ -311,7 +205,12 @@ export default function AppSidebar() {
             children: xrayChildren,
           };
         }
-        return { key: tab.key, icon: <Icon aria-hidden />, label: tab.title, title: '' };
+        return {
+          key: tab.key,
+          icon: <Icon aria-hidden />,
+          label: tab.title,
+          title: '',
+        };
       }),
     [settingsChildren, xrayChildren],
   );
@@ -319,8 +218,12 @@ export default function AppSidebar() {
   const openLink = useCallback(
     async (key: string) => {
       if (key === LOGOUT_KEY) {
-        await HttpUtil.post('/logout');
-        window.location.href = window.X_UI_BASE_PATH || '/';
+        const msg = await HttpUtil.post('/logout');
+        const redirect =
+          msg.obj && typeof msg.obj === 'object' && 'redirect' in msg.obj
+            ? String((msg.obj as { redirect?: unknown }).redirect || '')
+            : '';
+        window.location.href = redirect || window.X_UI_BASE_PATH || '/';
         return;
       }
       navigate(key);
@@ -367,7 +270,8 @@ export default function AppSidebar() {
       >
         <div className="sider-brand">
           <div className="brand-block">
-            <span className="brand-text">{railCollapsed ? '3X' : '3X-UI'}</span>
+            <LinkMark className="brand-mark" />
+            {!railCollapsed && <span className="brand-text">Link</span>}
           </div>
           {!railCollapsed && (
             <div className="brand-actions">
@@ -381,8 +285,6 @@ export default function AppSidebar() {
               >
                 {pinned ? <PushpinFilled aria-hidden /> : <PushpinOutlined aria-hidden />}
               </button>
-              <DocsButton ariaLabel={t('menu.docs') || 'Documentation'} />
-              <DonateButton ariaLabel={t('menu.donate') || 'Donate'} />
               <ThemeCycleButton
                 id="theme-cycle"
                 isDark={isDark}
@@ -393,30 +295,32 @@ export default function AppSidebar() {
             </div>
           )}
         </div>
-        <Tooltip
-          title={
-            railCollapsed ? t('commandPalette.title') || 'Command Palette (Ctrl + K)' : undefined
-          }
-          placement="right"
-        >
-          <button
-            type="button"
-            className={`sidebar-command-trigger${railCollapsed ? ' collapsed' : ''}`}
-            onClick={openCommandPalette}
-            aria-label={t('commandPalette.title') || 'Command Palette (Ctrl + K)'}
+        {admin && (
+          <Tooltip
+            title={
+              railCollapsed ? t('commandPalette.title') || 'Command Palette (Ctrl + K)' : undefined
+            }
+            placement="right"
           >
-            <span className="sidebar-command-left">
-              <SearchOutlined aria-hidden className="sidebar-command-icon" />
-              <span className="sidebar-command-text">
-                {t('commandPalette.search') || 'Search...'}
+            <button
+              type="button"
+              className={`sidebar-command-trigger${railCollapsed ? ' collapsed' : ''}`}
+              onClick={openCommandPalette}
+              aria-label={t('commandPalette.title') || 'Command Palette (Ctrl + K)'}
+            >
+              <span className="sidebar-command-left">
+                <SearchOutlined aria-hidden className="sidebar-command-icon" />
+                <span className="sidebar-command-text">
+                  {t('commandPalette.search') || 'Search...'}
+                </span>
               </span>
-            </span>
-            <span className="sidebar-command-kbd">
-              <span className="kbd-cmd">{SHORTCUT_MODIFIER}</span>
-              <span className="kbd-key">K</span>
-            </span>
-          </button>
-        </Tooltip>
+              <span className="sidebar-command-kbd">
+                <span className="kbd-cmd">{SHORTCUT_MODIFIER}</span>
+                <span className="kbd-key">K</span>
+              </span>
+            </button>
+          </Tooltip>
+        )}
         <Menu
           theme={currentTheme}
           mode="inline"
@@ -436,7 +340,7 @@ export default function AppSidebar() {
           onClick={onMenuClick}
         />
         <div className="sider-footer">
-          <VersionBadge version={panelVersion} collapsed={railCollapsed} />
+          {!railCollapsed && <VersionBadge version={panelVersion} />}
         </div>
       </Layout.Sider>
 
@@ -448,18 +352,22 @@ export default function AppSidebar() {
         size="min(82vw, 320px)"
         styles={{
           wrapper: { padding: 0 },
-          body: { padding: 0, display: 'flex', flexDirection: 'column', height: '100%' },
+          body: {
+            padding: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            height: '100%',
+          },
           header: { display: 'none' },
         }}
         onClose={() => setDrawerOpen(false)}
       >
         <div className="drawer-header">
           <div className="brand-block">
-            <span className="drawer-brand">3X-UI</span>
+            <LinkMark className="brand-mark" />
+            <span className="drawer-brand">Link</span>
           </div>
           <div className="drawer-header-actions">
-            <DocsButton ariaLabel={t('menu.docs') || 'Documentation'} />
-            <DonateButton ariaLabel={t('menu.donate') || 'Donate'} />
             <ThemeCycleButton
               id="theme-cycle-drawer"
               isDark={isDark}
@@ -477,25 +385,27 @@ export default function AppSidebar() {
             </button>
           </div>
         </div>
-        <button
-          type="button"
-          className="sidebar-command-trigger"
-          onClick={() => {
-            setDrawerOpen(false);
-            openCommandPalette();
-          }}
-          aria-label={t('commandPalette.title') || 'Command Palette (Ctrl + K)'}
-          style={{ margin: '8px 12px 4px', width: 'calc(100% - 24px)' }}
-        >
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <SearchOutlined aria-hidden className="sidebar-command-icon" />
-            <span>{t('commandPalette.search') || 'Search...'}</span>
-          </span>
-          <span className="sidebar-command-kbd">
-            <span className="kbd-cmd">{SHORTCUT_MODIFIER}</span>
-            <span className="kbd-key">K</span>
-          </span>
-        </button>
+        {admin && (
+          <button
+            type="button"
+            className="sidebar-command-trigger"
+            onClick={() => {
+              setDrawerOpen(false);
+              openCommandPalette();
+            }}
+            aria-label={t('commandPalette.title') || 'Command Palette (Ctrl + K)'}
+            style={{ margin: '8px 12px 4px', width: 'calc(100% - 24px)' }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <SearchOutlined aria-hidden className="sidebar-command-icon" />
+              <span>{t('commandPalette.search') || 'Search...'}</span>
+            </span>
+            <span className="sidebar-command-kbd">
+              <span className="kbd-cmd">{SHORTCUT_MODIFIER}</span>
+              <span className="kbd-key">K</span>
+            </span>
+          </button>
+        )}
         <Menu
           theme={currentTheme}
           mode="inline"

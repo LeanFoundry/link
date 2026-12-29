@@ -88,7 +88,7 @@ func TestRestoreVisionFlowForEligibleInbound(t *testing.T) {
 		t.Error("ineligible xhttp (no vlessenc) must not change")
 	}
 	// Non-VLESS must be a no-op.
-	if _, ch := ibSvc.restoreVisionFlowForEligibleInbound(nil, target, xhttpEnc, model.VMESS); ch {
+	if _, ch := ibSvc.restoreVisionFlowForEligibleInbound(nil, target, xhttpEnc, model.Protocol("vmess")); ch {
 		t.Error("non-VLESS must not change")
 	}
 }

@@ -1,0 +1,6 @@
+{$LINK_DOMAIN} {
+	# The VPN: the WebSocket inbound's port and path.
+	reverse_proxy /vless* 127.0.0.1:10000
+	# The web panel and the profile URLs.
+	reverse_proxy 127.0.0.1:2053
+}

@@ -8,11 +8,31 @@ const LONG_FORMS: Array<[RegExp, string]> = [
   [/^ext(?:-ip)?:geoip\.dat:/, 'geoip:'],
 ];
 
+// A regexp's {1,3} or [a,b] holds commas that do not separate tokens.
 export function parseTokens(value: string): string[] {
-  return value
-    .split(',')
-    .map((token) => token.trim())
-    .filter((token) => token !== '');
+  const tokens: string[] = [];
+  let token = '';
+  let depth = 0;
+  let inClass = false;
+  for (let i = 0; i < value.length; i++) {
+    let char = value[i];
+    if (token.trimStart().startsWith('regexp:')) {
+      if (char === '\\') char += value[++i] ?? '';
+      else if (inClass) inClass = char !== ']';
+      else if (char === '[') inClass = true;
+      else if (char === '{' || char === '(') depth++;
+      else if (char === '}' || char === ')') depth--;
+    }
+    if (char === ',' && !inClass && depth <= 0) {
+      tokens.push(token);
+      token = '';
+      depth = 0;
+    } else {
+      token += char;
+    }
+  }
+  tokens.push(token);
+  return tokens.map((part) => part.trim()).filter((part) => part !== '');
 }
 
 export function formatTokens(tokens: string[]): string {

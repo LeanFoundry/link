@@ -33,8 +33,8 @@ import DnsPresetsModal from './DnsPresetsModal';
 import type { XraySettingsValue, SetTemplate } from '@/hooks/useXraySetting';
 import './DnsTab.css';
 
-import { STRATEGIES, DEFAULT_FAKEDNS } from './helpers';
-import type { DnsConfig, HostRow, FakednsRow } from './types';
+import { STRATEGIES, DEFAULT_FAKEDNS, toFakednsList } from './helpers';
+import type { DnsConfig, HostRow } from './types';
 import { useDnsServerColumns, useFakednsColumns } from './useDnsColumns';
 
 interface DnsTabProps {
@@ -204,19 +204,16 @@ export default function DnsTab({ templateSettings, setTemplateSettings }: DnsTab
   }
 
   const fakeDnsList = useMemo<{ key: number; ipPool: string; poolSize: number }[]>(() => {
-    const list = Array.isArray(templateSettings?.fakedns)
-      ? (templateSettings?.fakedns as FakednsRow[])
-      : [];
+    const list = toFakednsList(templateSettings?.fakedns);
     return list.map((entry, idx) => ({ key: idx, ...entry }));
   }, [templateSettings?.fakedns]);
 
   const deleteFakedns = useCallback(
     (idx: number) => {
       mutate((tt) => {
-        const list = tt.fakedns as FakednsRow[] | undefined;
-        if (!list) return;
+        const list = toFakednsList(tt.fakedns);
         list.splice(idx, 1);
-        if (list.length === 0) tt.fakedns = null;
+        tt.fakedns = list.length === 0 ? null : list;
       });
     },
     [mutate],
@@ -224,9 +221,10 @@ export default function DnsTab({ templateSettings, setTemplateSettings }: DnsTab
   const updateFakednsField = useCallback(
     (idx: number, field: 'ipPool' | 'poolSize', value: string | number) => {
       mutate((tt) => {
-        const list = tt.fakedns as FakednsRow[] | undefined;
-        if (!list?.[idx]) return;
+        const list = toFakednsList(tt.fakedns);
+        if (!list[idx]) return;
         (list[idx] as unknown as Record<string, unknown>)[field] = value;
+        tt.fakedns = list;
       });
     },
     [mutate],
@@ -236,8 +234,7 @@ export default function DnsTab({ templateSettings, setTemplateSettings }: DnsTab
 
   function addFakedns() {
     mutate((tt) => {
-      if (!Array.isArray(tt.fakedns)) tt.fakedns = [];
-      (tt.fakedns as FakednsRow[]).push(DEFAULT_FAKEDNS());
+      tt.fakedns = [...toFakednsList(tt.fakedns), DEFAULT_FAKEDNS()];
     });
   }
 
@@ -520,7 +517,7 @@ export default function DnsTab({ templateSettings, setTemplateSettings }: DnsTab
   return (
     <>
       {modalContextHolder}
-      <Tabs defaultActiveKey="1" items={items} />
+      {items.length === 1 ? items[0].children : <Tabs defaultActiveKey="1" items={items} />}
       <DnsServerModal
         open={serverModalOpen}
         server={editingServer}

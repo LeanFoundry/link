@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -115,12 +116,21 @@ func RestoreSQLite(dumpPath, dstPath string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(dstPath); err == nil {
+	// Created here because SQLite would use the umask, leaving secrets world-readable.
+	dstFile, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("destination already exists: %s", dstPath)
+	}
+	if err != nil {
+		return err
+	}
+	if err := dstFile.Close(); err != nil {
+		return err
 	}
 
 	gdb, err := gorm.Open(sqlite.Open(dstPath), &gorm.Config{Logger: logger.Discard})
 	if err != nil {
+		os.Remove(dstPath)
 		return err
 	}
 	sqlDB, err := gdb.DB()

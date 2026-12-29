@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { FormProvider, useForm, useWatch } from 'react-hook-form';
+import { FormProvider, useForm, useWatch, type UseFormReturn } from 'react-hook-form';
 
-import { AdvancedAllEditor } from '@/pages/inbounds/form/advanced-editors';
+import { normalizeXhttpForWire } from '@/lib/xray/stream-wire-normalize';
+import { AdvancedAllEditor, AdvancedSliceEditor } from '@/pages/inbounds/form/advanced-editors';
 
 vi.mock('@/components/form', () => ({
   JsonEditor: ({ value, onChange }: { value: string; onChange: (next: string) => void }) => (
@@ -35,7 +36,7 @@ function Harness({ autoTag = false }: { autoTag?: boolean }) {
 
   return (
     <FormProvider {...methods}>
-      <AdvancedAllEditor streamEnabled sniffingEnabled />
+      <AdvancedAllEditor streamEnabled />
       <button type="button" onClick={() => methods.setValue('tag', 'external')}>
         Update form externally
       </button>
@@ -122,5 +123,68 @@ describe('AdvancedAllEditor JSON buffer (#6854)', () => {
 
     expect(JSON.parse(input.value)).toMatchObject({ port: 8443, tag: 'auto-8443' });
     expect(input.value).toContain('"port": 8443,\n\n');
+  });
+});
+
+describe('Advanced JSON editors and XMUX', () => {
+  const XMUX = { maxConcurrency: '4-8' };
+  let form: UseFormReturn;
+
+  function XhttpHarness({ slice, switchedOff }: { slice: boolean; switchedOff?: boolean }) {
+    const methods = useForm({
+      defaultValues: {
+        port: 443,
+        protocol: 'vless',
+        streamSettings: {
+          network: 'xhttp',
+          xhttpSettings: { path: '/a', enableXmux: false, ...(switchedOff && { xmux: XMUX }) },
+        },
+      },
+    });
+    useEffect(() => {
+      form = methods as unknown as UseFormReturn;
+    }, [methods]);
+    return (
+      <FormProvider {...methods}>
+        {slice ? (
+          <AdvancedSliceEditor path="streamSettings" wrapKey="streamSettings" />
+        ) : (
+          <AdvancedAllEditor streamEnabled />
+        )}
+      </FormProvider>
+    );
+  }
+
+  const textbox = () => screen.getByRole('textbox') as HTMLTextAreaElement;
+
+  const savedXhttp = () =>
+    normalizeXhttpForWire(form.getValues('streamSettings.xhttpSettings'), 'inbound');
+
+  it.each([
+    ['full', false],
+    ['stream', true],
+  ])('saves an xmux block typed into the %s editor', async (_name, slice) => {
+    render(<XhttpHarness slice={slice} />);
+    const next = textbox().value.replace(
+      '"path": "/a"',
+      `"path": "/a", "xmux": {"maxConcurrency": "4-8"}`,
+    );
+
+    fireEvent.change(textbox(), { target: { value: next } });
+    await flushFormEffects();
+
+    expect(savedXhttp().xmux).toEqual(XMUX);
+    expect(textbox().value).toBe(next);
+  });
+
+  // The view is what gets saved: a switched-off XMUX must not come back through an edit.
+  it('hides a switched-off xmux block and keeps it off after another edit', async () => {
+    render(<XhttpHarness slice={false} switchedOff />);
+    expect(textbox().value).not.toContain('xmux');
+
+    fireEvent.change(textbox(), { target: { value: textbox().value.replace('/a', '/b') } });
+    await flushFormEffects();
+
+    expect(savedXhttp()).not.toHaveProperty('xmux');
   });
 });

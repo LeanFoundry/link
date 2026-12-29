@@ -13,7 +13,6 @@ import (
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/dbtest"
-	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -48,9 +47,13 @@ func TestClientRenewalPreviewHTTP(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dbtest.InitDB(t, filepath.Join(t.TempDir(), "x-ui.db"))
 			db := database.GetDB()
-			if err := db.Create(&model.Setting{Key: "timeLocation", Value: tt.zone}).Error; err != nil {
+			zone, err := time.LoadLocation(tt.zone)
+			if err != nil {
 				t.Fatal(err)
 			}
+			prevLocal := time.Local
+			time.Local = zone
+			t.Cleanup(func() { time.Local = prevLocal })
 			snapshot := xray.ClientTraffic{Email: "preview-sentinel", ExpiryTime: 1893456000000, ResetCount: 7, Up: 111, Down: 222, Enable: true}
 			if err := db.Create(&snapshot).Error; err != nil {
 				t.Fatal(err)

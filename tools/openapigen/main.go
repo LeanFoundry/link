@@ -27,21 +27,17 @@ func run(root, outDir string) error {
 				"User",
 				"Inbound",
 				"FallbackParentInfo",
-				"OutboundTraffics",
 				"InboundClientIps",
-				"ApiToken",
 				"HistoryOfSeeders",
 				"Setting",
-				"Node",
 				"ClientReverse",
 				"Client",
 				"ClientRecord",
 				"ClientInbound",
 				"InboundFallback",
-				"Host",
-				"SubBalancer",
+				"Connection",
 			),
-			AliasAllow: setOf("Protocol"),
+			AliasAllow: setOf("Protocol", "ConnectionType"),
 			Overrides: map[string][]walkOverride{
 				"Inbound": {
 					{Field: "Settings", Kind: KindAny},
@@ -58,10 +54,6 @@ func run(root, outDir string) error {
 				"InboundClientIps": {
 					{Field: "Ips", Kind: KindAny},
 				},
-				"Host": {
-					{Field: "MuxParams", Kind: KindAny},
-					{Field: "SockoptParams", Kind: KindAny},
-				},
 			},
 		},
 		{
@@ -70,7 +62,6 @@ func run(root, outDir string) error {
 				"Msg",
 				"AllSetting",
 				"AllSettingView",
-				"HostGroup",
 			),
 		},
 		{
@@ -95,8 +86,8 @@ func run(root, outDir string) error {
 			Path: resolveRel(root, "internal/web/service"),
 			StructAllow: setOf(
 				"InboundOption",
-				"HappLinkResult",
 				"ClientSlim",
+				"ConnectedDevice",
 				"ClientRenewalPreviewRequest",
 				"ClientRenewalPreview",
 				"ClientPageResponse",
@@ -106,36 +97,13 @@ func run(root, outDir string) error {
 				"NewUUIDResponse",
 				"MLDSA65Response",
 				"MLKEM768Response",
-				"NodeMutationRequest",
-				"NodeView",
-				"ProbeResultUI",
 				"RealityScanResult",
 				"GeodataTokenIssue",
-				"AmneziaWGLogs",
-				"PeerActivity",
-				"HwidSlotStatus",
+				"ClientProfile",
+				"ProfileMode",
+				"ConnectionView",
+				"ConnectionTestResult",
 			),
-		},
-		{
-			Path:        resolveRel(root, "internal/web/service/panel"),
-			StructAllow: setOf("ApiTokenView", "PanelUpdateStatus", "Sponsor", "SponsorList"),
-		},
-		{
-			Path:        resolveRel(root, "internal/web/controller"),
-			StructAllow: setOf("TgBotCapabilities"),
-		},
-		{
-			Path:        resolveRel(root, "internal/amneziawg"),
-			StructAllow: setOf("ServerSettings"),
-		},
-		{
-			Path:        resolveRel(root, "internal/amneziawgkern"),
-			StructAllow: setOf("Readiness", "Blocker"),
-			AliasAllow:  setOf("BlockerCode"),
-		},
-		{
-			Path:        resolveRel(root, "internal/tuic"),
-			StructAllow: setOf("TuicServerSettings", "TuicClientSettings"),
 		},
 	}
 

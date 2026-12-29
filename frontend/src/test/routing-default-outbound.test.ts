@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import type { XraySettingsValue } from '@/hooks/useXraySetting';
-import { getDefaultOutboundTag, setDefaultOutboundTag } from '@/pages/xray/basics/helpers';
+import {
+  getDefaultOutboundTag,
+  setDefaultOutboundTag,
+  syncOutbound,
+} from '@/pages/xray/basics/helpers';
 
 function tpl(
   outbounds: Array<{ tag?: string; protocol?: string; settings?: unknown }>,
@@ -54,5 +58,18 @@ describe('routing default outbound', () => {
     );
     setDefaultOutboundTag(tt, 'warp');
     expect(tt.outbounds!.map((o) => o?.tag)).toEqual(['warp', 'direct', 'blocked']);
+  });
+
+  it('keeps direct and its private-IP block when no rule references it any more', () => {
+    const direct = {
+      tag: 'direct',
+      protocol: 'freedom',
+      settings: { finalRules: [{ action: 'block', ip: ['geoip:private'] }] },
+    };
+    const tt = tpl([{ tag: 'blocked', protocol: 'blackhole' }, structuredClone(direct)]);
+
+    syncOutbound(tt, 'direct', { tag: 'direct', protocol: 'freedom' });
+
+    expect(tt.outbounds).toEqual([{ tag: 'blocked', protocol: 'blackhole' }, direct]);
   });
 });

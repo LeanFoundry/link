@@ -90,13 +90,6 @@ func TestMigrateData_PreservesFalseDefaultedColumns(t *testing.T) {
 		Update("enable", false).Error; err != nil {
 		t.Fatalf("disable client: %v", err)
 	}
-	if err := src.Create(&model.Node{Name: "n-off", Address: "1.2.3.4", Port: 1, ApiToken: "tok"}).Error; err != nil {
-		t.Fatalf("seed node: %v", err)
-	}
-	if err := src.Model(&model.Node{}).Where("name = ?", "n-off").
-		Update("enable", false).Error; err != nil {
-		t.Fatalf("disable node: %v", err)
-	}
 	if sqlDB, err := src.DB(); err == nil {
 		sqlDB.Close()
 	}
@@ -127,14 +120,6 @@ func TestMigrateData_PreservesFalseDefaultedColumns(t *testing.T) {
 	}
 	if !on.Enable {
 		t.Fatalf("enabled client wrongly disabled after migration")
-	}
-
-	var node model.Node
-	if err := dst.Where("name = ?", "n-off").First(&node).Error; err != nil {
-		t.Fatalf("load node: %v", err)
-	}
-	if node.Enable {
-		t.Fatalf("disabled node re-enabled after migration")
 	}
 }
 
@@ -182,15 +167,16 @@ func TestMigrateData_FailedCopyLeavesDestinationUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen broken source: %v", err)
 	}
-	if err := breaker.Exec("DROP TABLE outbound_subscriptions").Error; err != nil {
-		t.Fatalf("drop table from broken source: %v", err)
+	// SQLite stores a NUL byte in text and PostgreSQL rejects it, after users were copied.
+	if err := breaker.Create(&model.Setting{Key: "broken", Value: "a\x00b"}).Error; err != nil {
+		t.Fatalf("seed uncopyable setting: %v", err)
 	}
 	if sqlDB, err := breaker.DB(); err == nil {
 		sqlDB.Close()
 	}
 
 	if err := MigrateData(brokenSrc, dsn); err == nil {
-		t.Fatal("MigrateData succeeded on a source missing outbound_subscriptions, want error")
+		t.Fatal("MigrateData succeeded on a setting PostgreSQL cannot store, want error")
 	}
 
 	var keepMe, evil int64

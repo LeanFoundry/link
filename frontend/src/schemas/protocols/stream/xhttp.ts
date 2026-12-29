@@ -10,8 +10,11 @@ export type XHttpMode = z.infer<typeof XHttpModeSchema>;
 // listener reads — plus a few client-only fields (`uplinkHTTPMethod`,
 // `headers`) the panel embeds into share-link `extra` blobs even though the
 // server ignores them at runtime. Outbound has additional fields (uplinkChunk
-// sizes, noGRPCHeader, scMinPostsIntervalMs, xmux, downloadSettings) which
-// belong on the outbound class instead, not modeled here.
+// sizes, noGRPCHeader, scMinPostsIntervalMs, xmux) which belong on the
+// outbound class. downloadSettings is stored on inbounds for links, unmodeled.
+// Xray also reads a range written as a bare number.
+const XHttpRangeSchema = z.union([z.string(), z.number().transform(String)]);
+
 // XMUX is the connection-multiplexing layer xHTTP uses to fan out
 // parallel requests over a small pool of upstream connections. Fields
 // are strings because they accept dash-range values like '16-32'.
@@ -20,12 +23,12 @@ export type XHttpMode = z.infer<typeof XHttpModeSchema>;
 // default keeps only one of them non-zero — a non-zero maxConnections
 // default resurrected on load made every re-save silently delete the
 // user's maxConcurrency.
-export const XHttpXmuxSchema = z.object({
-  maxConcurrency: z.string().default('16-32'),
+export const XHttpXmuxSchema = z.looseObject({
+  maxConcurrency: XHttpRangeSchema.default('16-32'),
   maxConnections: z.union([z.string(), z.number()]).default(0),
   cMaxReuseTimes: z.union([z.string(), z.number()]).default(0),
-  hMaxRequestTimes: z.string().default('600-900'),
-  hMaxReusableSecs: z.string().default('1800-3000'),
+  hMaxRequestTimes: XHttpRangeSchema.default('600-900'),
+  hMaxReusableSecs: XHttpRangeSchema.default('1800-3000'),
   hKeepAlivePeriod: z.number().int().min(0).default(0),
 });
 export type XHttpXmux = z.infer<typeof XHttpXmuxSchema>;
@@ -61,7 +64,7 @@ export const XHTTP_SESSION_ID_TABLES = [
 // sessionIDTable/sessionIDLength. Lift any legacy keys persisted by an older
 // panel onto the new names so a saved inbound/outbound never silently loses
 // its session setting, then drop the legacy keys so we never emit both.
-function migrateLegacyXhttp(v: unknown): unknown {
+export function migrateLegacyXhttp(v: unknown): unknown {
   if (v == null || typeof v !== 'object' || Array.isArray(v)) return v;
   const o = { ...(v as Record<string, unknown>) };
   if (o.sessionIDPlacement === undefined && o.sessionPlacement !== undefined) {
@@ -77,11 +80,12 @@ function migrateLegacyXhttp(v: unknown): unknown {
 
 export const XHttpStreamSettingsSchema = z.preprocess(
   migrateLegacyXhttp,
-  z.object({
+  // Loose: an edit must not delete stored keys such as downloadSettings.
+  z.looseObject({
     path: z.string().default('/'),
     host: z.string().default(''),
     mode: XHttpModeSchema.default('auto'),
-    xPaddingBytes: z.string().default('100-1000'),
+    xPaddingBytes: XHttpRangeSchema.default('100-1000'),
     xPaddingObfsMode: z.boolean().default(false),
     xPaddingKey: z.string().default(''),
     xPaddingHeader: z.string().default(''),
@@ -93,7 +97,7 @@ export const XHttpStreamSettingsSchema = z.preprocess(
     // ASCII charset. sessionIDLength: dash-range string (e.g. '8-16'); only
     // honored when a table is set. xray-core enforces the room-size minimum.
     sessionIDTable: z.string().default(''),
-    sessionIDLength: z.string().default(''),
+    sessionIDLength: XHttpRangeSchema.default(''),
     seqPlacement: z.string().default(''),
     seqKey: z.string().default(''),
     uplinkDataPlacement: z.string().default(''),
@@ -101,10 +105,10 @@ export const XHttpStreamSettingsSchema = z.preprocess(
     // Empty default on purpose: xray-core already defaults to 1MB/30ms, and
     // baking the literal values into every config and share link gives DPI a
     // stable fingerprint (#5141 — TSPU keys on scMinPostsIntervalMs=30).
-    scMaxEachPostBytes: z.string().default(''),
+    scMaxEachPostBytes: XHttpRangeSchema.default(''),
     noSSEHeader: z.boolean().default(false),
     scMaxBufferedPosts: z.number().int().min(0).default(30),
-    scStreamUpServerSecs: z.string().default('20-80'),
+    scStreamUpServerSecs: XHttpRangeSchema.default('20-80'),
     serverMaxHeaderBytes: z.number().int().min(0).default(0),
     uplinkHTTPMethod: z.string().default(''),
     headers: WsHeaderMapSchema.default({}),
@@ -114,7 +118,7 @@ export const XHttpStreamSettingsSchema = z.preprocess(
     // round-trip on both sides.
     // - scMinPostsIntervalMs: preserved when non-default (stripped at '' or '30')
     // - uplinkChunkSize & noGRPCHeader: outbound-only; stripped from inbound wire
-    scMinPostsIntervalMs: z.string().default(''),
+    scMinPostsIntervalMs: XHttpRangeSchema.default(''),
     uplinkChunkSize: z.number().int().min(0).default(0),
     noGRPCHeader: z.boolean().default(false),
     xmux: XHttpXmuxSchema.optional(),

@@ -93,7 +93,7 @@ func TestXrayAPI_E2E(t *testing.T) {
 	waitForXrayAPIReady(t, &api, apiPort)
 
 	// --- outbounds ---
-	socksOutbound := []byte(`{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":10808}]},"tag":"test-out"}`)
+	socksOutbound := []byte(`{"protocol":"socks","settings":{"address":"127.0.0.1","port":10808},"tag":"test-out"}`)
 	if err := api.AddOutbound(socksOutbound); err != nil {
 		t.Fatalf("AddOutbound: %v", err)
 	}
@@ -196,42 +196,6 @@ func TestXrayAPI_E2E(t *testing.T) {
 	}
 	if res.Matched {
 		t.Fatalf("TestRoute(no match) = %+v, want unmatched (default outbound)", res)
-	}
-
-	// --- balancer info + override ---
-	info, err := api.GetBalancerInfo("b1")
-	if err != nil {
-		t.Fatalf("GetBalancerInfo: %v", err)
-	}
-	if info.Override != "" {
-		t.Fatalf("fresh balancer must have no override, got %q", info.Override)
-	}
-	if err := api.SetBalancerTarget("b1", "blocked"); err != nil {
-		t.Fatalf("SetBalancerTarget: %v", err)
-	}
-	info, err = api.GetBalancerInfo("b1")
-	if err != nil {
-		t.Fatalf("GetBalancerInfo after override: %v", err)
-	}
-	if info.Override != "blocked" {
-		t.Fatalf("override = %q, want blocked", info.Override)
-	}
-	res, err = api.TestRoute(RouteTestRequest{Domain: "example.com", Port: 7777, Network: "tcp"})
-	if err != nil {
-		t.Fatalf("TestRoute(overridden balancer): %v", err)
-	}
-	if res.OutboundTag != "blocked" {
-		t.Fatalf("overridden balancer must route to blocked, got %+v", res)
-	}
-	if err := api.SetBalancerTarget("b1", ""); err != nil {
-		t.Fatalf("SetBalancerTarget(clear): %v", err)
-	}
-	info, err = api.GetBalancerInfo("b1")
-	if err != nil {
-		t.Fatalf("GetBalancerInfo after clear: %v", err)
-	}
-	if info.Override != "" {
-		t.Fatalf("override after clear = %q, want empty", info.Override)
 	}
 }
 

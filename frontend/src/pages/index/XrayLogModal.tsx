@@ -6,7 +6,6 @@ import { DownloadOutlined, SyncOutlined } from '@ant-design/icons';
 
 import { HttpUtil, FileManager, IntlUtil, PromiseUtil } from '@/utils';
 import { activateOnKey } from '@/utils/a11y';
-import { useDatepicker } from '@/hooks/useDatepicker';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import './XrayLogModal.css';
 
@@ -64,7 +63,6 @@ const AUTO_UPDATE_INTERVAL = 5000;
 export default function XrayLogModal({ open, onClose }: XrayLogModalProps) {
   const { t } = useTranslation();
   const uid = useId();
-  const { datepicker } = useDatepicker();
   const { isMobile } = useMediaQuery();
   const [rows, setRows] = useState('20');
   const [filter, setFilter] = useState('');
@@ -77,20 +75,29 @@ export default function XrayLogModal({ open, onClose }: XrayLogModalProps) {
 
   const orderedLogs = useMemo(() => [...logs].reverse(), [logs]);
 
+  // Read at request time, so typing does not start a search before Enter.
+  const filterRef = useRef(filter);
+  useEffect(() => {
+    filterRef.current = filter;
+  });
+
+  const latestRequest = useRef(0);
   const runRefresh = useCallback(async () => {
+    const request = ++latestRequest.current;
     try {
       const msg = await HttpUtil.post<XrayLogEntry[]>(`/panel/api/server/xraylogs/${rows}`, {
-        filter,
+        filter: filterRef.current,
         showDirect,
         showBlocked,
         showProxy,
       });
+      if (request !== latestRequest.current) return;
       if (msg?.success) setLogs(msg.obj || []);
       await PromiseUtil.sleep(300);
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
-  }, [rows, filter, showDirect, showBlocked, showProxy]);
+  }, [rows, showDirect, showBlocked, showProxy]);
 
   const refresh = useCallback(() => {
     setLoading(true);
@@ -124,12 +131,12 @@ export default function XrayLogModal({ open, onClose }: XrayLogModalProps) {
   }, [open, autoUpdate]);
 
   function fullDate(value?: string | number): string {
-    return IntlUtil.formatDate(value, datepicker);
+    return IntlUtil.formatDate(value);
   }
 
   function download() {
     if (!Array.isArray(logs) || logs.length === 0) {
-      FileManager.downloadTextFile('', 'x-ui.log');
+      FileManager.downloadTextFile('', 'link-access.log');
       return;
     }
     const lines = logs
@@ -145,7 +152,7 @@ export default function XrayLogModal({ open, onClose }: XrayLogModalProps) {
         }
       })
       .join('\n');
-    FileManager.downloadTextFile(lines, 'x-ui.log');
+    FileManager.downloadTextFile(lines, 'link-access.log');
   }
 
   return (
@@ -166,7 +173,7 @@ export default function XrayLogModal({ open, onClose }: XrayLogModalProps) {
             tabIndex={0}
             aria-label={t('refresh')}
             onClick={refresh}
-            onKeyDown={activateOnKey(refresh)}
+            onKeyDown={(e) => activateOnKey(refresh)(e)}
           />
         </>
       }

@@ -1,80 +1,66 @@
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Card, theme } from 'antd';
+import { Link } from 'react-router';
+import { Alert, Button, Card, Spin, Tag } from 'antd';
 
-import { Sparkline } from '@/components/viz';
-import type { Status } from '@/models/status';
+import { useConnections } from '@/api/queries/useConnections';
+import type { ConnectionView } from '@/generated/types';
+import { CONNECTION_TYPES } from '@/pages/settings/connectionModel';
 
-interface ConnectionsCardProps {
-  status: Status;
-  tcp: number[];
-  udp: number[];
-  labels: string[];
-  isMobile: boolean;
-}
-
-export default function ConnectionsCard({
-  status,
-  tcp,
-  udp,
-  labels,
-  isMobile,
-}: ConnectionsCardProps) {
+export default function ConnectionsCard() {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
-  const accent = token.colorPrimary;
-  const udpColor = token.colorTextTertiary;
+  const { data = [], isPending, isError, error, refetch } = useConnections();
 
-  const referenceLines = useMemo(
-    () => [
-      { y: status.udpCount, color: udpColor, dash: '2 4' },
-      { y: status.tcpCount, color: accent, dash: '2 4' },
-    ],
-    [status.tcpCount, status.udpCount, accent, udpColor],
-  );
+  function typeLabel(connection: ConnectionView): string {
+    const known = CONNECTION_TYPES.find(({ value }) => value === connection.type);
+    return known ? t(known.labelKey) : connection.type;
+  }
+
+  function renderList() {
+    if (isPending) return <Spin />;
+    if (isError) {
+      return (
+        <Alert
+          type="error"
+          showIcon
+          title={error.message}
+          action={
+            <Button size="small" onClick={() => void refetch()}>
+              {t('refresh')}
+            </Button>
+          }
+        />
+      );
+    }
+    if (!data.length) return <p className="ov-empty">{t('pages.index.noConnections')}</p>;
+    return (
+      <ul className="ov-connections">
+        {data.map((connection) => (
+          <li key={connection.id}>
+            <span className="ov-connection-name">{connection.name}</span>
+            <Tag color={connection.enabled ? 'success' : undefined}>
+              {t(
+                connection.enabled
+                  ? 'pages.settings.connections.on'
+                  : 'pages.settings.connections.off',
+              )}
+            </Tag>
+            <span className="ov-connection-type">{typeLabel(connection)}</span>
+            <span className="ov-connection-address">
+              {connection.address}:{connection.port}
+            </span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   return (
-    <Card hoverable styles={{ body: { padding: 0 } }}>
-      <div className="ov-wide-head ov-wide-head-stack">
-        <div className="ov-kicker">{t('pages.index.connectionCount')}</div>
-        <div className="ov-conn-total">
-          <span className="ov-tile-number">{status.tcpCount + status.udpCount}</span>
-          <span className="ov-tile-unit">{t('pages.index.openSockets')}</span>
-        </div>
-      </div>
-
-      <div className="ov-conn-legend">
-        <div className="ov-legend-label">
-          <span className="ov-swatch" style={{ background: accent }} />
-          TCP
-          <span className="ov-legend-num">{status.tcpCount.toLocaleString()}</span>
-        </div>
-        <div className="ov-legend-label">
-          <span className="ov-swatch" style={{ background: udpColor }} />
-          UDP
-          <span className="ov-legend-num">{status.udpCount.toLocaleString()}</span>
-        </div>
-      </div>
-
-      <div className="ov-wide-chart">
-        <Sparkline
-          data={tcp}
-          data2={udp}
-          labels={labels}
-          height={isMobile ? 120 : 170}
-          strokeWidth={1.5}
-          fillOpacity={0.24}
-          showTooltip
-          showLegend={false}
-          valueMax={null}
-          stroke={accent}
-          stroke2={udpColor}
-          name1="TCP"
-          name2="UDP"
-          yFormatter={(v) => Math.round(v).toLocaleString()}
-          referenceLines={referenceLines}
-        />
-      </div>
+    <Card
+      size="small"
+      title={t('pages.settings.connections.title')}
+      extra={<Link to="/settings#connections">{t('pages.index.changeConnections')}</Link>}
+    >
+      {renderList()}
     </Card>
   );
 }

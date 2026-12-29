@@ -6,9 +6,7 @@ import { ExternalProxyEntrySchema } from './external-proxy';
 import { FinalMaskStreamSettingsSchema } from './finalmask';
 import { GrpcStreamSettingsSchema } from './grpc';
 import { HttpUpgradeStreamSettingsSchema } from './httpupgrade';
-import { HysteriaStreamSettingsSchema } from './hysteria';
 import { KcpStreamSettingsSchema } from './kcp';
-import { MasqueStreamSettingsSchema } from './masque';
 import { SockoptStreamSettingsSchema } from './sockopt';
 import { TcpStreamSettingsSchema } from './tcp';
 import { WsStreamSettingsSchema } from './ws';
@@ -19,26 +17,14 @@ export * from './external-proxy';
 export * from './finalmask';
 export * from './grpc';
 export * from './httpupgrade';
-export * from './hysteria';
 export * from './kcp';
-export * from './masque';
 export * from './sockopt';
 export * from './tcp';
 export * from './ws';
 export * from './xdrive';
 export * from './xhttp';
 
-export const NetworkSchema = z.enum([
-  'tcp',
-  'kcp',
-  'ws',
-  'grpc',
-  'httpupgrade',
-  'xhttp',
-  'hysteria',
-  'xdrive',
-  'masque',
-]);
+export const NetworkSchema = z.enum(['tcp', 'kcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'xdrive']);
 export type Network = z.infer<typeof NetworkSchema>;
 
 // Tagged-wrapper DU on `network`. The wire shape uses an asymmetric per-
@@ -46,10 +32,6 @@ export type Network = z.infer<typeof NetworkSchema>;
 // `settings` object — same pattern Xray ships and the panel's StreamSettings
 // class flattens via toJson. Each branch carries only the matching key so
 // fixtures round-trip byte-identical.
-//
-// `hysteria` is only valid when the parent protocol is hysteria — the
-// network selector hides it for other protocols. xray-core enforces
-// the constraint server-side too.
 const TransportNetworkSettingsSchema = z.discriminatedUnion('network', [
   z.object({ network: z.literal('tcp'), tcpSettings: TcpStreamSettingsSchema }),
   z.object({ network: z.literal('kcp'), kcpSettings: KcpStreamSettingsSchema }),
@@ -60,9 +42,6 @@ const TransportNetworkSettingsSchema = z.discriminatedUnion('network', [
     httpupgradeSettings: HttpUpgradeStreamSettingsSchema,
   }),
   z.object({ network: z.literal('xhttp'), xhttpSettings: XHttpStreamSettingsSchema }),
-  z.object({ network: z.literal('hysteria'), hysteriaSettings: HysteriaStreamSettingsSchema }),
-  // `masque` pairs only with the masque protocol, in both directions.
-  z.object({ network: z.literal('masque'), masqueSettings: MasqueStreamSettingsSchema }),
   // The stream-level address/port is the domain front XDRIVE dials for its storage API.
   z.object({
     network: z.literal('xdrive'),
@@ -72,11 +51,8 @@ const TransportNetworkSettingsSchema = z.discriminatedUnion('network', [
   }),
 ]);
 
-// Wireguard (always a UDP listener) and Tunnel (dokodemo-door) expose no
-// user-selectable transport: their streamSettings carries no `network` key —
-// only security/sockopt, and Tunnel relies on `sockopt.tproxy` for its TProxy
-// mode. The transportless branch accepts that shape (network absent), while a
-// present-but-invalid network still fails both branches so a typo can't slip
+// The transportless branch accepts streamSettings with no `network` key, while
+// a present-but-invalid network still fails both branches so a typo can't slip
 // through. `network: never().optional()` reads as "this key must be absent".
 //
 // The preprocess folds `method` — xray-core v26.7.11's preferred alias for

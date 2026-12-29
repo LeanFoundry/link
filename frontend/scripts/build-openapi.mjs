@@ -19,16 +19,10 @@ const outPath = join(__dirname, '..', 'public', 'openapi.json');
 const PANEL_VERSION = process.env.X_UI_VERSION || '3.x';
 
 const SECURITY_SCHEMES = {
-  bearerAuth: {
-    type: 'http',
-    scheme: 'bearer',
-    description:
-      'Scoped API token from Settings → Security → API Token. Send as `Authorization: Bearer <token>`.',
-  },
   cookieAuth: {
     type: 'apiKey',
     in: 'cookie',
-    name: '3x-ui',
+    name: 'Link',
     description: 'Session cookie set by POST /login. Browser-only.',
   },
 };
@@ -339,17 +333,17 @@ export function buildSpec() {
   return {
     openapi: '3.0.3',
     info: {
-      title: '3X-UI Panel API',
+      title: 'Link Panel API',
       version: PANEL_VERSION,
       description:
-        'Programmatic interface to a 3X-UI panel. Authenticate either by logging in (cookie) or with a scoped API token from Settings → Security → API Token (Bearer). Token access is limited by its admin, monitor, node-sync, or node-admin scope; treat admin tokens like the panel password.',
+        'Programmatic interface to a Link panel. Authenticate by logging in; the session cookie authorizes each call.',
     },
     servers: [{ url: '/', description: 'Current panel (basePath aware)' }],
     components: {
       securitySchemes: SECURITY_SCHEMES,
       schemas: { ...SCHEMAS, WebSocketEnvelope: websocketEnvelopeSchema },
     },
-    security: [{ bearerAuth: [] }, { cookieAuth: [] }],
+    security: [{ cookieAuth: [] }],
     tags,
     paths,
   };

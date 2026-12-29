@@ -128,7 +128,7 @@ export default function RuleCardList({
               </Dropdown>
               <Switch
                 size="small"
-                aria-label={t('enable')}
+                aria-label={t('enabled')}
                 checked={rule.enabled !== false}
                 onChange={(checked) => toggleRule(index, checked)}
                 disabled={isApiRule(rule)}

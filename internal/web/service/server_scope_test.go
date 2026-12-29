@@ -15,7 +15,7 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/util/sys"
 )
 
-func TestContainerStatusOnlyOverridesCPUSwapAndUptime(t *testing.T) {
+func TestContainerStatusOnlyOverridesCPUAndUptime(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XUI_DB_FOLDER", root)
 	dbtest.InitDB(t, filepath.Join(root, "test.db"))
@@ -45,10 +45,10 @@ func TestContainerStatusOnlyOverridesCPUSwapAndUptime(t *testing.T) {
 	}
 	t.Setenv("HOST_PROC", proc)
 	t.Setenv("HOST_SYS", filepath.Join(root, "sys"))
-	svc := &ServerService{cachedIPv4: "192.0.2.1", cachedIPv6: "N/A", nextIPv4Lookup: time.Now().Add(time.Hour), nextIPv6Lookup: time.Now().Add(time.Hour), cachedCpuSpeedMhz: 5000, lxcMetrics: sys.LXCReader{ProcRoot: proc, CgroupRoot: cg}}
+	svc := &ServerService{cachedCpuSpeedMhz: 5000, lxcMetrics: sys.LXCReader{ProcRoot: proc, CgroupRoot: cg}}
 	previous := &Status{T: time.Now().Add(-time.Second)}
 	got := svc.GetStatus(previous)
-	if got.ResourceScope != "container" || got.CpuCores != 2 || got.LogicalPro != 2 || got.CpuSpeedMhz != 0 || got.Swap.Total != 512<<20 || got.Swap.Current != 19357696 || got.Uptime != 52624 {
+	if got.ResourceScope != "container" || got.CpuCores != 2 || got.LogicalPro != 2 || got.CpuSpeedMhz != 0 || got.Uptime != 52624 {
 		t.Fatalf("incorrect corrected resources: %+v", got)
 	}
 	if got.Mem.Total != 2<<30 || got.Mem.Current != 128<<20 || !reflect.DeepEqual(got.Loads, []float64{1.25, 2.5, 3.75}) || got.DiskTraffic.Read != 1024 || got.DiskTraffic.Write != 2048 || got.DiskIO.Read == 0 || got.DiskIO.Write == 0 {
@@ -65,7 +65,7 @@ func TestContainerStatusOnlyOverridesCPUSwapAndUptime(t *testing.T) {
 	if err = json.Unmarshal(raw, &wire); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"cpu", "cpuCores", "logicalPro", "swap", "uptime", "mem", "loads", "diskIO", "diskTraffic", "resourceScope", "unavailableMetrics"} {
+	for _, key := range []string{"cpu", "cpuCores", "logicalPro", "uptime", "mem", "loads", "diskIO", "diskTraffic", "resourceScope", "unavailableMetrics"} {
 		if _, ok := wire[key]; !ok {
 			t.Fatalf("API field lost: %s", key)
 		}
@@ -85,23 +85,22 @@ func TestScopedResourcesLeaveUnrelatedStatusUntouched(t *testing.T) {
 	status.DiskTraffic.Read, status.DiskTraffic.Write = 99, 101
 	status.DiskIO.Read, status.DiskIO.Write = 11, 12
 	before := *status
-	applyLXCStats(status, &sys.LXCStats{Scope: "container", CPUs: 2, SwapUsed: 8, SwapTotal: 512, Uptime: 15})
+	applyLXCStats(status, &sys.LXCStats{Scope: "container", CPUs: 2, Uptime: 15})
 	if status.Mem != before.Mem || status.DiskTraffic != before.DiskTraffic || status.DiskIO != before.DiskIO || !reflect.DeepEqual(status.Loads, before.Loads) {
 		t.Fatalf("unrelated status overwritten: %+v", status)
 	}
 }
 
-func TestContainerHistorySeparatesOnlyCPUAndSwap(t *testing.T) {
+func TestContainerHistorySeparatesOnlyCPU(t *testing.T) {
 	old := systemMetrics
 	systemMetrics = newMetricHistory()
 	defer func() { systemMetrics = old }()
 	now := time.Now()
 	systemMetrics.append("cpu", now, 90)
-	systemMetrics.append("swap", now, 62)
 	for key, value := range map[string]float64{"mem": 6, "load1": 1.25, "diskRead": 1024, "netUp": 7} {
 		systemMetrics.append(key, now, value)
 	}
-	status := &Status{T: now, ResourceScope: "container", Cpu: 10, Loads: []float64{1.25, 2.5, 3.75}, UnavailableMetrics: []string{"swap"}}
+	status := &Status{T: now, ResourceScope: "container", Cpu: 10, Loads: []float64{1.25, 2.5, 3.75}}
 	status.Mem.Total, status.Mem.Current = 100, 6
 	status.DiskIO.Read, status.NetIO.Up = 1024, 7
 	svc := &ServerService{lastStatus: status}
@@ -114,9 +113,6 @@ func TestContainerHistorySeparatesOnlyCPUAndSwap(t *testing.T) {
 	if host := native.AggregateCpuHistory(2, 60); len(host) != 1 || host[0]["cpu"] != float64(90) {
 		t.Fatalf("legacy CPU changed: %v", host)
 	}
-	if points := svc.AggregateSystemMetric("swap", 2, 60); len(points) != 0 {
-		t.Fatalf("missing swap became zero: %v", points)
-	}
 	for key, want := range map[string]float64{"mem": 6, "load1": 1.25, "diskRead": 1024, "netUp": 7} {
 		if svc.systemMetricKey(key) != key {
 			t.Fatalf("unrelated history renamed: %s", key)
@@ -126,19 +122,14 @@ func TestContainerHistorySeparatesOnlyCPUAndSwap(t *testing.T) {
 			t.Fatalf("unrelated %s history=%v", key, points)
 		}
 	}
-	status.UnavailableMetrics = nil
-	svc.AppendStatusSample(now, status)
-	if points := svc.AggregateSystemMetric("swap", 2, 60); len(points) != 1 || points[0]["v"] != float64(0) {
-		t.Fatalf("disabled swap lost: %v", points)
-	}
 	snapshot := systemMetrics.snapshot()
-	for _, key := range []string{"cpu", "swap", containerHistoryPrefix + "cpu", containerHistoryPrefix + "swap"} {
+	for _, key := range []string{"cpu", containerHistoryPrefix + "cpu"} {
 		if _, ok := snapshot[key]; !ok {
 			t.Fatalf("missing preserved series: %s", key)
 		}
 	}
 	for key := range snapshot {
-		if len(key) > len(containerHistoryPrefix) && key[:len(containerHistoryPrefix)] == containerHistoryPrefix && key != containerHistoryPrefix+"cpu" && key != containerHistoryPrefix+"swap" {
+		if len(key) > len(containerHistoryPrefix) && key[:len(containerHistoryPrefix)] == containerHistoryPrefix && key != containerHistoryPrefix+"cpu" {
 			t.Fatalf("unexpected scoped metric: %s", key)
 		}
 	}

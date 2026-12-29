@@ -75,3 +75,32 @@ func TestPeriodicTrafficResetReenablesQuotaDisabledInbound(t *testing.T) {
 		})
 	}
 }
+
+// Catches a boundary that drifts from what cron schedules, mostly at month ends.
+func TestLatestResetBoundary(t *testing.T) {
+	at := func(s string) time.Time {
+		v, err := time.ParseInLocation("2006-01-02 15:04", s, time.UTC)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, tc := range []struct {
+		period Period
+		day    int
+		now    string
+		want   string
+	}{
+		{"hourly", 1, "2026-03-11 14:25", "2026-03-11 14:00"},
+		{"daily", 1, "2026-03-11 14:25", "2026-03-11 00:00"},
+		{"weekly", 1, "2026-03-11 14:25", "2026-03-08 00:00"},
+		{"monthly", 11, "2026-03-11 00:00", "2026-03-11 00:00"},
+		{"monthly", 12, "2026-03-11 14:25", "2026-02-12 00:00"},
+		{"monthly", 31, "2026-03-11 14:25", "2026-02-28 00:00"},
+		{"monthly", 31, "2026-01-15 14:25", "2025-12-31 00:00"},
+	} {
+		if got := latestResetBoundary(tc.period, tc.day, at(tc.now)); !got.Equal(at(tc.want)) {
+			t.Errorf("%s day %d at %s: boundary = %s, want %s", tc.period, tc.day, tc.now, got.Format(time.DateTime), tc.want)
+		}
+	}
+}

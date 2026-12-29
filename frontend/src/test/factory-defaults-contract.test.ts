@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { matchesFactoryDefault } from '@/components/ui/DefaultSettingTag';
+import { AllSettingSchema as GoAllSettingSchema } from '@/generated/zod';
 import { AllSetting } from '@/models/setting';
 
 /*
@@ -40,8 +41,14 @@ describe('factory defaults contract', () => {
 
   it('parses a plausible slice of the Go map', () => {
     expect(goDefaults.webPort).toBe('2053');
-    expect(goDefaults.subPort).toBe('2096');
-    expect(sharedKeys.length).toBeGreaterThan(20);
+    expect(goDefaults.sessionMaxAge).toBe('360');
+    expect(sharedKeys.length).toBeGreaterThan(3);
+  });
+
+  // The form posts only what the model carries, and the server rejects a save missing a field.
+  it('carries every setting the server saves', () => {
+    const dropped = Object.keys(GoAllSettingSchema.shape).filter((key) => !(key in frontend));
+    expect(dropped).toEqual([]);
   });
 
   it.each(sharedKeys)('frontend default for %s matches the shipped default', (key) => {

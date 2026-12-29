@@ -1,6 +1,3 @@
-import type { NodeRecord } from '@/api/queries/useNodesQuery';
-import type { HostRecord } from '@/schemas/api/host';
-
 export interface StreamHints {
   network: string;
   isTls: boolean;
@@ -8,17 +5,7 @@ export interface StreamHints {
 }
 
 export type ProtocolFlags = {
-  isVMess?: boolean;
   isVLess?: boolean;
-  isTrojan?: boolean;
-  isSS?: boolean;
-  isHysteria?: boolean;
-  isMixed?: boolean;
-  isHTTP?: boolean;
-  isWireguard?: boolean;
-  isAmneziawg?: boolean;
-  isTuic?: boolean;
-  isTunnel?: boolean;
 };
 
 export interface DBInboundRecord extends ProtocolFlags {
@@ -33,7 +20,6 @@ export interface DBInboundRecord extends ProtocolFlags {
   total: number;
   expiryTime: number;
   _expiryTime: { valueOf(): number } | null;
-  nodeId?: number | null;
   settings: unknown;
   streamSettings: unknown;
 }
@@ -56,14 +42,14 @@ export type RowAction =
   | 'edit'
   | 'showInfo'
   | 'export'
-  | 'subs'
   | 'clipboard'
   | 'delete'
   | 'resetTraffic'
   | 'delAllClients'
-  | 'clone';
+  | 'clone'
+  | 'connections';
 
-export type GeneralAction = 'import' | 'export' | 'subs' | 'resetInbounds';
+export type GeneralAction = 'import' | 'export' | 'resetInbounds';
 
 export interface InboundListProps {
   dbInbounds: DBInboundRecord[];
@@ -73,12 +59,7 @@ export interface InboundListProps {
   inboundSpeed: Record<number, InboundSpeedEntry>;
   expireDiff: number;
   trafficDiff: number;
-  pageSize: number;
   isMobile: boolean;
-  subEnable: boolean;
-  nodesById: Map<number, NodeRecord>;
-  hasActiveNode: boolean;
-  hosts: HostRecord[];
   onAddInbound: () => void;
   onGeneralAction: (key: GeneralAction) => void;
   onRowAction: (action: { key: RowAction; dbInbound: DBInboundRecord }) => void;

@@ -13,10 +13,13 @@ import (
 	"time"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
+	"github.com/mhsanaei/3x-ui/v3/internal/database/dbtest"
+	xuilogger "github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/global"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
 	"github.com/gin-gonic/gin"
+	"github.com/op/go-logging"
 )
 
 // A successful import must schedule the panel restart itself: the browser's
@@ -37,7 +40,11 @@ func TestImportDBSchedulesPanelRestart(t *testing.T) {
 		t.Fatalf("read upload: %v", err)
 	}
 
-	newHostTestDB(t)
+	xuilogger.InitLogger(logging.ERROR)
+	gin.SetMode(gin.TestMode)
+	dbDir := t.TempDir()
+	t.Setenv("XUI_DB_FOLDER", dbDir)
+	dbtest.InitDB(t, filepath.Join(dbDir, "x-ui.db"))
 	binDir := t.TempDir()
 	t.Setenv("XUI_BIN_FOLDER", binDir)
 	t.Setenv("XUI_LOG_FOLDER", t.TempDir())
@@ -75,7 +82,10 @@ func TestImportDBSchedulesPanelRestart(t *testing.T) {
 	w := httptest.NewRecorder()
 	engine.ServeHTTP(w, req)
 
-	var env hostEnvelope
+	var env struct {
+		Success bool   `json:"success"`
+		Msg     string `json:"msg"`
+	}
 	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
 		t.Fatalf("decode envelope: %v body=%s", err, w.Body.String())
 	}

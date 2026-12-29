@@ -1,7 +1,7 @@
 # Review instructions
 
-3x-ui is a Go (Gin + GORM) web panel that generates configuration, share links
-and subscriptions for other programs — Xray-core, mihomo, sing-box, mtg-multi —
+Link is a Go (Gin + GORM) web panel that generates configuration and share links
+for other programs — Xray-core and sing-box —
 and is deployed by operators who upgrade in place. Judge findings by what
 breaks for those consumers and operators, not by style.
 
@@ -39,24 +39,21 @@ the comment.
 ## What HIGH means here
 
 - Security on the exposed surfaces: `internal/web/controller/`, session and
-  middleware code, the PUBLIC `internal/sub/` subscription server, and Xray
+  middleware code, the OIDC login and `/me` portal, and Xray
   config generation in `internal/xray/`.
 - A state-changing inbound or client operation that bypasses `runtime.Runtime`
   (`internal/web/runtime/`) and calls `internal/xray/api.go` directly, or
   dispatches from a controller or cron job. It passes every local test and
-  silently breaks every multi-node deployment.
+  skips the runtime abstraction.
 - A schema or model change without a matching hand-written migration in
   `internal/database/db.go`, one that behaves differently on SQLite and
   PostgreSQL, or one that loses or overwrites operator data on upgrade or
   rollback. There are no migration files and no down-migrations.
 - A change to what the panel emits on the wire — Xray config JSON, share
-  links, subscription/Clash YAML, mtg-multi TOML, AmneziaWG obfuscation
-  parameters — that a downstream client would reject or read differently, or
-  that makes two independent implementations of the same output diverge: the
-  three link implementations (Go `internal/util/link/` + `internal/sub/`, TS
-  `frontend/src/lib/xray/`, TS `docs/lib/xray/`), and the AmneziaWG 3.1
-  generator in Go (`internal/amneziawg/params.go`) versus TS
-  (`frontend/src/lib/xray/amneziawg-obfuscation.ts`).
+  links, the sing-box profile — that a downstream client would reject or read
+  differently, or that makes two independent implementations of the same
+  output diverge: the two link implementations (Go
+  `internal/web/service/vless_link.go`, TS `frontend/src/lib/xray/`).
 - Any edit to `.github/workflows/`: this repository runs workflows with
   secrets against a public fork stream. Untrusted expression interpolation
   into `run:` blocks, broadened permissions, weakened guards, or a job that
@@ -70,10 +67,7 @@ the comment.
 - A new `g.POST`/`g.GET` in `internal/web/controller/` needs the whole chain:
   an entry in `frontend/src/pages/api-docs/endpoints.ts`, regenerated
   artefacts (`make gen`), any new API-boundary struct added to `StructAllow`
-  in `tools/openapigen/main.go`, and `frontend/public/openapi.json` copied to
-  `docs/public/openapi.json` with the docs MDX regenerated
-  (`cd docs && pnpm gen:api`). CI checks the first three; the docs copy is
-  checked by nothing — a missed copy is HIGH, not LOW.
+  in `tools/openapigen/main.go`. CI checks each of these.
 - A bug fix carries a test that would fail without the fix. A test that cannot
   tell the broken behaviour from the fixed one passes before and after, so it
   certifies nothing and is itself the finding — asserting only `err != nil` or
@@ -85,7 +79,7 @@ the comment.
 - No second copy of logic the repository already has. A parse, guard,
   formatter or type the change writes afresh usually exists in
   `internal/util/`, in the service it sits in, or in `frontend/src/lib/` —
-  grep for the behaviour, not the name. Two copies drift apart; the three link
+  grep for the behaviour, not the name. Two copies drift apart; the two link
   implementations are what that costs. Rate it by what the drift would break.
 
 ## Try to break it
@@ -103,7 +97,7 @@ than the happy path the author had in mind:
   Xray child restarts, and the cron jobs in `internal/web/job/` then fire
   against whatever survived.
 - **A second actor at the same instant.** Two panel requests, a request racing
-  a cron job, or a sub-node syncing while the master writes. Read-modify-write
+  a cron job. Read-modify-write
   on the same row is where this surfaces.
 - **The same operation twice.** A retried request, a re-sent sync, a job that
   ran late and then again on schedule. Traffic and quota resets and Xray API
@@ -112,9 +106,8 @@ than the happy path the author had in mind:
   with no traffic, an expired or disabled one, a nil settings blob — and the
   other end, the operator with thousands of clients whose loop or query this
   change sits inside.
-- **A dependency that is down.** The Xray gRPC API refusing a call, the
-  mtg-multi management API unreachable, a sub-node offline, PIA or LDAP
-  timing out. What the caller sees, and what state is left behind.
+- **A dependency that is down.** The Xray gRPC API refusing a call or the
+  OIDC identity provider timing out. What the caller sees, and what state is left behind.
 
 Running a case is not reporting it. Each one still has to clear the
 verification bar below — the code path that mishandles it, cited — and a case
@@ -126,7 +119,7 @@ the code already handles is not a finding at all.
   and typecheck, govulncheck, and `npm audit --omit=dev --audit-level=high`.
   A dev-dependency advisory is out of scope on purpose: it ships to nobody.
 - The contents of generated files (`frontend/src/generated/`,
-  `frontend/public/openapi.json`, `docs/public/openapi.json`) or lock files.
+  `frontend/public/openapi.json`) or lock files.
   Those files being STALE after a source change is reportable; their style
   is not.
 - Missing tests for getters, constants, renames or pure map lookups —
@@ -138,13 +131,10 @@ the code already handles is not a finding at all.
 
 ## A higher bar, not silence
 
-Everything named under "What HIGH means here" gets full scrutiny. Two
-areas do not — they earn review, but report there only what you are
+Everything named under "What HIGH means here" gets full scrutiny. One
+area does not — it earns review, but report there only what you are
 near-certain about and that actually breaks something:
 
-- `docs/` — the standalone Fumadocs site, with its own CI and its own
-  dependency tree. `docs/lib/xray/` is the exception and gets full scrutiny:
-  it is the third link implementation.
 - `internal/web/translation/` — the key set is CI's job and the wording of a
   translation is nobody's here.
 
@@ -162,9 +152,9 @@ near-certain about and that actually breaks something:
 - A security finding traces the trust boundary the change sits on — who
   reaches the code, and what authorization, validation, escaping and
   privilege it assumes — against the existing code, not the hunk.
-- A finding triggered by a stored value — a setting, a host field, a client
+- A finding triggered by a stored value — a setting, a client
   limit — names who can store it: an unauthenticated caller, a client, or
-  only an authenticated admin or API token. "Any API client" when only an
+  only an authenticated admin. "Any API client" when only an
   admin can write the value overstates the risk.
 - A claim about what the change does to a caller or a callee needs that file
   read, not inferred from the hunk. A dispatch-rule violation rarely shows
@@ -177,8 +167,8 @@ near-certain about and that actually breaks something:
   explicitly that it is unverified instead of asserting it.
 - "CI passed" is a claim too, and needs the same evidence: say it only of a
   run you actually read. A green one proves less here than it looks — only
-  `postgres-durable-first` runs against PostgreSQL, `go-test` and `race` are
-  SQLite, and `XRAY_E2E_BINARY` and `XUI_SCALE_TEST` are set by no job, so
+  `postgres-durable-first` and `postgres-migration` run against PostgreSQL,
+  `go-test` and `race` are SQLite, and `XRAY_E2E_BINARY` and `XUI_SCALE_TEST` are set by no job, so
   those tests have never run in CI at all. Where a change touches dialect,
   migration or Xray gRPC code that no job exercised, say it is unverified
   rather than repeating a green tick as proof.
@@ -189,12 +179,11 @@ Read in this order, so what runs out is the part that matters least:
 
 1. `.github/workflows/` and anything else that runs with secrets.
 2. The exposed surfaces: `internal/web/controller/`, session and middleware
-   code, `internal/sub/`, Xray config generation in `internal/xray/`.
+   code, Xray config generation in `internal/xray/`.
 3. Schema, model and migration changes in `internal/database/`.
-4. State-changing inbound and client paths, `internal/web/runtime/` and node
-   sync.
-5. What the panel emits on the wire — the link, subscription and sidecar
-   config generators.
+4. State-changing inbound and client paths, and `internal/web/runtime/`.
+5. What the panel emits on the wire — the link and Xray config
+   generators.
 6. Everything else, tests and frontend last.
 
 A partial review says so in its verdict, and its coverage list names every
@@ -258,8 +247,8 @@ Then give exactly one verdict:
 For a feature, answer instead: what user-visible capability it adds; whether
 the panel already offers it or most of it (setting, inbound option, existing
 endpoint); whether it holds across the deployment shapes in "What HIGH means
-here" — multi-node, upgrade over an existing database, every link
-implementation — and which ones it leaves out. Then give one verdict: `Fits`,
+here" — upgrade over an existing database, both link
+implementations — and which ones it leaves out. Then give one verdict: `Fits`,
 `Fits with gaps` or `Overlaps existing` — and, after the tally, a short
 **Design** section: in prose only, the ideas a senior engineer would raise about the
 approach — a simpler model, an existing mechanism it could build on, a case

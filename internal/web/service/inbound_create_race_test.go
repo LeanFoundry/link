@@ -26,7 +26,7 @@ func TestAddInboundConcurrentOverlappingListenersSingleWinner(t *testing.T) {
 			},
 			{
 				Tag: fmt.Sprintf("race-%d-specific", round), Listen: "127.0.0.1",
-				Port: port, Protocol: model.Trojan,
+				Port: port, Protocol: model.VLESS,
 				StreamSettings: `{"network":"tcp"}`, Settings: `{"clients":[]}`,
 			},
 		}

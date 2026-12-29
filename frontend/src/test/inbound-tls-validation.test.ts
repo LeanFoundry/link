@@ -119,20 +119,6 @@ describe('inbound TLS certificate validation', () => {
     },
   );
 
-  it('applies the same certificate requirement to Hysteria TLS', () => {
-    const stream = {
-      network: 'hysteria',
-      hysteriaSettings: {},
-      security: 'tls',
-      tlsSettings: createTlsSettingsWithDefaultCert(),
-    };
-    expect(InboundStreamFormSchema.safeParse(stream).success).toBe(false);
-    expect(
-      InboundStreamFormSchema.safeParse({ ...stream, tlsSettings: { certificates: [fileCert] } })
-        .success,
-    ).toBe(true);
-  });
-
   it('keeps Reality, unsecured, transportless and outbound TLS certificate-free', () => {
     for (const security of [{ security: 'reality', realitySettings: {} }, { security: 'none' }]) {
       expect(

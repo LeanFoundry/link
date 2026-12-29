@@ -79,8 +79,8 @@ export function tlsCertUsesFiles(cert: {
 }
 
 export const TlsClientSettingsSchema = z.object({
-  // '' = None. Hysteria rejects uTLS fingerprints, and a chrome default
-  // silently flipped the form's None back to chrome on every save.
+  // '' = None; a chrome default silently flipped the form's None back to
+  // chrome on every save.
   fingerprint: TlsFingerprintSchema.default(''),
   echConfigList: z.string().default(''),
   pinnedPeerCertSha256: z.array(z.string()).default([]),

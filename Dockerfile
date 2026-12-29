@@ -4,7 +4,7 @@
 FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 COPY internal/web/translation /src/internal/web/translation
 RUN npm run build
@@ -32,10 +32,10 @@ RUN go build -ldflags "-w -s" -o build/x-ui main.go
 RUN ./DockerInit.sh "$TARGETARCH" "$TARGETVARIANT"
 
 # ========================================================
-# Stage: Final Image of 3x-ui
+# Stage: Final Image of Link
 # ========================================================
 FROM alpine
-ENV TZ=Asia/Tehran
+ENV TZ=UTC
 WORKDIR /app
 
 RUN apk add --no-cache --update \
@@ -49,6 +49,7 @@ RUN apk add --no-cache --update \
 COPY --from=builder /app/build/ /app/
 COPY --from=builder /app/DockerEntrypoint.sh /app/
 COPY --from=builder /app/x-ui.sh /usr/bin/x-ui
+COPY LICENSE /app/
 COPY --from=builder /app/internal/web/translation /app/internal/web/translation
 
 

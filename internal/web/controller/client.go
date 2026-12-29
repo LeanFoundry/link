@@ -2,13 +2,10 @@ package controller
 
 import (
 	"encoding/json"
-	"errors"
-	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
-	"github.com/mhsanaei/3x-ui/v3/internal/web/entity"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/websocket"
 
@@ -36,16 +33,17 @@ func parseInboundIdsQuery(raw string) []int {
 }
 
 type ClientController struct {
-	clientService  service.ClientService
-	inboundService service.InboundService
-	xrayService    service.XrayService
-	settingService service.SettingService
-	happGenerator  service.HappLinkGenerator
+	profileURLs
+
+	clientService     service.ClientService
+	inboundService    service.InboundService
+	xrayService       service.XrayService
+	settingService    service.SettingService
+	connectionService service.ConnectionService
 }
 
 func NewClientController(g *gin.RouterGroup) *ClientController {
 	a := &ClientController{}
-	a.happGenerator = service.NewHappService(&a.clientService, &a.settingService)
 	a.initRouter(g)
 	return a
 }
@@ -55,11 +53,10 @@ func (a *ClientController) initRouter(g *gin.RouterGroup) {
 	g.GET("/list/paged", a.listPaged)
 	g.GET("/get/:email", a.get)
 	g.GET("/get/subId/:subId", a.getBySubId)
-	g.GET("/get/tgId/:tgId", a.getByTgId)
 	g.GET("/traffic/:email", a.getTrafficByEmail)
 	g.GET("/subLinks/:subId", a.getSubLinks)
 	g.GET("/links/:email", a.getClientLinks)
-	g.POST("/happLink/:id", a.generateHappLink)
+	g.GET("/profiles/:email", a.getClientProfiles)
 
 	g.POST("/add", a.create)
 	g.POST("/renewalPreview", a.renewalPreview)
@@ -67,7 +64,6 @@ func (a *ClientController) initRouter(g *gin.RouterGroup) {
 	g.POST("/del/:email", a.delete)
 	g.POST("/:email/attach", a.attach)
 	g.POST("/:email/detach", a.detach)
-	g.POST("/:email/externalLinks", a.setExternalLinks)
 	g.GET("/export", a.export)
 	g.POST("/import", a.importClients)
 	g.POST("/delOrphans", a.delOrphans)
@@ -85,14 +81,10 @@ func (a *ClientController) initRouter(g *gin.RouterGroup) {
 	g.POST("/updateTraffic/:email", a.updateTrafficByEmail)
 	g.POST("/ips/:email", a.getIps)
 	g.POST("/clearIps/:email", a.clearIps)
-	g.POST("/hwids/:email", a.getHwids)
-	g.DELETE("/hwids/:email", a.clearHwids)
-	g.DELETE("/hwids/:email/:id", a.deleteHwid)
 	g.POST("/onlines", a.onlines)
-	g.POST("/onlinesByGuid", a.onlinesByGuid)
-	g.POST("/clientIpsByGuid", a.clientIpsByGuid)
 	g.POST("/activeInbounds", a.activeInbounds)
 	g.POST("/lastOnline", a.lastOnline)
+	g.GET("/connected", a.connected)
 }
 
 func (a *ClientController) list(c *gin.Context) {
@@ -110,7 +102,7 @@ func (a *ClientController) renewalPreview(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
-	preview, err := a.clientService.PreviewRenewal(request, &a.settingService)
+	preview, err := a.clientService.PreviewRenewal(request)
 	jsonObj(c, preview, err)
 }
 
@@ -133,10 +125,6 @@ func (a *ClientController) buildClientPayload(rec *model.ClientRecord) (gin.H, e
 	if err != nil {
 		return nil, err
 	}
-	externalLinks, err := a.clientService.GetExternalLinksForRecord(rec.Id)
-	if err != nil {
-		return nil, err
-	}
 	flow, err := a.clientService.EffectiveFlow(nil, rec.Id)
 	if err != nil {
 		return nil, err
@@ -146,16 +134,10 @@ func (a *ClientController) buildClientPayload(rec *model.ClientRecord) (gin.H, e
 	if t, tErr := a.inboundService.GetClientTrafficByEmail(rec.Email); tErr == nil && t != nil {
 		usedTraffic = t.Up + t.Down
 	}
-	tunnelAllowedIPs, err := a.clientService.TunnelAllowedIPsByInbound(&a.inboundService, rec.Email, inboundIds)
-	if err != nil {
-		return nil, err
-	}
 	return gin.H{
-		"client":           rec,
-		"inboundIds":       inboundIds,
-		"externalLinks":    externalLinks,
-		"usedTraffic":      usedTraffic,
-		"tunnelAllowedIPs": tunnelAllowedIPs,
+		"client":      rec,
+		"inboundIds":  inboundIds,
+		"usedTraffic": usedTraffic,
 	}, nil
 }
 
@@ -195,30 +177,6 @@ func (a *ClientController) getBySubId(c *gin.Context) {
 	jsonObj(c, results, nil)
 }
 
-func (a *ClientController) getByTgId(c *gin.Context) {
-	tgIdStr := c.Param("tgId")
-	tgId, err := strconv.ParseInt(tgIdStr, 10, 64)
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
-		return
-	}
-	records, err := a.clientService.GetRecordsByTgID(tgId)
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
-		return
-	}
-	results := make([]gin.H, 0, len(records))
-	for _, rec := range records {
-		payload, err := a.buildClientPayload(rec)
-		if err != nil {
-			jsonMsg(c, I18nWeb(c, "get"), err)
-			return
-		}
-		results = append(results, payload)
-	}
-	jsonObj(c, results, nil)
-}
-
 func (a *ClientController) create(c *gin.Context) {
 	var payload service.ClientCreatePayload
 	if err := c.ShouldBindJSON(&payload); err != nil {
@@ -240,21 +198,18 @@ func (a *ClientController) create(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientAddSuccess"), pendingNodeObj(a.inboundService.AnyNodePending(payload.InboundIds)), nil)
+	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientAddSuccess"), nil)
 }
 
 func (a *ClientController) update(c *gin.Context) {
 	email := c.Param("email")
-	var req struct {
-		model.Client
-		LimitHwid int `json:"limitHwid"`
-	}
+	var req model.Client
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
 	inboundFilter := parseInboundIdsQuery(c.Query("inboundIds"))
-	needRestart, err := a.clientService.UpdateByEmail(&a.inboundService, email, req.Client, req.LimitHwid, inboundFilter...)
+	needRestart, err := a.clientService.UpdateByEmail(&a.inboundService, email, req, inboundFilter...)
 	// Flagged before the error check: a partly-applied edit leaves the change
 	// committed on the inbounds that succeeded, and those still need the restart.
 	if needRestart {
@@ -269,7 +224,7 @@ func (a *ClientController) update(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientUpdateSuccess"), pendingNodeObj(a.clientService.HasPendingNode(&a.inboundService, email)), nil)
+	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientUpdateSuccess"), nil)
 }
 
 func (a *ClientController) delete(c *gin.Context) {
@@ -297,10 +252,6 @@ type attachDetachBody struct {
 	InboundIds []int `json:"inboundIds"`
 }
 
-type externalLinksBody struct {
-	ExternalLinks []service.ExternalLinkInput `json:"externalLinks"`
-}
-
 func (a *ClientController) attach(c *gin.Context) {
 	email := c.Param("email")
 	var body attachDetachBody
@@ -321,22 +272,7 @@ func (a *ClientController) attach(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientAddSuccess"), pendingNodeObj(a.inboundService.AnyNodePending(body.InboundIds)), nil)
-}
-
-func (a *ClientController) setExternalLinks(c *gin.Context) {
-	email := c.Param("email")
-	var body externalLinksBody
-	if err := c.ShouldBindJSON(&body); err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
-		return
-	}
-	if err := a.clientService.SetExternalLinksByEmail(email, body.ExternalLinks); err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
-		return
-	}
-	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientUpdateSuccess"), nil)
-	notifyClientsChanged()
+	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientAddSuccess"), nil)
 }
 
 func (a *ClientController) resetAllTraffics(c *gin.Context) {
@@ -353,12 +289,10 @@ func (a *ClientController) resetAllTraffics(c *gin.Context) {
 }
 
 type bulkAdjustRequest struct {
-	Emails    []string `json:"emails"`
-	AddDays   int      `json:"addDays"`
-	AddBytes  int64    `json:"addBytes"`
-	Flow      string   `json:"flow"`
-	LimitHwid *int     `json:"limitHwid"`
-	AdTag     string   `json:"adTag"`
+	Emails   []string `json:"emails"`
+	AddDays  int      `json:"addDays"`
+	AddBytes int64    `json:"addBytes"`
+	Flow     string   `json:"flow"`
 }
 
 func (a *ClientController) bulkAdjust(c *gin.Context) {
@@ -367,16 +301,19 @@ func (a *ClientController) bulkAdjust(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	result, needRestart, err := a.clientService.BulkAdjust(&a.inboundService, req.Emails, req.AddDays, req.AddBytes, req.Flow, req.LimitHwid, req.AdTag)
+	result, needRestart, err := a.clientService.BulkAdjust(&a.inboundService, req.Emails, req.AddDays, req.AddBytes, req.Flow)
+	// Flagged before the error check: a partly-applied change still needs the restart.
+	if needRestart {
+		a.xrayService.SetToNeedRestart()
+	}
+	if needRestart || err == nil {
+		notifyClientsChanged()
+	}
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
 	jsonObj(c, result, nil)
-	if needRestart {
-		a.xrayService.SetToNeedRestart()
-	}
-	notifyClientsChanged()
 }
 
 type bulkDeleteRequest struct {
@@ -437,15 +374,18 @@ func (a *ClientController) bulkDelete(c *gin.Context) {
 		return
 	}
 	result, needRestart, err := a.clientService.BulkDelete(&a.inboundService, req.Emails, req.KeepTraffic)
+	// Flagged before the error check: a partly-applied change still needs the restart.
+	if needRestart {
+		a.xrayService.SetToNeedRestart()
+	}
+	if needRestart || err == nil {
+		notifyClientsChanged()
+	}
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
 	jsonObj(c, result, nil)
-	if needRestart {
-		a.xrayService.SetToNeedRestart()
-	}
-	notifyClientsChanged()
 }
 
 type bulkEnableRequest struct {
@@ -467,15 +407,18 @@ func (a *ClientController) bulkSetEnable(c *gin.Context, enable bool) {
 		return
 	}
 	result, needRestart, err := a.clientService.BulkSetEnable(&a.inboundService, req.Emails, enable)
+	// Flagged before the error check: a partly-applied change still needs the restart.
+	if needRestart {
+		a.xrayService.SetToNeedRestart()
+	}
+	if needRestart || err == nil {
+		notifyClientsChanged()
+	}
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
 	jsonObj(c, result, nil)
-	if needRestart {
-		a.xrayService.SetToNeedRestart()
-	}
-	notifyClientsChanged()
 }
 
 func (a *ClientController) bulkCreate(c *gin.Context) {
@@ -498,15 +441,18 @@ func (a *ClientController) bulkCreate(c *gin.Context) {
 
 func (a *ClientController) delDepleted(c *gin.Context) {
 	deleted, needRestart, err := a.clientService.DelDepleted(&a.inboundService)
+	// Flagged before the error check: a partly-applied change still needs the restart.
+	if needRestart {
+		a.xrayService.SetToNeedRestart()
+	}
+	if needRestart || err == nil {
+		notifyClientsChanged()
+	}
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
 	jsonObj(c, gin.H{"deleted": deleted}, nil)
-	if needRestart {
-		a.xrayService.SetToNeedRestart()
-	}
-	notifyClientsChanged()
 }
 
 // export returns every client as a {client, inboundIds} list in the standard
@@ -568,15 +514,18 @@ func (a *ClientController) delOrphans(c *gin.Context) {
 func (a *ClientController) resetTrafficByEmail(c *gin.Context) {
 	email := c.Param("email")
 	needRestart, err := a.clientService.ResetTrafficByEmail(&a.inboundService, email)
+	// Flagged before the error check: a partly-applied change still needs the restart.
+	if needRestart {
+		a.xrayService.SetToNeedRestart()
+	}
+	if needRestart || err == nil {
+		notifyClientsChanged()
+	}
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
 	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.resetInboundClientTrafficSuccess"), nil)
-	if needRestart {
-		a.xrayService.SetToNeedRestart()
-	}
-	notifyClientsChanged()
 }
 
 type trafficUpdateRequest struct {
@@ -601,13 +550,8 @@ func (a *ClientController) updateTrafficByEmail(c *gin.Context) {
 
 func (a *ClientController) getIps(c *gin.Context) {
 	email := c.Param("email")
-	infos, err := a.inboundService.GetClientIpsWithNodes(email)
+	infos, err := a.inboundService.GetClientIpInfos(email)
 	jsonObj(c, infos, err)
-}
-
-func (a *ClientController) clientIpsByGuid(c *gin.Context) {
-	data, err := a.inboundService.GetClientIpsByGuid()
-	jsonObj(c, data, err)
 }
 
 func (a *ClientController) clearIps(c *gin.Context) {
@@ -619,47 +563,26 @@ func (a *ClientController) clearIps(c *gin.Context) {
 	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.logCleanSuccess"), nil)
 }
 
-func (a *ClientController) getHwids(c *gin.Context) {
-	infos, err := a.clientService.ListClientHwids(c.Param("email"))
-	jsonObj(c, infos, err)
-}
-
-func (a *ClientController) clearHwids(c *gin.Context) {
-	if err := a.clientService.ClearClientHwids(c.Param("email")); err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.updateSuccess"), err)
-		return
-	}
-	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.logCleanSuccess"), nil)
-}
-
-func (a *ClientController) deleteHwid(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
-		return
-	}
-	if err := a.clientService.DeleteClientHwid(c.Param("email"), id); err != nil {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
-		return
-	}
-	jsonMsg(c, I18nWeb(c, "pages.clients.hwidDeleted"), nil)
-}
-
 func (a *ClientController) onlines(c *gin.Context) {
 	jsonObj(c, a.inboundService.GetOnlineClients(), nil)
 }
 
-func (a *ClientController) onlinesByGuid(c *gin.Context) {
-	jsonObj(c, a.inboundService.GetOnlineClientsByGuid(), nil)
-}
-
 func (a *ClientController) activeInbounds(c *gin.Context) {
-	jsonObj(c, a.inboundService.GetActiveInboundsByGuid(), nil)
+	jsonObj(c, a.inboundService.GetActiveInbounds(), nil)
 }
 
 func (a *ClientController) lastOnline(c *gin.Context) {
 	data, err := a.inboundService.GetClientsLastOnline()
 	jsonObj(c, data, err)
+}
+
+func (a *ClientController) connected(c *gin.Context) {
+	devices, err := a.inboundService.GetConnectedDevices()
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
+	}
+	jsonObj(c, devices, nil)
 }
 
 func (a *ClientController) getTrafficByEmail(c *gin.Context) {
@@ -681,6 +604,37 @@ func (a *ClientController) getSubLinks(c *gin.Context) {
 	jsonObj(c, links, nil)
 }
 
+func (a *ClientController) getClientProfiles(c *gin.Context) {
+	profiles, err := a.clientProfiles(c, c.Param("email"))
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.obtain"), err)
+		return
+	}
+	jsonObj(c, profiles, nil)
+}
+
+func (a *ClientController) clientProfiles(c *gin.Context, email string) ([]service.ClientProfile, error) {
+	client, err := a.clientService.GetRecordByEmail(nil, email)
+	if err != nil {
+		return nil, err
+	}
+	connections, err := a.connectionService.List()
+	if err != nil {
+		return nil, err
+	}
+	profiles := []service.ClientProfile{}
+	for _, conn := range connections {
+		setup, ok, err := a.setupOf(c, client.Email, client.SubID, conn.Slug)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			profiles = append(profiles, service.ClientProfile{Name: conn.Name, Slug: conn.Slug, Split: setup.Split, Full: setup.Full})
+		}
+	}
+	return profiles, nil
+}
+
 func (a *ClientController) getClientLinks(c *gin.Context) {
 	links, err := a.inboundService.GetAllClientLinks(resolveHost(c), c.Param("email"))
 	if err != nil {
@@ -688,26 +642,6 @@ func (a *ClientController) getClientLinks(c *gin.Context) {
 		return
 	}
 	jsonObj(c, links, nil)
-}
-
-func (a *ClientController) generateHappLink(c *gin.Context) {
-	c.Header("Cache-Control", "no-store")
-	clientID, err := strconv.Atoi(c.Param("id"))
-	if err != nil || clientID < 1 {
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), service.ErrHappLinkUnavailable)
-		return
-	}
-	result, err := a.happGenerator.Generate(c.Request.Context(), clientID, c.Request.Host)
-	if err != nil {
-		if errors.Is(err, service.ErrHappSourceTooLong) {
-			// Keep the code exact so clients can localize it without exposing internal error details.
-			c.JSON(http.StatusOK, entity.Msg{Success: false, Msg: "happ_source_too_long", Obj: nil})
-			return
-		}
-		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), service.ErrHappLinkUnavailable)
-		return
-	}
-	jsonObj(c, result, nil)
 }
 
 func (a *ClientController) detach(c *gin.Context) {
@@ -732,7 +666,7 @@ func (a *ClientController) detach(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 		return
 	}
-	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientDeleteSuccess"), pendingNodeObj(a.inboundService.AnyNodePending(body.InboundIds)), nil)
+	jsonMsg(c, I18nWeb(c, "pages.inbounds.toasts.inboundClientDeleteSuccess"), nil)
 }
 
 type bulkResetRequest struct {

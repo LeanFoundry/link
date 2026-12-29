@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen } from '@testing-library/react';
 
-import DnsServerModal from '@/pages/xray/dns/DnsServerModal';
+import DnsServerModal, { type DnsServerValue } from '@/pages/xray/dns/DnsServerModal';
 import { renderWithProviders } from './test-utils';
 
 describe('DnsServerModal', () => {
@@ -41,5 +41,44 @@ describe('DnsServerModal', () => {
     });
 
     expect(onConfirm.mock.calls[0][0]).toMatchObject({ address: '1.1.1.1', id: 'cf' });
+  });
+});
+
+async function confirmServer(server: Record<string, unknown>) {
+  const onConfirm = vi.fn();
+  renderWithProviders(
+    <DnsServerModal
+      open
+      server={server as DnsServerValue}
+      isEdit
+      onClose={() => {}}
+      onConfirm={onConfirm}
+    />,
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  });
+  return onConfirm.mock.calls[0][0];
+}
+
+// A per-server cache flag replaces the global one in xray-core, so an unset one must stay unset.
+describe('DnsServerModal cache overrides', () => {
+  it('writes none for a server that never set them', async () => {
+    const saved = await confirmServer({ address: '1.1.1.1', domains: ['a.example'] });
+
+    expect(saved).not.toHaveProperty('disableCache');
+    expect(saved).not.toHaveProperty('serveStale');
+    expect(saved).not.toHaveProperty('serveExpiredTTL');
+  });
+
+  it('keeps an explicit off or zero override', async () => {
+    const saved = await confirmServer({
+      address: '1.1.1.1',
+      disableCache: false,
+      serveStale: false,
+      serveExpiredTTL: 0,
+    });
+
+    expect(saved).toMatchObject({ disableCache: false, serveStale: false, serveExpiredTTL: 0 });
   });
 });

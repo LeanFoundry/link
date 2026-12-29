@@ -2,24 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ConfigProvider, Tag, Tooltip, message } from 'antd';
+import { ConfigProvider, Tag, message } from 'antd';
 import {
-  ApartmentOutlined,
   CheckCircleFilled,
-  ClockCircleOutlined,
   CloseCircleFilled,
-  CloudServerOutlined,
-  ClusterOutlined,
+  ApiOutlined,
   CodeOutlined,
-  CopyOutlined,
   DashboardOutlined,
   DatabaseOutlined,
-  DiscordOutlined,
-  ExportOutlined,
   FileTextOutlined,
+  GlobalOutlined,
   ImportOutlined,
   LoadingOutlined,
-  MailOutlined,
   MoonOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -28,14 +22,12 @@ import {
   SettingOutlined,
   SunOutlined,
   SwapOutlined,
-  TelegramFilled,
   ToolOutlined,
 } from '@ant-design/icons';
 
-import { ClipboardManager, HttpUtil, SizeFormatter } from '@/utils';
+import { HttpUtil, SizeFormatter } from '@/utils';
 import { activateOnKey } from '@/utils/a11y';
 import { useInboundOptions } from '@/api/queries/useInboundOptions';
-import { useAllSettings } from '@/api/queries/useAllSettings';
 import { useTheme } from '@/hooks/useTheme';
 import { PANEL_ROUTES } from '@/routes/panelRoutes';
 import type { ClientRecord, InboundOption } from '@/schemas/client';
@@ -51,39 +43,17 @@ interface PaletteItem {
   icon: ReactNode;
   tag?: ReactNode;
   action: () => void | Promise<void>;
-  secondaryAction?: {
-    label: string;
-    icon: ReactNode;
-    execute: (e: React.MouseEvent) => void;
-  };
 }
 
 // The search terms of every panel page, so the palette finds it by what it
 // does rather than by its title.
 export const PALETTE_KEYWORDS: Record<string, string[]> = {
   '/': ['overview', 'dashboard', 'cpu', 'ram', 'memory', 'traffic', 'speed'],
-  '/inbounds': [
-    'inbounds',
-    'ports',
-    'vless',
-    'vmess',
-    'reality',
-    'trojan',
-    'shadowsocks',
-    'wireguard',
-    'hysteria',
-    'masque',
-  ],
+  '/my-vpn': ['my vpn', 'devices', 'profile', 'qr', 'sing-box'],
+  '/inbounds': ['inbounds', 'ports', 'vless', 'reality'],
   '/clients': ['clients', 'users', 'sub', 'traffic', 'quota'],
-  '/groups': ['groups', 'tags', 'batch'],
-  '/nodes': ['nodes', 'servers', 'cluster', 'remote nodes'],
-  '/hosts': ['hosts', 'sni', 'domains'],
-  '/outbound': ['outbounds', 'freedom', 'blackhole', 'socks', 'http', 'warp', 'nord', 'pia'],
-  '/routing': ['routing', 'rules', 'geoip', 'geosite', 'direct', 'block'],
-  '/settings': ['settings', 'config', 'port', 'password', 'ssl', 'telegram'],
-  '/xray': ['xray', 'templates', 'balancer', 'dns'],
-  '/api-docs': ['api', 'api docs', 'swagger', 'rest api', 'endpoints'],
-  '/sponsors': ['sponsors', 'sponsor', 'partners'],
+  '/settings': ['settings', 'config', 'port', 'password', 'ssl'],
+  '/xray': ['xray', 'templates', 'dns'],
 };
 
 export default function CommandPalette() {
@@ -92,7 +62,6 @@ export default function CommandPalette() {
   const navigate = useNavigate();
   const { isDark, isUltra, toggleTheme, toggleUltra, antdThemeConfig } = useTheme();
   const { isOpen, close } = useCommandPalette();
-  const { allSetting } = useAllSettings();
   const { data: inbounds = [] } = useInboundOptions();
 
   const [query, setQuery] = useState('');
@@ -216,19 +185,6 @@ export default function CommandPalette() {
     };
   }, [isOpen, debouncedQuery]);
 
-  const copySubscription = useCallback(
-    async (client: ClientRecord) => {
-      if (!client.subId || !allSetting.subURI) {
-        messageApi.warning(t('pages.clients.noSubId'));
-        return;
-      }
-      const link = `${allSetting.subURI}${client.subId}`;
-      const ok = await ClipboardManager.copyText(link);
-      if (ok) messageApi.success(t('copied'));
-    },
-    [allSetting.subURI, messageApi, t],
-  );
-
   const restartXray = useCallback(async () => {
     close();
     const msg = await HttpUtil.post('/panel/api/server/restartXrayService', undefined, {
@@ -294,17 +250,6 @@ export default function CommandPalette() {
             close();
             navigate(`/clients?search=${encodeURIComponent(c.email)}`);
           },
-          secondaryAction:
-            c.subId && allSetting.subURI
-              ? {
-                  label: t('commandPalette.copySubscription'),
-                  icon: <CopyOutlined aria-hidden />,
-                  execute: (e) => {
-                    e.stopPropagation();
-                    copySubscription(c);
-                  },
-                }
-              : undefined,
         });
       });
     }
@@ -392,10 +337,10 @@ export default function CommandPalette() {
 
     const settingsSubSections = [
       {
-        path: '/settings#general',
+        path: '/settings#panel',
         title: `${t('menu.settings')} · ${t('pages.settings.panelSettings')}`,
         subtitle: t('pages.settings.panelSettings'),
-        keywords: ['general', 'webPort', 'webBasePath', 'listenIP', 'ssl', 'certificate'],
+        keywords: ['general', 'webPort', 'webBasePath', 'session', 'language'],
         icon: <SettingOutlined aria-hidden />,
       },
       {
@@ -406,46 +351,18 @@ export default function CommandPalette() {
         icon: <SafetyOutlined aria-hidden />,
       },
       {
-        path: '/settings#telegram',
-        title: `${t('menu.settings')} · ${t('pages.settings.TGBotSettings')}`,
-        subtitle: t('pages.settings.TGBotSettings'),
-        keywords: ['telegram', 'tgbot', 'bot token', 'chat id', 'notifications', 'alerts'],
-        icon: <TelegramFilled aria-hidden />,
+        path: '/settings#connections',
+        title: `${t('menu.settings')} · ${t('pages.settings.connections.title')}`,
+        subtitle: t('pages.settings.connections.title'),
+        keywords: ['connections', 'cdn', 'websocket', 'hysteria2', 'slug'],
+        icon: <ApiOutlined aria-hidden />,
       },
       {
-        path: '/settings#email',
-        title: `${t('menu.settings')} · ${t('pages.settings.emailSettings')}`,
-        subtitle: t('pages.settings.emailSettings'),
-        keywords: ['email', 'smtp', 'mail', 'crash alerts'],
-        icon: <MailOutlined aria-hidden />,
-      },
-      {
-        path: '/settings#discord',
-        title: `${t('menu.settings')} · ${t('pages.settings.discordSettings')}`,
-        subtitle: t('pages.settings.discordSettings'),
-        keywords: ['discord', 'bot', 'channel', 'notifications', 'alerts'],
-        icon: <DiscordOutlined aria-hidden />,
-      },
-      {
-        path: '/settings#subscription',
-        title: `${t('menu.settings')} · ${t('pages.settings.subSettings')}`,
-        subtitle: t('pages.settings.subSettings'),
-        keywords: ['subscription', 'subPort', 'subURI', 'subDomain', 'reverse proxy'],
-        icon: <CloudServerOutlined aria-hidden />,
-      },
-      {
-        path: '/settings#subscription-formats',
-        title: `${t('menu.settings')} · ${t('menu.subFormats')}`,
-        subtitle: t('menu.subFormats'),
-        keywords: ['formats', 'clash', 'sing-box', 'v2ray', 'json', 'sub formats'],
-        icon: <CodeOutlined aria-hidden />,
-      },
-      {
-        path: '/settings#subscription-balancers',
-        title: `${t('menu.settings')} · ${t('pages.settings.subBalancers.menu')}`,
-        subtitle: t('pages.settings.subBalancers.menu'),
-        keywords: ['balancers', 'sub balancers', 'balancer nodes'],
-        icon: <ApartmentOutlined aria-hidden />,
+        path: '/settings#vpn-routing',
+        title: `${t('menu.settings')} · ${t('pages.settings.vpn.title')}`,
+        subtitle: t('pages.settings.vpn.title'),
+        keywords: ['vpn', 'private network', 'cidr', 'dns', 'devices', 'split tunnel'],
+        icon: <GlobalOutlined aria-hidden />,
       },
       {
         path: '/xray#basic',
@@ -456,25 +373,10 @@ export default function CommandPalette() {
       },
       {
         path: '/xray#basic',
-        title: `${t('menu.xray')} · ${t('pages.xray.metricsListen')}`,
-        subtitle: t('pages.xray.metricsListen'),
-        keywords: [
-          'metrics',
-          'prometheus',
-          'statistics',
-          'listen',
-          'statsInbound',
-          'statsOutbound',
-          'metrics_out',
-        ],
+        title: `${t('menu.xray')} · ${t('pages.xray.statistics')}`,
+        subtitle: t('pages.xray.statistics'),
+        keywords: ['statistics', 'statsInbound', 'statsOutbound'],
         icon: <DashboardOutlined aria-hidden />,
-      },
-      {
-        path: '/xray#basic',
-        title: `${t('menu.xray')} · ${t('pages.xray.connectionLimits')}`,
-        subtitle: t('pages.xray.connectionLimits'),
-        keywords: ['limits', 'idle timeout', 'bufferSize', 'connIdle', 'timeout'],
-        icon: <ClockCircleOutlined aria-hidden />,
       },
       {
         path: '/xray#basic',
@@ -484,25 +386,11 @@ export default function CommandPalette() {
         icon: <FileTextOutlined aria-hidden />,
       },
       {
-        path: '/xray#balancer',
-        title: `${t('menu.xray')} · ${t('pages.xray.Balancers')}`,
-        subtitle: t('pages.xray.Balancers'),
-        keywords: ['balancers', 'leastPing', 'roundRobin', 'fallback', 'strategy'],
-        icon: <ClusterOutlined aria-hidden />,
-      },
-      {
         path: '/xray#dns',
         title: `${t('menu.xray')} · DNS`,
         subtitle: 'DNS',
         keywords: ['dns', 'dns servers', 'hosts', 'doh', 'dot', 'cloudflare dns'],
         icon: <DatabaseOutlined aria-hidden />,
-      },
-      {
-        path: '/xray#outbound',
-        title: `${t('menu.xray')} · ${t('pages.xray.Outbounds')}`,
-        subtitle: t('pages.xray.Outbounds'),
-        keywords: ['outbound', 'freedom', 'direct', 'proxy outbounds'],
-        icon: <ExportOutlined aria-hidden />,
       },
       {
         path: '/xray#routing',
@@ -585,20 +473,7 @@ export default function CommandPalette() {
     actions.filter((a) => matches(a.title, a.subtitle, a.keywords)).forEach((a) => list.push(a));
 
     return list;
-  }, [
-    query,
-    clientSearch,
-    inbounds,
-    isDark,
-    isUltra,
-    allSetting.subURI,
-    t,
-    close,
-    navigate,
-    copySubscription,
-    restartXray,
-    cycleTheme,
-  ]);
+  }, [query, clientSearch, inbounds, isDark, isUltra, t, close, navigate, restartXray, cycleTheme]);
 
   const clampedActiveIndex = Math.min(activeIndex, Math.max(0, items.length - 1));
 
@@ -715,26 +590,7 @@ export default function CommandPalette() {
                       </div>
                     </div>
 
-                    <div className="command-palette-item-actions">
-                      {item.tag}
-                      {item.secondaryAction && (
-                        <Tooltip
-                          title={item.secondaryAction.label}
-                          placement="top"
-                          zIndex={2500}
-                          rootClassName="command-palette-tooltip"
-                        >
-                          <button
-                            type="button"
-                            className="command-palette-action-btn"
-                            onClick={item.secondaryAction.execute}
-                            aria-label={item.secondaryAction.label}
-                          >
-                            {item.secondaryAction.icon}
-                          </button>
-                        </Tooltip>
-                      )}
-                    </div>
+                    <div className="command-palette-item-actions">{item.tag}</div>
                   </div>
                 </div>
               );
@@ -757,7 +613,7 @@ export default function CommandPalette() {
                 {t('close')}
               </span>
             </div>
-            <span>3x-ui Command Palette</span>
+            <span>Link Command Palette</span>
           </div>
         </div>
       </div>

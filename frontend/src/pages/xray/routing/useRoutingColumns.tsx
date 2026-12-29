@@ -150,14 +150,14 @@ export function useRoutingColumns({
         ),
       },
       {
-        title: t('enable'),
+        title: t('enabled'),
         align: 'center',
         width: 80,
         key: 'enabled',
         render: (_v, _r, index) => (
           <Switch
             size="small"
-            aria-label={t('enable')}
+            aria-label={t('enabled')}
             checked={_r.enabled !== false}
             onChange={(checked) => toggleRule(index, checked)}
             disabled={isApiRule(_r)}

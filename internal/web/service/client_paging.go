@@ -2,7 +2,6 @@ package service
 
 import (
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +14,7 @@ import (
 )
 
 // ClientSlim is the row-shape used by the clients page. It drops fields the
-// table never reads (UUID, password, auth, flow, security, reverse, tgId)
+// table never reads (UUID, flow, reverse, tgId)
 // so the list payload stays compact even when the panel manages thousands
 // of clients. Modals that need the full record still call /get/:email.
 type ClientSlim struct {
@@ -25,13 +24,13 @@ type ClientSlim struct {
 	TotalGB      int64               `json:"totalGB" example:"53687091200"`
 	ExpiryTime   int64               `json:"expiryTime" example:"1735689600000"`
 	LimitIP      int                 `json:"limitIp" example:"0"`
-	LimitHwid    int                 `json:"limitHwid" example:"0"`
 	Reset        int                 `json:"reset" example:"0"`
 	ResetDay     int                 `json:"resetDay" example:"0"`
 	ResetWeekday int                 `json:"resetWeekday" example:"0"`
 	ResetMax     int                 `json:"resetMax" example:"0"`
-	Group        string              `json:"group,omitempty" example:"staff"`
 	Comment      string              `json:"comment,omitempty" example:"Primary device"`
+	OwnerEmail   string              `json:"ownerEmail,omitempty" example:"alice@example.com"`
+	DeviceName   string              `json:"deviceName,omitempty" example:"Laptop"`
 	InboundIds   []int               `json:"inboundIds" example:"[3,5]"`
 	Traffic      *xray.ClientTraffic `json:"traffic,omitempty"`
 	CreatedAt    int64               `json:"createdAt" example:"1735000000000"`
@@ -60,9 +59,7 @@ type ClientPageParams struct {
 	UsageFrom  int64  `form:"usageFrom"`
 	UsageTo    int64  `form:"usageTo"`
 	AutoRenew  string `form:"autoRenew"`
-	HasTgID    string `form:"hasTgId"`
 	HasComment string `form:"hasComment"`
-	Group      string `form:"group"`
 }
 
 // ClientPageResponse is the shape returned by ListPaged. `Total` is the
@@ -77,7 +74,6 @@ type ClientPageResponse struct {
 	Page     int            `json:"page" example:"1"`
 	PageSize int            `json:"pageSize" example:"25"`
 	Summary  ClientsSummary `json:"summary"`
-	Groups   []string       `json:"groups" example:"[\"staff\",\"trial\"]"`
 }
 
 // ClientsSummary collects per-bucket counts plus the matching email lists so
@@ -117,7 +113,7 @@ const (
 // clientSearchCols are the text columns the search box matches.
 var clientSearchCols = []string{
 	"c.email", "COALESCE(c.sub_id, '')", "COALESCE(c.comment, '')",
-	"COALESCE(c.uuid, '')", "COALESCE(c.password, '')", "COALESCE(c.auth, '')",
+	"COALESCE(c.uuid, '')", "COALESCE(d.owner_email, '')", "COALESCE(d.name, '')",
 }
 
 // caseVariants returns s lower-cased, as typed, upper-cased and title-cased.
@@ -157,7 +153,7 @@ func clientSearchCond(variants []string) (string, []any) {
 }
 
 // clientQuery builds the statements behind the clients page: a clients row
-// joined to its traffic counters, plus the expressions every bucket predicate
+// joined to its traffic counters and device row, plus the expressions every bucket predicate
 // shares. Filtering, sorting, paging and the summary all run in the database.
 // Loading every client (with attachments and traffic) into Go and doing it in
 // memory cost ~200ms per request at 20k clients on a page that polls every
@@ -177,32 +173,17 @@ type clientQueryJoin struct {
 }
 
 func newClientQuery(db *gorm.DB, nowMs, expireDiffMs, trafficDiffBytes int64) clientQuery {
-	q := clientQuery{
+	return clientQuery{
 		db:               db,
 		nowMs:            nowMs,
 		expireDiffMs:     expireDiffMs,
 		trafficDiffBytes: trafficDiffBytes,
-		joins:            []clientQueryJoin{{sql: "LEFT JOIN client_traffics ct ON ct.email = c.email"}},
-		usedExpr:         "(COALESCE(ct.up, 0) + COALESCE(ct.down, 0))",
+		joins: []clientQueryJoin{
+			{sql: "LEFT JOIN client_traffics ct ON ct.email = c.email"},
+			{sql: "LEFT JOIN devices d ON d.client_id = c.id"},
+		},
+		usedExpr: "(COALESCE(ct.up, 0) + COALESCE(ct.down, 0))",
 	}
-	freshSince := globalTrafficFreshSince(db.NowFunc())
-	var probe int64
-	err := db.Model(&model.ClientGlobalTraffic{}).
-		Where("updated_at >= ?", freshSince).
-		Limit(1).Count(&probe).Error
-	if err != nil || probe == 0 {
-		return q
-	}
-	// A master still pushes cross-panel usage here, so the predicates have to
-	// see the same raised counters overlayGlobalTraffic applies on read.
-	q.joins = append(q.joins, clientQueryJoin{
-		sql: "LEFT JOIN (SELECT email, MAX(up) AS up, MAX(down) AS down FROM client_global_traffics" +
-			" WHERE updated_at >= ? GROUP BY email) g ON g.email = c.email",
-		args: []any{freshSince},
-	})
-	q.usedExpr = "(CASE WHEN COALESCE(g.up, 0) > COALESCE(ct.up, 0) THEN COALESCE(g.up, 0) ELSE COALESCE(ct.up, 0) END" +
-		" + CASE WHEN COALESCE(g.down, 0) > COALESCE(ct.down, 0) THEN COALESCE(g.down, 0) ELSE COALESCE(ct.down, 0) END)"
-	return q
 }
 
 func (q clientQuery) from() *gorm.DB {
@@ -286,21 +267,11 @@ func (q clientQuery) applyParams(tx *gorm.DB, params ClientPageParams, onlines [
 	case "off":
 		where("(COALESCE(c.reset, 0) <= 0 AND COALESCE(c.reset_day, 0) <= 0 AND COALESCE(c.reset_weekday, 0) <= 0)")
 	}
-	switch strings.ToLower(strings.TrimSpace(params.HasTgID)) {
-	case "yes":
-		where("COALESCE(c.tg_id, 0) <> 0")
-	case "no":
-		where("COALESCE(c.tg_id, 0) = 0")
-	}
 	switch strings.ToLower(strings.TrimSpace(params.HasComment)) {
 	case "yes":
 		where("TRIM(COALESCE(c.comment, '')) <> ''")
 	case "no":
 		where("TRIM(COALESCE(c.comment, '')) = ''")
-	}
-	if groups := parseCSVStrings(params.Group); len(groups) > 0 {
-		// The raw names cover non-ASCII capitals, which SQLite's LOWER() leaves alone.
-		where("(LOWER(TRIM(COALESCE(c.group_name, ''))) IN ? OR TRIM(COALESCE(c.group_name, '')) IN ?)", groups, groupVariants(params.Group))
 	}
 	return tx, narrowed
 }
@@ -347,6 +318,8 @@ func (q clientQuery) applyOrder(tx *gorm.DB, sortKey, order string) *gorm.DB {
 		expr = sqlClientEnabled
 	case "email":
 		expr = "LOWER(c.email)"
+	case "owner":
+		expr = "COALESCE(d.owner_email, LOWER(c.email))"
 	case "inboundIds":
 		expr = "(SELECT COUNT(*) FROM client_inbounds ci WHERE ci.client_id = c.id)"
 	case "traffic":
@@ -424,11 +397,6 @@ func (s *ClientService) ListPaged(inboundSvc *InboundService, settingSvc *Settin
 		}
 	}
 
-	groups, err := s.listGroupNames()
-	if err != nil {
-		return nil, err
-	}
-
 	return &ClientPageResponse{
 		Items:    items,
 		Total:    int(total),
@@ -436,7 +404,6 @@ func (s *ClientService) ListPaged(inboundSvc *InboundService, settingSvc *Settin
 		Page:     page,
 		PageSize: pageSize,
 		Summary:  summary,
-		Groups:   groups,
 	}, nil
 }
 
@@ -484,10 +451,18 @@ func (q clientQuery) pageRows(params ClientPageParams, onlines []string, offset,
 		if err := q.db.Where("email IN ?", emails).Find(&stats).Error; err != nil {
 			return nil, err
 		}
-		overlayGlobalTrafficValues(q.db, stats)
 		for i := range stats {
 			trafficByEmail[stats[i].Email] = &stats[i]
 		}
+	}
+
+	var devices []model.Device
+	if err := q.db.Where("client_id IN ?", ids).Find(&devices).Error; err != nil {
+		return nil, err
+	}
+	deviceByClient := make(map[int]model.Device, len(devices))
+	for _, d := range devices {
+		deviceByClient[d.ClientId] = d
 	}
 
 	items := make([]ClientSlim, 0, len(ids))
@@ -496,11 +471,13 @@ func (q clientQuery) pageRows(params ClientPageParams, onlines []string, offset,
 		if rec == nil {
 			continue
 		}
-		items = append(items, toClientSlim(ClientWithAttachments{
+		item := toClientSlim(ClientWithAttachments{
 			ClientRecord: *rec,
 			InboundIds:   attachments[rec.Id],
 			Traffic:      trafficByEmail[rec.Email],
-		}))
+		})
+		item.OwnerEmail, item.DeviceName = deviceByClient[id].OwnerEmail, deviceByClient[id].Name
+		items = append(items, item)
 	}
 	return items, nil
 }
@@ -592,43 +569,6 @@ func (q clientQuery) onlineEmails(onlines []string) ([]string, int, error) {
 	return matched, count, nil
 }
 
-// listGroupNames returns the group names the clients page offers as filters:
-// the stored groups plus any name a client still carries. ListGroups also sums
-// per-client traffic per group, which this page never reads and which costs a
-// full join over client_traffics on every poll.
-func (s *ClientService) listGroupNames() ([]string, error) {
-	db := database.GetDB()
-	var stored []string
-	if err := db.Model(&model.ClientGroup{}).Pluck("name", &stored).Error; err != nil {
-		return nil, err
-	}
-	var used []string
-	if err := db.Model(&model.ClientRecord{}).
-		Where("group_name <> ''").
-		Distinct().
-		Pluck("group_name", &used).Error; err != nil {
-		return nil, err
-	}
-	seen := make(map[string]struct{}, len(stored)+len(used))
-	out := make([]string, 0, len(stored)+len(used))
-	for _, list := range [][]string{stored, used} {
-		for _, name := range list {
-			if name == "" {
-				continue
-			}
-			if _, dup := seen[name]; dup {
-				continue
-			}
-			seen[name] = struct{}{}
-			out = append(out, name)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i]) < strings.ToLower(out[j])
-	})
-	return out, nil
-}
-
 func sqlInt(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
@@ -641,12 +581,10 @@ func toClientSlim(c ClientWithAttachments) ClientSlim {
 		TotalGB:      c.TotalGB,
 		ExpiryTime:   c.ExpiryTime,
 		LimitIP:      c.LimitIP,
-		LimitHwid:    c.LimitHwid,
 		Reset:        c.Reset,
 		ResetDay:     c.ResetDay,
 		ResetWeekday: c.ResetWeekday,
 		ResetMax:     c.ResetMax,
-		Group:        c.Group,
 		Comment:      c.Comment,
 		InboundIds:   c.InboundIds,
 		Traffic:      c.Traffic,
@@ -694,21 +632,6 @@ func parseCSVStrings(raw string) []string {
 	}
 	if len(out) == 0 {
 		return nil
-	}
-	return out
-}
-
-// groupVariants is every case spelling of each requested group name.
-func groupVariants(raw string) []string {
-	var out []string
-	for _, p := range strings.Split(raw, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			for _, v := range caseVariants(p) {
-				if !slices.Contains(out, v) {
-					out = append(out, v)
-				}
-			}
-		}
 	}
 	return out
 }

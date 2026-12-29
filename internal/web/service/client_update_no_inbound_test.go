@@ -64,12 +64,6 @@ func TestUpdate_PersistsFields_NoInbound(t *testing.T) {
 			want:     "xtls-rprx-vision",
 		},
 		{
-			name:     "security",
-			mutate:   func(c *model.Client) { c.Security = "aes-128-gcm" },
-			readBack: func(rec *model.ClientRecord) any { return rec.Security },
-			want:     "aes-128-gcm",
-		},
-		{
 			name:     "uuid rotated",
 			mutate:   func(c *model.Client) { c.ID = "22222222-2222-2222-2222-222222222222" },
 			readBack: func(rec *model.ClientRecord) any { return rec.UUID },
@@ -95,7 +89,6 @@ func TestUpdate_PersistsFields_NoInbound(t *testing.T) {
 				Comment:    "seeded",
 				Reset:      1,
 				Flow:       "seeded-flow",
-				Security:   "seeded-sec",
 			}
 			if err := database.GetDB().Create(rec).Error; err != nil {
 				t.Fatalf("create record: %v", err)
@@ -103,7 +96,7 @@ func TestUpdate_PersistsFields_NoInbound(t *testing.T) {
 
 			updated := rec.ToClient()
 			tc.mutate(updated)
-			if _, err := svc.Update(inboundSvc, rec.Id, *updated, rec.LimitHwid); err != nil {
+			if _, err := svc.Update(inboundSvc, rec.Id, *updated); err != nil {
 				t.Fatalf("Update: %v", err)
 			}
 
@@ -118,19 +111,16 @@ func TestUpdate_PersistsFields_NoInbound(t *testing.T) {
 	}
 }
 
-func TestUpdate_NoInbound_PreservesCredentialsWhenOmitted(t *testing.T) {
+func TestUpdate_NoInbound_PreservesUUIDWhenOmitted(t *testing.T) {
 	setupBulkDB(t)
 	svc := &ClientService{}
 	inboundSvc := &InboundService{}
 
 	email := "noib-preserve@x"
 	rec := &model.ClientRecord{
-		Email:    email,
-		UUID:     "11111111-1111-1111-1111-111111111111",
-		SubID:    email,
-		Password: "seeded-pw",
-		Auth:     "seeded-auth",
-		Secret:   "seeded-secret",
+		Email: email,
+		UUID:  "11111111-1111-1111-1111-111111111111",
+		SubID: email,
 	}
 	if err := database.GetDB().Create(rec).Error; err != nil {
 		t.Fatalf("create record: %v", err)
@@ -138,11 +128,8 @@ func TestUpdate_NoInbound_PreservesCredentialsWhenOmitted(t *testing.T) {
 
 	updated := rec.ToClient()
 	updated.ID = ""
-	updated.Password = ""
-	updated.Auth = ""
-	updated.Secret = ""
 	updated.Comment = "only comment changed"
-	if _, err := svc.Update(inboundSvc, rec.Id, *updated, rec.LimitHwid); err != nil {
+	if _, err := svc.Update(inboundSvc, rec.Id, *updated); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
@@ -153,15 +140,6 @@ func TestUpdate_NoInbound_PreservesCredentialsWhenOmitted(t *testing.T) {
 	if got.UUID != "11111111-1111-1111-1111-111111111111" {
 		t.Fatalf("uuid wiped on partial update, got %q", got.UUID)
 	}
-	if got.Password != "seeded-pw" {
-		t.Fatalf("password wiped on partial update, got %q", got.Password)
-	}
-	if got.Auth != "seeded-auth" {
-		t.Fatalf("auth wiped on partial update, got %q", got.Auth)
-	}
-	if got.Secret != "seeded-secret" {
-		t.Fatalf("secret wiped on partial update, got %q", got.Secret)
-	}
 	if got.Comment != "only comment changed" {
 		t.Fatalf("comment not persisted, got %q", got.Comment)
 	}
@@ -169,17 +147,16 @@ func TestUpdate_NoInbound_PreservesCredentialsWhenOmitted(t *testing.T) {
 
 func TestApplyClientRecordMerge_MirrorsSyncInboundRules(t *testing.T) {
 	row := &model.ClientRecord{
-		UUID:     "kept-uuid",
-		Password: "kept-pw",
-		Flow:     "kept-flow",
-		TotalGB:  9,
-		Group:    "kept-group",
-		Comment:  "kept-comment",
+		UUID:    "kept-uuid",
+		Reverse: "kept-reverse",
+		Flow:    "kept-flow",
+		TotalGB: 9,
+		Comment: "kept-comment",
 	}
 	incoming := &model.ClientRecord{
-		Password: "new-pw",
-		TotalGB:  0,
-		Comment:  "new-comment",
+		Reverse: "new-reverse",
+		TotalGB: 0,
+		Comment: "new-comment",
 	}
 
 	applyClientRecordMerge(row, incoming)
@@ -187,17 +164,14 @@ func TestApplyClientRecordMerge_MirrorsSyncInboundRules(t *testing.T) {
 	if row.UUID != "kept-uuid" {
 		t.Fatalf("empty incoming UUID should preserve stored UUID, got %q", row.UUID)
 	}
-	if row.Password != "new-pw" {
-		t.Fatalf("non-empty incoming Password should overwrite, got %q", row.Password)
+	if row.Reverse != "new-reverse" {
+		t.Fatalf("non-empty incoming Reverse should overwrite, got %q", row.Reverse)
 	}
 	if row.Flow != "" {
 		t.Fatalf("incoming Flow is unconditional and should overwrite with empty, got %q", row.Flow)
 	}
 	if row.TotalGB != 0 {
 		t.Fatalf("incoming TotalGB is unconditional and should overwrite with zero, got %v", row.TotalGB)
-	}
-	if row.Group != "kept-group" {
-		t.Fatalf("empty incoming Group should preserve stored group, got %q", row.Group)
 	}
 	if row.Comment != "new-comment" {
 		t.Fatalf("incoming Comment is unconditional and should overwrite, got %q", row.Comment)

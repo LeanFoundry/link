@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import {
-  Alert,
   Button,
   Card,
   Col,
@@ -11,7 +10,6 @@ import {
   Layout,
   Modal,
   Row,
-  Space,
   Spin,
   message,
 } from 'antd';
@@ -23,30 +21,21 @@ import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useAllSettings } from '@/api/queries/useAllSettings';
 import { AllSettingSchema } from '@/schemas/setting';
 import AppSidebar from '@/layouts/AppSidebar';
+import { PageHeader } from '@/components/ui';
+import { SETTINGS_SECTIONS, activeSection } from '@/routes/panelSections';
 import GeneralTab from './GeneralTab';
 import SecurityTab from './SecurityTab';
-import TelegramTab from './TelegramTab';
-import EmailTab from './EmailTab';
-import DiscordTab from './DiscordTab';
-import SubscriptionGeneralTab from './SubscriptionGeneralTab';
-import SubscriptionFormatsTab from './SubscriptionFormatsTab';
-import SubscriptionBalancersTab from './SubscriptionBalancersTab';
+import ConnectionsTab from './ConnectionsTab';
+import VpnRoutingTab, { type VpnSaveRefusal } from './VpnRoutingTab';
+import { refusedVpnField } from './vpnModel';
 import './SettingsPage.css';
 
 interface ApiMsg {
   success?: boolean;
 }
 
-const tabSlugs = [
-  'general',
-  'security',
-  'telegram',
-  'email',
-  'discord',
-  'subscription',
-  'subscription-formats',
-  'subscription-balancers',
-];
+// These sections save each change themselves.
+const selfSavingSlugs = ['security', 'connections'];
 
 function isIp(h: string): boolean {
   if (typeof h !== 'string') return false;
@@ -90,18 +79,17 @@ export default function SettingsPage() {
     savePayload,
   } = useAllSettings();
 
+  const [refusal, setRefusal] = useState<VpnSaveRefusal | null>(null);
+
   const [entryHost] = useState(() => window.location.hostname);
   const [entryPort] = useState(() => window.location.port);
   const [entryIsIP] = useState(() => isIp(window.location.hostname));
 
-  const [alertVisible, setAlertVisible] = useState(true);
   const location = useLocation();
-  const slug = location.hash.replace(/^#/, '');
-  const activeSlug = tabSlugs.includes(slug) ? slug : 'general';
+  const { slug: activeSlug, titleKey } = activeSection(SETTINGS_SECTIONS, location.hash);
 
   function rebuildUrlAfterRestart(): string {
-    const { webDomain, webPort, webBasePath, webCertFile, webKeyFile } = allSetting;
-    const newProtocol = webCertFile || webKeyFile ? 'https:' : 'http:';
+    const { webPort, webBasePath } = allSetting;
 
     let base = webBasePath ? webBasePath.replace(/^\//, '') : '';
     if (base && !base.endsWith('/')) base += '/';
@@ -109,16 +97,13 @@ export default function SettingsPage() {
     if (!entryIsIP) {
       const url = new URL(window.location.href);
       url.pathname = `/${base}panel/settings`;
-      url.protocol = newProtocol;
       return url.toString();
     }
 
-    let finalHost = entryHost;
     let finalPort = entryPort || '';
-    if (webDomain && isIp(webDomain)) finalHost = webDomain;
     if (webPort && Number(webPort) !== Number(entryPort)) finalPort = String(webPort);
 
-    const url = new URL(`${newProtocol}//${finalHost}`);
+    const url = new URL(`${window.location.protocol}//${entryHost}`);
     if (finalPort) url.port = finalPort;
     url.pathname = `/${base}panel/settings`;
     return url.toString();
@@ -133,7 +118,9 @@ export default function SettingsPage() {
       messageApi.error(`${fieldPath}: ${t(msgKey, { defaultValue: msgKey })}`);
       return;
     }
-    await saveAll();
+    const msg = await saveAll();
+    const field = msg?.success ? null : refusedVpnField(msg?.msg ?? '');
+    setRefusal(field ? { field, value: allSetting[field], message: msg.msg } : null);
   }
 
   function restartPanel() {
@@ -157,47 +144,6 @@ export default function SettingsPage() {
     });
   }
 
-  const confAlerts = useMemo<string[]>(() => {
-    const out: string[] = [];
-    if (window.location.protocol !== 'https:') {
-      out.push(t('pages.settings.warnHttp'));
-    }
-    if (allSetting.webPort === 2053) {
-      out.push(t('pages.settings.warnDefaultPort'));
-    }
-    const segs = window.location.pathname.split('/').length < 4;
-    if (segs && allSetting.webBasePath === '/') {
-      out.push(t('pages.settings.warnDefaultBasePath'));
-    }
-    if (allSetting.subEnable) {
-      let subPath = allSetting.subPath;
-      if (allSetting.subURI) {
-        try {
-          subPath = new URL(allSetting.subURI).pathname;
-        } catch {
-          /* noop */
-        }
-      }
-      if (subPath === '/sub/') {
-        out.push(t('pages.settings.warnDefaultSubPath'));
-      }
-    }
-    if (allSetting.subJsonEnable) {
-      let p = allSetting.subJsonPath;
-      if (allSetting.subJsonURI) {
-        try {
-          p = new URL(allSetting.subJsonURI).pathname;
-        } catch {
-          /* noop */
-        }
-      }
-      if (p === '/json/') {
-        out.push(t('pages.settings.warnDefaultJsonPath'));
-      }
-    }
-    return out;
-  }, [allSetting, t]);
-
   const pageClass = useMemo(() => {
     const classes = ['settings-page'];
     if (isDark) classes.push('is-dark');
@@ -205,7 +151,7 @@ export default function SettingsPage() {
     return classes.join(' ');
   }, [isDark, isUltra]);
 
-  const categoryBody = useMemo(() => {
+  const categoryBody = (() => {
     switch (activeSlug) {
       case 'security':
         return (
@@ -215,22 +161,16 @@ export default function SettingsPage() {
             saveSetting={savePayload}
           />
         );
-      case 'telegram':
-        return <TelegramTab allSetting={allSetting} updateSetting={updateSetting} />;
-      case 'email':
-        return <EmailTab allSetting={allSetting} updateSetting={updateSetting} />;
-      case 'discord':
-        return <DiscordTab allSetting={allSetting} updateSetting={updateSetting} />;
-      case 'subscription':
-        return <SubscriptionGeneralTab allSetting={allSetting} updateSetting={updateSetting} />;
-      case 'subscription-formats':
-        return <SubscriptionFormatsTab allSetting={allSetting} updateSetting={updateSetting} />;
-      case 'subscription-balancers':
-        return <SubscriptionBalancersTab allSetting={allSetting} updateSetting={updateSetting} />;
+      case 'connections':
+        return <ConnectionsTab />;
+      case 'vpn-routing':
+        return (
+          <VpnRoutingTab allSetting={allSetting} updateSetting={updateSetting} refusal={refusal} />
+        );
       default:
         return <GeneralTab allSetting={allSetting} updateSetting={updateSetting} />;
     }
-  }, [activeSlug, allSetting, updateSetting, savePayload]);
+  })();
 
   return (
     <ConfigProvider theme={antdThemeConfig}>
@@ -251,35 +191,31 @@ export default function SettingsPage() {
                 <div className="loading-spacer" />
               ) : (
                 <>
-                  {confAlerts.length > 0 && alertVisible && (
-                    <Alert
-                      type="error"
-                      showIcon
-                      closable={{ onClose: () => setAlertVisible(false) }}
-                      className="conf-alert"
-                      title={t('pages.settings.securityWarnings')}
-                      description={
-                        <>
-                          <b>{t('pages.settings.panelExposed')}</b>
-                          <ul>
-                            {confAlerts.map((msg, i) => (
-                              <li key={i}>{msg}</li>
-                            ))}
-                          </ul>
-                        </>
-                      }
-                    />
-                  )}
-
                   <Row gutter={[isMobile ? 8 : 16, isMobile ? 0 : 12]}>
                     <Col span={24}>
-                      <Card hoverable>
-                        <Row className="header-row">
-                          <Col xs={24} sm={10} className="header-actions">
-                            <Space>
+                      <FloatButton.BackTop target={scrollTarget} visibilityHeight={200} />
+                      <PageHeader
+                        title={t(titleKey)}
+                        unsavedNotice={
+                          saveDisabled ||
+                          activeSlug === 'vpn-routing' ||
+                          selfSavingSlugs.includes(activeSlug)
+                            ? undefined
+                            : t('pages.settings.infoDesc')
+                        }
+                        actions={
+                          <>
+                            {activeSlug === 'vpn-routing' && (
+                              <span className="settings-save-hint">
+                                {t('pages.settings.vpn.reconnects')}
+                              </span>
+                            )}
+                            {!selfSavingSlugs.includes(activeSlug) && (
                               <Button type="primary" disabled={saveDisabled} onClick={onSave}>
                                 {t('pages.settings.save')}
                               </Button>
+                            )}
+                            {activeSlug === 'panel' && (
                               <Button
                                 type="primary"
                                 danger
@@ -288,14 +224,10 @@ export default function SettingsPage() {
                               >
                                 {t('pages.settings.restartPanel')}
                               </Button>
-                            </Space>
-                          </Col>
-                          <Col xs={24} sm={14} className="header-info">
-                            <FloatButton.BackTop target={scrollTarget} visibilityHeight={200} />
-                            <Alert type="warning" showIcon title={t('pages.settings.infoDesc')} />
-                          </Col>
-                        </Row>
-                      </Card>
+                            )}
+                          </>
+                        }
+                      />
                     </Col>
 
                     <Col span={24}>

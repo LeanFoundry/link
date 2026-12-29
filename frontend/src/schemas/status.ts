@@ -15,11 +15,6 @@ export const NetTrafficSchema = z.object({
   recv: z.number(),
 });
 
-export const PublicIPSchema = z.object({
-  ipv4: z.union([z.string(), z.number()]),
-  ipv6: z.union([z.string(), z.number()]),
-});
-
 export const AppStatsSchema = z.object({
   threads: z.number(),
   mem: z.number(),
@@ -47,8 +42,6 @@ export const StatusSchema = z.object({
   mem: CurTotalInputSchema.optional(),
   netIO: NetIOSchema.optional(),
   netTraffic: NetTrafficSchema.optional(),
-  publicIP: PublicIPSchema.optional(),
-  swap: CurTotalInputSchema.optional(),
   tcpCount: z.number().optional(),
   udpCount: z.number().optional(),
   uptime: z.number().optional(),

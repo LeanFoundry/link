@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert, Select, Switch } from 'antd';
+import { Select, Switch, Typography } from 'antd';
 
 import { SettingListItem } from '@/components/ui';
 import type { XraySettingsValue, SetTemplate } from '@/hooks/useXraySetting';
@@ -60,13 +60,6 @@ export default function RoutingBasic({ templateSettings, setTemplateSettings }: 
 
   return (
     <>
-      <Alert
-        type="warning"
-        showIcon
-        className="mb-12 hint-alert"
-        title={t('pages.xray.blockConnectionsConfigsDesc')}
-      />
-
       <SettingListItem
         title={t('pages.xray.defaultOutbound')}
         description={t('pages.xray.defaultOutboundDesc')}
@@ -80,6 +73,8 @@ export default function RoutingBasic({ templateSettings, setTemplateSettings }: 
           />
         }
       />
+
+      <Typography.Title level={5}>{t('pages.xray.routingBlock')}</Typography.Title>
 
       <SettingListItem
         title={t('pages.xray.Torrent')}
@@ -127,12 +122,7 @@ export default function RoutingBasic({ templateSettings, setTemplateSettings }: 
         }
       />
 
-      <Alert
-        type="warning"
-        showIcon
-        className="mb-12 hint-alert"
-        title={t('pages.xray.directConnectionsConfigsDesc')}
-      />
+      <Typography.Title level={5}>{t('pages.xray.routingDirect')}</Typography.Title>
 
       <SettingListItem
         title={t('pages.xray.directips')}

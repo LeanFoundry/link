@@ -8,10 +8,7 @@ export function arrJoin(v: unknown): string | undefined {
 
 /**
  * Translate a table row's positional index into that rule's index in the full,
- * unfiltered routing.rules array. The table hides balancer-loopback rules but
- * keeps each visible row's original index in `key`, so any handler that mutates
- * routing.rules must map the positional index back through `key` or it operates
- * on the wrong rule once a hidden loopback precedes it.
+ * unfiltered routing.rules array, held in the row's `key`.
  */
 export function originalRuleIndex(rows: RuleRow[], positionalIndex: number): number {
   const row = rows[positionalIndex];

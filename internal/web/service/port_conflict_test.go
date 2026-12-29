@@ -1,16 +1,13 @@
 package service
 
 import (
-	"net"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/op/go-logging"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/amneziawgnet"
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/dbtest"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
@@ -58,43 +55,25 @@ func seedInboundConflictNode(t *testing.T, tag, listen string, port int, protoco
 func TestInboundTransports(t *testing.T) {
 	cases := []struct {
 		name           string
-		protocol       model.Protocol
 		streamSettings string
 		settings       string
 		want           transportBits
 	}{
-		{"vless default tcp", model.VLESS, `{"network":"tcp"}`, ``, transportTCP},
-		{"vless ws (still tcp)", model.VLESS, `{"network":"ws"}`, ``, transportTCP},
-		{"vless kcp is udp", model.VLESS, `{"network":"kcp"}`, ``, transportUDP},
-		{"vless empty stream defaults to tcp", model.VLESS, ``, ``, transportTCP},
-		{"vless garbage stream stays tcp", model.VLESS, `not json`, ``, transportTCP},
-
-		{"vmess default tcp", model.VMESS, `{"network":"tcp"}`, ``, transportTCP},
-		{"trojan grpc is tcp", model.Trojan, `{"network":"grpc"}`, ``, transportTCP},
-
-		{"hysteria forced udp", model.Hysteria, `{"network":"tcp"}`, ``, transportUDP},
-		{"wireguard forced udp", model.WireGuard, ``, ``, transportUDP},
-
-		// MASQUE serves HTTP/3 on UDP unless the TLS ALPN offers only h2, and adds an
-		// HTTP/2 listener on TCP whenever h2 is offered.
-		{"masque without alpn is udp", model.MASQUE, `{"network":"masque","tlsSettings":{}}`, ``, transportUDP},
-		{"masque h3 is udp", model.MASQUE, `{"network":"masque","tlsSettings":{"alpn":["h3"]}}`, ``, transportUDP},
-		{"masque h2 is tcp", model.MASQUE, `{"network":"masque","tlsSettings":{"alpn":["h2"]}}`, ``, transportTCP},
-		{"masque h3+h2 is both", model.MASQUE, `{"network":"masque","tlsSettings":{"alpn":["h3","h2"]}}`, ``, transportTCP | transportUDP},
-
-		{"shadowsocks tcp,udp", model.Shadowsocks, ``, `{"network":"tcp,udp"}`, transportTCP | transportUDP},
-		{"shadowsocks udp only", model.Shadowsocks, ``, `{"network":"udp"}`, transportUDP},
-		{"shadowsocks tcp only", model.Shadowsocks, ``, `{"network":"tcp"}`, transportTCP},
-		{"shadowsocks empty network falls back to streamSettings", model.Shadowsocks, `{"network":"tcp"}`, `{}`, transportTCP},
-
-		{"mixed udp on", model.Mixed, `{"network":"tcp"}`, `{"udp":true}`, transportTCP | transportUDP},
-		{"mixed udp off", model.Mixed, `{"network":"tcp"}`, `{"udp":false}`, transportTCP},
-		{"mixed udp missing", model.Mixed, `{"network":"tcp"}`, `{}`, transportTCP},
+		{"vless default tcp", `{"network":"tcp"}`, ``, transportTCP},
+		{"vless ws (still tcp)", `{"network":"ws"}`, ``, transportTCP},
+		{"vless kcp is udp", `{"network":"kcp"}`, ``, transportUDP},
+		{"vless empty stream defaults to tcp", ``, ``, transportTCP},
+		{"vless garbage stream stays tcp", `not json`, ``, transportTCP},
+		{"xhttp over http/3 is udp", `{"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h3"]}}`, ``, transportUDP},
+		{"splithttp over http/3 is udp", `{"network":"splithttp","security":"tls","tlsSettings":{"alpn":["h3"]}}`, ``, transportUDP},
+		{"xhttp offering h2 too stays tcp", `{"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h3","h2"]}}`, ``, transportTCP},
+		{"xhttp h3 without tls stays tcp", `{"network":"xhttp","security":"none","tlsSettings":{"alpn":["h3"]}}`, ``, transportTCP},
+		{"ws with h3 alpn stays tcp", `{"network":"ws","security":"tls","tlsSettings":{"alpn":["h3"]}}`, ``, transportTCP},
 	}
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := inboundTransports(c.protocol, c.streamSettings, c.settings)
+			got := inboundTransports(c.streamSettings, c.settings)
 			if got != c.want {
 				t.Fatalf("got bits %#b, want %#b", got, c.want)
 			}
@@ -131,10 +110,11 @@ func TestCheckPortConflict_TCPandUDPCoexistOnSamePort(t *testing.T) {
 
 	svc := &InboundService{}
 	hyst2 := &model.Inbound{
-		Tag:      "hyst2-443-udp",
-		Listen:   "0.0.0.0",
-		Port:     443,
-		Protocol: model.Hysteria,
+		Tag:            "kcp-443-udp",
+		Listen:         "0.0.0.0",
+		Port:           443,
+		Protocol:       model.VLESS,
+		StreamSettings: `{"network":"kcp"}`,
 	}
 	exist, err := svc.checkPortConflict(hyst2, 0)
 	if err != nil {
@@ -155,7 +135,7 @@ func TestCheckPortConflict_TCPCollidesWithTCP(t *testing.T) {
 		Tag:            "vless-443-b",
 		Listen:         "0.0.0.0",
 		Port:           443,
-		Protocol:       model.Trojan,
+		Protocol:       model.VLESS,
 		StreamSettings: `{"network":"ws"}`,
 	}
 	exist, err := svc.checkPortConflict(other, 0)
@@ -167,55 +147,26 @@ func TestCheckPortConflict_TCPCollidesWithTCP(t *testing.T) {
 	}
 }
 
-// two udp inbounds (e.g. hysteria2 vs wireguard) on the same port also
+// two udp inbounds (e.g. two kcp inbounds) on the same port also
 // conflict, since they fight for the same socket.
 func TestCheckPortConflict_UDPCollidesWithUDP(t *testing.T) {
 	setupConflictDB(t)
-	seedInboundConflict(t, "hyst2-443", "0.0.0.0", 443, model.Hysteria, ``, ``)
+	seedInboundConflict(t, "kcp-443", "0.0.0.0", 443, model.VLESS, `{"network":"kcp"}`, ``)
 
 	svc := &InboundService{}
-	wg := &model.Inbound{
-		Tag:      "wg-443",
-		Listen:   "0.0.0.0",
-		Port:     443,
-		Protocol: model.WireGuard,
+	other := &model.Inbound{
+		Tag:            "kcp-443-b",
+		Listen:         "0.0.0.0",
+		Port:           443,
+		Protocol:       model.VLESS,
+		StreamSettings: `{"network":"kcp"}`,
 	}
-	exist, err := svc.checkPortConflict(wg, 0)
+	exist, err := svc.checkPortConflict(other, 0)
 	if err != nil {
 		t.Fatalf("checkPortConflict: %v", err)
 	}
 	if exist == nil {
 		t.Fatalf("two udp inbounds on the same port must conflict")
-	}
-}
-
-// shadowsocks listening on tcp+udp eats the whole port for both
-// transports, so neither a tcp nor a udp neighbour is allowed.
-func TestCheckPortConflict_ShadowsocksDualListenBlocksBoth(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "ss-443-dual", "0.0.0.0", 443, model.Shadowsocks, ``, `{"network":"tcp,udp"}`)
-
-	svc := &InboundService{}
-
-	tcpClash := &model.Inbound{
-		Tag:            "vless-443",
-		Listen:         "0.0.0.0",
-		Port:           443,
-		Protocol:       model.VLESS,
-		StreamSettings: `{"network":"tcp"}`,
-	}
-	if exist, err := svc.checkPortConflict(tcpClash, 0); err != nil || exist == nil {
-		t.Fatalf("tcp inbound should clash with shadowsocks tcp,udp; exist=%v err=%v", exist, err)
-	}
-
-	udpClash := &model.Inbound{
-		Tag:      "hyst2-443",
-		Listen:   "0.0.0.0",
-		Port:     443,
-		Protocol: model.Hysteria,
-	}
-	if exist, err := svc.checkPortConflict(udpClash, 0); err != nil || exist == nil {
-		t.Fatalf("udp inbound should clash with shadowsocks tcp,udp; exist=%v err=%v", exist, err)
 	}
 }
 
@@ -279,9 +230,10 @@ func TestGenerateInboundTag_DisambiguatesByTransportOnSamePort(t *testing.T) {
 
 	svc := &InboundService{}
 	udp := &model.Inbound{
-		Listen:   "0.0.0.0",
-		Port:     443,
-		Protocol: model.Hysteria,
+		Listen:         "0.0.0.0",
+		Port:           443,
+		Protocol:       model.VLESS,
+		StreamSettings: `{"network":"kcp"}`,
 	}
 	got, err := svc.generateInboundTag(udp, 0)
 	if err != nil {
@@ -341,9 +293,10 @@ func TestGenerateInboundTag_ListenIgnoredTransportDisambiguates(t *testing.T) {
 
 	svc := &InboundService{}
 	udp := &model.Inbound{
-		Listen:   "1.2.3.4",
-		Port:     443,
-		Protocol: model.Hysteria,
+		Listen:         "1.2.3.4",
+		Port:           443,
+		Protocol:       model.VLESS,
+		StreamSettings: `{"network":"kcp"}`,
 	}
 	got, err := svc.generateInboundTag(udp, 0)
 	if err != nil {
@@ -403,7 +356,7 @@ func TestCheckPortConflict_NodeScope(t *testing.T) {
 func TestResolveInboundTag_RespectsCallerTagWhenFree(t *testing.T) {
 	setupConflictDB(t)
 	seedInboundConflictNode(t, "in-5000-tcp", "0.0.0.0", 5000, model.VLESS, `{"network":"tcp"}`, `{}`, nil)
-	seedInboundConflictNode(t, "in-5000-udp", "0.0.0.0", 5000, model.Hysteria, ``, ``, nil)
+	seedInboundConflictNode(t, "in-5000-udp", "0.0.0.0", 5000, model.VLESS, `{"network":"kcp"}`, ``, nil)
 
 	svc := &InboundService{}
 	pushed := &model.Inbound{
@@ -412,7 +365,6 @@ func TestResolveInboundTag_RespectsCallerTagWhenFree(t *testing.T) {
 		Port:           5000,
 		Protocol:       model.VLESS,
 		StreamSettings: `{"network":"tcp"}`,
-		NodeID:         new(1),
 	}
 	got, err := svc.resolveInboundTag(pushed, 0)
 	if err != nil {
@@ -458,8 +410,8 @@ func TestResolveInboundTag_RegeneratesOnCollision(t *testing.T) {
 		Tag:            "in-5000-tcp",
 		Listen:         "0.0.0.0",
 		Port:           5000,
-		Protocol:       model.Hysteria,
-		StreamSettings: ``,
+		Protocol:       model.VLESS,
+		StreamSettings: `{"network":"kcp"}`,
 		Settings:       ``,
 	}
 	got, err := svc.resolveInboundTag(pushed, 0)
@@ -468,51 +420,6 @@ func TestResolveInboundTag_RegeneratesOnCollision(t *testing.T) {
 	}
 	if got == "in-5000-tcp" {
 		t.Fatalf("colliding caller tag must be replaced, but resolver kept %q", got)
-	}
-}
-
-// inbounds bound to a remote node get the canonical tag prefixed with
-// "n<id>-" so the same listen+port+transport can live on the central
-// panel and on the node simultaneously without bumping the global
-// UNIQUE(inbounds.tag) constraint.
-func TestGenerateInboundTag_NodePrefix(t *testing.T) {
-	setupConflictDB(t)
-
-	svc := &InboundService{}
-	in := &model.Inbound{
-		Listen:   "0.0.0.0",
-		Port:     443,
-		Protocol: model.VLESS,
-		NodeID:   new(1),
-	}
-	got, err := svc.generateInboundTag(in, 0)
-	if err != nil {
-		t.Fatalf("generateInboundTag: %v", err)
-	}
-	if got != "n1-in-443-tcp" {
-		t.Fatalf("expected n1-in-443-tcp, got %q", got)
-	}
-}
-
-// a node-prefixed inbound shouldn't collide with a same-port local one:
-// the prefix scopes the tag to that specific node.
-func TestGenerateInboundTag_NodePrefixedDoesNotCollideWithLocal(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "in-443-tcp", "0.0.0.0", 443, model.VLESS, `{"network":"tcp"}`, `{}`)
-
-	svc := &InboundService{}
-	in := &model.Inbound{
-		Listen:   "0.0.0.0",
-		Port:     443,
-		Protocol: model.VLESS,
-		NodeID:   new(1),
-	}
-	got, err := svc.generateInboundTag(in, 0)
-	if err != nil {
-		t.Fatalf("generateInboundTag: %v", err)
-	}
-	if got != "n1-in-443-tcp" {
-		t.Fatalf("expected n1-in-443-tcp, got %q", got)
 	}
 }
 
@@ -547,7 +454,7 @@ func TestCheckPortConflict_QUICTreatedAsUDP(t *testing.T) {
 
 	t.Run("conflicts with hysteria/udp", func(t *testing.T) {
 		setupConflictDB(t)
-		seedInboundConflict(t, "hyst-443", "0.0.0.0", 443, model.Hysteria, ``, ``)
+		seedInboundConflict(t, "hyst-443", "0.0.0.0", 443, model.VLESS, `{"network":"kcp"}`, ``)
 		svc := &InboundService{}
 		if exist, err := svc.checkPortConflict(quic, 0); err != nil || exist == nil {
 			t.Fatalf("quic on same port as hysteria must conflict; exist=%v err=%v", exist, err)
@@ -562,39 +469,6 @@ func TestCheckPortConflict_QUICTreatedAsUDP(t *testing.T) {
 			t.Fatalf("quic and tcp on same port must coexist; exist=%v err=%v", exist, err)
 		}
 	})
-}
-
-// tunnel (dokodemo-door) carries its L4 transport list in
-// settings.allowedNetwork, not settings.network. verify the predicate
-// picks the right field for each protocol.
-func TestCheckPortConflict_TunnelAllowedNetwork(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "tunnel-udp-443", "0.0.0.0", 443, model.Tunnel, ``, `{"allowedNetwork":"udp"}`)
-
-	svc := &InboundService{}
-
-	// tcp inbound on same port should coexist with udp-only tunnel.
-	tcpNeighbour := &model.Inbound{
-		Tag:            "vless-443",
-		Listen:         "0.0.0.0",
-		Port:           443,
-		Protocol:       model.VLESS,
-		StreamSettings: `{"network":"tcp"}`,
-	}
-	if exist, err := svc.checkPortConflict(tcpNeighbour, 0); err != nil || exist != nil {
-		t.Fatalf("tunnel/udp and vless/tcp on same port must coexist; exist=%v err=%v", exist, err)
-	}
-
-	// udp neighbour (hysteria) on same port must conflict.
-	udpNeighbour := &model.Inbound{
-		Tag:      "hyst-443",
-		Listen:   "0.0.0.0",
-		Port:     443,
-		Protocol: model.Hysteria,
-	}
-	if exist, err := svc.checkPortConflict(udpNeighbour, 0); err != nil || exist == nil {
-		t.Fatalf("tunnel/udp and hysteria on same port must conflict; exist=%v err=%v", exist, err)
-	}
 }
 
 // the rich conflict detail surfaced to the user must name the offending
@@ -620,7 +494,7 @@ func TestCheckPortConflict_DetailMessage(t *testing.T) {
 		Tag:            "trojan-443",
 		Listen:         "0.0.0.0",
 		Port:           443,
-		Protocol:       model.Trojan,
+		Protocol:       model.VLESS,
 		StreamSettings: `{"network":"ws"}`,
 	}
 	got, err := svc.checkPortConflict(candidate, 0)
@@ -645,27 +519,25 @@ func TestCheckPortConflict_DetailMessage(t *testing.T) {
 func TestIsAutoGeneratedTag(t *testing.T) {
 	tcp := transportTCP
 	cases := []struct {
-		name   string
-		tag    string
-		port   int
-		nodeID *int
-		bits   transportBits
-		want   bool
+		name string
+		tag  string
+		port int
+		bits transportBits
+		want bool
 	}{
-		{"canonical", "in-443-tcp", 443, nil, tcp, true},
-		{"canonical udp", "in-443-udp", 443, nil, transportUDP, true},
-		{"dedup suffix", "in-443-tcp-2", 443, nil, tcp, true},
-		{"node prefixed", "n1-in-443-tcp", 443, new(1), tcp, true},
-		{"legacy listen-scoped is now custom", "in-127.0.0.1:443-tcp", 443, nil, tcp, false},
-		{"custom tag", "my-cool-tag", 443, nil, tcp, false},
-		{"stale port", "in-443-tcp", 8443, nil, tcp, false},
-		{"stale transport", "in-443-tcp", 443, nil, transportUDP, false},
-		{"non-numeric suffix", "in-443-tcp-x", 443, nil, tcp, false},
-		{"empty suffix", "in-443-tcp-", 443, nil, tcp, false},
+		{"canonical", "in-443-tcp", 443, tcp, true},
+		{"canonical udp", "in-443-udp", 443, transportUDP, true},
+		{"dedup suffix", "in-443-tcp-2", 443, tcp, true},
+		{"legacy listen-scoped is now custom", "in-127.0.0.1:443-tcp", 443, tcp, false},
+		{"custom tag", "my-cool-tag", 443, tcp, false},
+		{"stale port", "in-443-tcp", 8443, tcp, false},
+		{"stale transport", "in-443-tcp", 443, transportUDP, false},
+		{"non-numeric suffix", "in-443-tcp-x", 443, tcp, false},
+		{"empty suffix", "in-443-tcp-", 443, tcp, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := isAutoGeneratedTag(c.tag, c.port, c.nodeID, c.bits); got != c.want {
+			if got := isAutoGeneratedTag(c.tag, c.port, c.bits); got != c.want {
 				t.Fatalf("isAutoGeneratedTag(%q) = %v, want %v", c.tag, got, c.want)
 			}
 		})
@@ -724,269 +596,14 @@ func TestCheckPortConflict_ReservedAPIPortUDPCoexists(t *testing.T) {
 
 	svc := &InboundService{}
 	candidate := &model.Inbound{
-		Tag:      "hyst-62789",
-		Listen:   "0.0.0.0",
-		Port:     defaultXrayAPIPort,
-		Protocol: model.Hysteria,
+		Tag:            "hyst-62789",
+		Listen:         "0.0.0.0",
+		Port:           defaultXrayAPIPort,
+		Protocol:       model.VLESS,
+		StreamSettings: `{"network":"kcp"}`,
 	}
 	if got, err := svc.checkPortConflict(candidate, 0); err != nil || got != nil {
 		t.Fatalf("udp-only inbound must coexist with the tcp API inbound; got=%v err=%v", got, err)
-	}
-}
-
-// amneziawgRoutedSettings builds a minimal but complete AmneziaWG settings
-// blob with one qualifying, enabled peer -- the shape that makes
-// injectAmneziawgnetSocks (and therefore checkAmneziawgnetSocksConflict)
-// create a relay inbound at all. The routeThroughXray field is kept in the
-// JSON (a stale value from a pre-cutover install) specifically to prove
-// it's now ignored -- see the "RouteThroughXrayOff" test below.
-const amneziawgRoutedSettings = `{"server":{"privateKey":"priv","publicKey":"pub","subnetIp":"10.8.1.0","subnetCidr":24,"routeThroughXray":true},"clients":[{"email":"a@x","enable":true,"publicKey":"pub-a","allowedIPs":["10.8.1.2/32"]}]}`
-
-// A local TCP inbound on EgressBasePort must conflict with the AmneziaWG
-// egress SOCKS server (which is not in the database).
-func TestCheckPortConflict_EgressPortBlockedLocal(t *testing.T) {
-	setupConflictDB(t)
-
-	svc := &InboundService{}
-	candidate := &model.Inbound{
-		Tag:      "vless-bridge",
-		Listen:   "0.0.0.0",
-		Port:     int(amneziawgnet.EgressBasePort),
-		Protocol: model.VLESS,
-	}
-	got, err := svc.checkPortConflict(candidate, 0)
-	if err != nil {
-		t.Fatalf("checkPortConflict: %v", err)
-	}
-	if got == nil {
-		t.Fatalf("a local inbound on the egress port %d must conflict", amneziawgnet.EgressBasePort)
-	}
-}
-
-// Where EgressBasePort is taken the egress listens on another port, and that
-// is the port an inbound must not collide with.
-func TestCheckPortConflict_EgressPortFollowsTheListener(t *testing.T) {
-	setupConflictDB(t)
-	if ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(amneziawgnet.EgressBasePort))); err == nil {
-		t.Cleanup(func() { ln.Close() })
-	}
-	egress := amneziawgnet.GetEgressServer()
-	if err := egress.Listen(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(egress.Close)
-
-	svc := &InboundService{}
-	candidate := &model.Inbound{Tag: "vless-bridge", Listen: "0.0.0.0", Port: egress.Port(), Protocol: model.VLESS}
-	got, err := svc.checkPortConflict(candidate, 0)
-	if err != nil {
-		t.Fatalf("checkPortConflict: %v", err)
-	}
-	if got == nil || got.Tag != "amneziawg-egress" {
-		t.Fatalf("an inbound on the egress's port %d must conflict with amneziawg-egress, got %+v", egress.Port(), got)
-	}
-}
-
-func TestCheckPortConflict_AmneziawgnetSocksRelayBlockedLocal(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "awg-1", "0.0.0.0", 51820, model.AmneziaWG, ``, amneziawgRoutedSettings)
-
-	var awgInbound model.Inbound
-	if err := database.GetDB().Where("tag = ?", "awg-1").First(&awgInbound).Error; err != nil {
-		t.Fatalf("read seeded row: %v", err)
-	}
-	relayPort := amneziawgnet.SOCKSPortForInbound(awgInbound.Id)
-
-	svc := &InboundService{}
-	candidate := &model.Inbound{
-		Tag:      "vless-bridge",
-		Listen:   "0.0.0.0",
-		Port:     relayPort,
-		Protocol: model.VLESS,
-	}
-	got, err := svc.checkPortConflict(candidate, 0)
-	if err != nil {
-		t.Fatalf("checkPortConflict: %v", err)
-	}
-	if got == nil {
-		t.Fatalf("a local inbound on the AmneziaWG relay port %d must conflict", relayPort)
-	}
-	if msg := got.String(); !strings.Contains(msg, "awg-1") {
-		t.Fatalf("conflict message should name the owning AmneziaWG inbound; got %q", msg)
-	}
-}
-
-func TestCheckPortConflict_KernelAmneziaWGDoesNotReserveEmbeddedRelay(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "awg-kernel", "0.0.0.0", 51820, model.AmneziaWG, ``,
-		`{"server":{"privateKey":"priv","publicKey":"pub","subnetIp":"10.8.1.0","subnetCidr":24,"kernelMode":true},"clients":[]}`)
-
-	var awgInbound model.Inbound
-	if err := database.GetDB().Where("tag = ?", "awg-kernel").First(&awgInbound).Error; err != nil {
-		t.Fatalf("read seeded row: %v", err)
-	}
-	candidate := &model.Inbound{
-		Tag:      "vless-kernel-relay-port",
-		Listen:   "0.0.0.0",
-		Port:     amneziawgnet.SOCKSPortForInbound(awgInbound.Id),
-		Protocol: model.VLESS,
-	}
-	if got, err := (&InboundService{}).checkPortConflict(candidate, 0); err != nil || got != nil {
-		t.Fatalf("kernel-mode AmneziaWG must not reserve an embedded relay port, including with no peers; got=%v err=%v", got, err)
-	}
-}
-
-func TestCheckPortConflict_KernelAmneziaWGAllowsItsUDPPortToMatchRelayRange(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "awg-kernel", "0.0.0.0", 51820, model.AmneziaWG, ``,
-		`{"server":{"privateKey":"priv","publicKey":"pub","subnetIp":"10.8.1.0","subnetCidr":24,"kernelMode":true},"clients":[]}`)
-
-	var awgInbound model.Inbound
-	if err := database.GetDB().Where("tag = ?", "awg-kernel").First(&awgInbound).Error; err != nil {
-		t.Fatalf("read seeded row: %v", err)
-	}
-	awgInbound.Port = amneziawgnet.SOCKSPortForInbound(awgInbound.Id)
-	if got, err := (&InboundService{}).checkPortConflict(&awgInbound, awgInbound.Id); err != nil || got != nil {
-		t.Fatalf("kernel-mode AmneziaWG UDP port may use a port in the embedded TCP relay range; got=%v err=%v", got, err)
-	}
-}
-
-// Nodes run their own Xray, so a node inbound landing on the central panel's
-// AmneziaWG relay port must be allowed -- the relay inbound only ever binds
-// 127.0.0.1 on the local panel's own Xray.
-func TestCheckPortConflict_AmneziawgnetSocksRelayAllowedOnNode(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "awg-1", "0.0.0.0", 51820, model.AmneziaWG, ``, amneziawgRoutedSettings)
-
-	var awgInbound model.Inbound
-	if err := database.GetDB().Where("tag = ?", "awg-1").First(&awgInbound).Error; err != nil {
-		t.Fatalf("read seeded row: %v", err)
-	}
-	relayPort := amneziawgnet.SOCKSPortForInbound(awgInbound.Id)
-
-	svc := &InboundService{}
-	candidate := &model.Inbound{
-		Tag:      "node-bridge",
-		Listen:   "0.0.0.0",
-		Port:     relayPort,
-		Protocol: model.VLESS,
-		NodeID:   new(1),
-	}
-	if got, err := svc.checkPortConflict(candidate, 0); err != nil || got != nil {
-		t.Fatalf("a node inbound on the local AmneziaWG relay port must be allowed; got=%v err=%v", got, err)
-	}
-}
-
-// Unlike the retired kernel-module bridge, the embedded relay has no
-// RouteThroughXray-style opt-in -- every qualifying AmneziaWG inbound
-// reserves its relay port regardless of that (now-vestigial) field's value,
-// including a stale routeThroughXray:true left over from a pre-cutover
-// install (amneziawgRoutedSettings).
-func TestCheckPortConflict_AmneziawgnetSocksRelayReservedRegardlessOfLegacyRouteThroughXrayField(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "awg-1", "0.0.0.0", 51820, model.AmneziaWG, ``, `{"server":{"privateKey":"priv","publicKey":"pub","subnetIp":"10.8.1.0","subnetCidr":24},"clients":[{"email":"a@x","enable":true,"publicKey":"pub-a","allowedIPs":["10.8.1.2/32"]}]}`)
-
-	var awgInbound model.Inbound
-	if err := database.GetDB().Where("tag = ?", "awg-1").First(&awgInbound).Error; err != nil {
-		t.Fatalf("read seeded row: %v", err)
-	}
-	relayPort := amneziawgnet.SOCKSPortForInbound(awgInbound.Id)
-
-	svc := &InboundService{}
-	candidate := &model.Inbound{
-		Tag:      "vless-bridge",
-		Listen:   "0.0.0.0",
-		Port:     relayPort,
-		Protocol: model.VLESS,
-	}
-	got, err := svc.checkPortConflict(candidate, 0)
-	if err != nil {
-		t.Fatalf("checkPortConflict: %v", err)
-	}
-	if got == nil {
-		t.Fatalf("an enabled, qualifying AmneziaWG inbound must reserve its relay port even with RouteThroughXray left at its default")
-	}
-}
-
-// A local AmneziaWG inbound owns its relay port from the row, not from its first
-// peer: the relay appears when a client is added, and that path runs no port check.
-func TestCheckPortConflict_AmneziawgnetSocksRelayReservedBeforeTheFirstPeer(t *testing.T) {
-	setupConflictDB(t)
-	// The shape normalizeAmneziaWGSettings writes for a fresh AmneziaWG inbound.
-	seedInboundConflict(t, "awg-1", "0.0.0.0", 51820, model.AmneziaWG, ``,
-		`{"server":{"privateKey":"priv","publicKey":"pub","subnetIp":"10.8.1.0","subnetCidr":24},"clients":[]}`)
-
-	var awgInbound model.Inbound
-	if err := database.GetDB().Where("tag = ?", "awg-1").First(&awgInbound).Error; err != nil {
-		t.Fatalf("read seeded row: %v", err)
-	}
-	relayPort := amneziawgnet.SOCKSPortForInbound(awgInbound.Id)
-
-	svc := &InboundService{}
-	candidate := &model.Inbound{
-		Tag:      "vless-bridge",
-		Listen:   "0.0.0.0",
-		Port:     relayPort,
-		Protocol: model.VLESS,
-	}
-	got, err := svc.checkPortConflict(candidate, 0)
-	if err != nil {
-		t.Fatalf("checkPortConflict: %v", err)
-	}
-	if got == nil {
-		t.Fatalf("an AmneziaWG inbound with no peer yet still owns relay port %d; the save must be refused", relayPort)
-	}
-	if !strings.Contains(got.String(), "awg-1") {
-		t.Fatalf("the conflict must name the inbound owning the port, got %q", got.String())
-	}
-}
-
-// An unrelated port never conflicts with the relay inbound.
-func TestCheckPortConflict_AmneziawgnetSocksRelayDifferentPortAllowed(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "awg-1", "0.0.0.0", 51820, model.AmneziaWG, ``, amneziawgRoutedSettings)
-
-	svc := &InboundService{}
-	candidate := &model.Inbound{
-		Tag:      "vless-elsewhere",
-		Listen:   "0.0.0.0",
-		Port:     9999,
-		Protocol: model.VLESS,
-	}
-	if got, err := svc.checkPortConflict(candidate, 0); err != nil || got != nil {
-		t.Fatalf("an unrelated port must not conflict with the AmneziaWG relay inbound; got=%v err=%v", got, err)
-	}
-}
-
-// The reverse direction: saving an AmneziaWG inbound whose own derived relay
-// port happens to equal another inbound's real port must also be rejected,
-// not just the already-covered "someone else picks my relay port" case.
-func TestCheckPortConflict_AmneziawgnetSocksRelayReverseDirectionBlockedOnUpdate(t *testing.T) {
-	setupConflictDB(t)
-	seedInboundConflict(t, "awg-1", "0.0.0.0", 51820, model.AmneziaWG, ``, amneziawgRoutedSettings)
-
-	var awgInbound model.Inbound
-	if err := database.GetDB().Where("tag = ?", "awg-1").First(&awgInbound).Error; err != nil {
-		t.Fatalf("read seeded row: %v", err)
-	}
-	relayPort := amneziawgnet.SOCKSPortForInbound(awgInbound.Id)
-	seedInboundConflict(t, "vless-1", "0.0.0.0", relayPort, model.VLESS, ``, `{}`)
-
-	svc := &InboundService{}
-	candidate := &model.Inbound{
-		Id:       awgInbound.Id,
-		Tag:      "awg-1",
-		Listen:   "0.0.0.0",
-		Port:     51820,
-		Protocol: model.AmneziaWG,
-		Settings: amneziawgRoutedSettings,
-	}
-	got, err := svc.checkPortConflict(candidate, awgInbound.Id)
-	if err != nil {
-		t.Fatalf("checkPortConflict: %v", err)
-	}
-	if got == nil {
-		t.Fatalf("awg-1's own derived relay port %d collides with vless-1's real port; must be rejected", relayPort)
 	}
 }
 

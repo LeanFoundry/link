@@ -7,14 +7,14 @@ import { parseLogLine } from '@/pages/index/logParse';
 // carries a "Mon DD HH:MM:SS host ident[pid]: " prefix that the viewer used to
 // mistake for the level, leaving only a bare timestamp on screen.
 describe('parseLogLine — SysLog (journalctl) formats', () => {
-  it('x-ui go-logging line: keeps level, strips prefix, tags X-UI', () => {
+  it('x-ui go-logging line: keeps level, strips prefix, tags Link', () => {
     const r = parseLogLine(
-      'Jun 08 23:57:28 ubuntu-4gb-fsn1-1 /usr/local/x-ui/x-ui[72297]: INFO - mtproto: started mtg for inbound 3 on 0.0.0.0:8443',
+      'Jun 08 23:57:28 ubuntu-4gb-fsn1-1 /usr/local/x-ui/x-ui[72297]: INFO - Web server running HTTP on 0.0.0.0:2053',
     );
     expect(r.stamp).toBe('Jun 08 23:57:28');
     expect(r.levelText).toBe('INFO');
-    expect(r.service).toBe('X-UI:');
-    expect(r.body).toBe('mtproto: started mtg for inbound 3 on 0.0.0.0:8443');
+    expect(r.service).toBe('LINK:');
+    expect(r.body).toBe('Web server running HTTP on 0.0.0.0:2053');
   });
 
   it('xray go-logging line: lifts the XRAY service tag', () => {
@@ -64,14 +64,12 @@ describe('parseLogLine — SysLog (journalctl) formats', () => {
 
 describe('parseLogLine — app-log format (SysLog off)', () => {
   it('parses "YYYY/MM/DD HH:MM:SS LEVEL - body"', () => {
-    const r = parseLogLine(
-      '2026/06/09 00:35:09 INFO - mtproto: started mtg for inbound 3 on 0.0.0.0:8443',
-    );
+    const r = parseLogLine('2026/06/09 00:35:09 INFO - Web server running HTTP on 0.0.0.0:2053');
     expect(r.date).toBe('2026/06/09');
     expect(r.time).toBe('00:35:09');
     expect(r.levelText).toBe('INFO');
-    expect(r.service).toBe('X-UI:');
-    expect(r.body).toBe('mtproto: started mtg for inbound 3 on 0.0.0.0:8443');
+    expect(r.service).toBe('LINK:');
+    expect(r.body).toBe('Web server running HTTP on 0.0.0.0:2053');
   });
 
   it('handles an empty line without throwing', () => {

@@ -12,9 +12,6 @@ function xrayPayload(overrides: Record<string, unknown> = {}) {
     xraySetting: {},
     inboundTags: [],
     clientReverseTags: [],
-    outboundTestUrl: 'https://test.example',
-    subscriptionOutbounds: [],
-    subscriptionOutboundTags: [],
     ...overrides,
   };
 }
@@ -28,8 +25,8 @@ beforeEach(() => {
 });
 
 describe('useXraySetting', () => {
-  it('refreshes server-derived outbounds while the editor is dirty', async () => {
-    let payload = xrayPayload({ subscriptionOutbounds: [{ tag: 'before' }] });
+  it('refreshes server-derived inbound tags while the editor is dirty', async () => {
+    let payload = xrayPayload({ inboundTags: ['before'] });
     vi.spyOn(HttpUtil, 'post').mockImplementation(async (url) => {
       if (url === '/panel/api/xray/') return new Msg(true, '', JSON.stringify(payload));
       return new Msg(true, '');
@@ -42,10 +39,10 @@ describe('useXraySetting', () => {
 
     await waitFor(() => expect(result.current.fetched).toBe(true));
     act(() => result.current.setXraySetting('{"outbounds":[]}'));
-    payload = xrayPayload({ subscriptionOutbounds: [{ tag: 'after' }] });
+    payload = xrayPayload({ inboundTags: ['after'] });
     await act(async () => result.current.fetchAll());
 
-    await waitFor(() => expect(result.current.subscriptionOutbounds).toEqual([{ tag: 'after' }]));
+    await waitFor(() => expect(result.current.inboundTags).toEqual(['after']));
     expect(result.current.xraySetting).toBe('{"outbounds":[]}');
   });
 
@@ -73,69 +70,5 @@ describe('useXraySetting', () => {
     };
     expect(loaded.dns.script).toBe('dns.lua');
     expect(loaded.dns.servers[0].id).toBe('cf');
-  });
-
-  it('keeps the outbound test URL input empty when it is cleared', async () => {
-    const payload = xrayPayload({ outboundTestUrl: 'https://www.google.com/generate_204' });
-    vi.spyOn(HttpUtil, 'post').mockImplementation(async (url) => {
-      if (url === '/panel/api/xray/') return new Msg(true, '', JSON.stringify(payload));
-      return new Msg(true, '');
-    });
-    const queryClient = makeTestQueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const { result } = renderHook(() => useXraySetting(), { wrapper });
-
-    await waitFor(() => expect(result.current.fetched).toBe(true));
-    act(() => result.current.setOutboundTestUrl(''));
-
-    expect(result.current.outboundTestUrl).toBe('');
-    expect(result.current.saveDisabled).toBe(true);
-  });
-
-  // The core lowercases a protocol id and a transport name before resolving
-  // either, so a differently spelled UDP outbound must still skip the TCP dial.
-  it.each<[string, Record<string, unknown>, string]>([
-    ['probes a canonical UDP outbound over HTTP', { protocol: 'wireguard', tag: 'wg' }, 'http'],
-    [
-      'probes a "WireGuard"-spelled outbound over HTTP',
-      { protocol: 'WireGuard', tag: 'wg' },
-      'http',
-    ],
-    ['probes a "HyStErIa"-spelled outbound over HTTP', { protocol: 'HyStErIa', tag: 'hy' }, 'http'],
-    [
-      'probes a "KCP" transport over HTTP',
-      { protocol: 'vless', tag: 'kcp', streamSettings: { network: 'KCP' } },
-      'http',
-    ],
-    [
-      'probes an "mkcp" transport over HTTP',
-      { protocol: 'vless', tag: 'mkcp', streamSettings: { network: 'mkcp' } },
-      'http',
-    ],
-    ['probes a plain vless outbound over TCP', { protocol: 'vless', tag: 'plain' }, 'tcp'],
-  ])('%s', async (_name, outbound, want) => {
-    const bodies: Array<Record<string, unknown>> = [];
-    vi.spyOn(HttpUtil, 'post').mockImplementation(async (url, data) => {
-      if (url === '/panel/api/xray/') {
-        return new Msg(true, '', JSON.stringify(xrayPayload()));
-      }
-      bodies.push(data as Record<string, unknown>);
-      return new Msg(true, '', [{ success: true, mode: 'http' }]);
-    });
-    const queryClient = makeTestQueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-    const { result } = renderHook(() => useXraySetting(), { wrapper });
-
-    await waitFor(() => expect(result.current.fetched).toBe(true));
-    await act(async () => {
-      await result.current.testOutbound(0, outbound, 'tcp');
-    });
-
-    expect(bodies).toHaveLength(1);
-    expect(bodies[0].mode).toBe(want);
   });
 });

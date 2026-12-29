@@ -1,13 +1,13 @@
 # Capturing the Real Client IP
 
-When an Xray inbound sits behind an intermediary — a CDN like Cloudflare, an L4 tunnel/relay,
-or another panel — the IP that Xray sees is the **intermediary's** address, not the visitor's.
+When an Xray inbound sits behind an intermediary — a CDN like Cloudflare or an L4 tunnel/relay —
+the IP that Xray sees is the **intermediary's** address, not the visitor's.
 That intermediary IP is what shows up in the panel's online/IP view and what the per-client
 **IP limit** counts against, which makes both useless behind a proxy.
 
 Xray-core can recover the real visitor IP. 3x-ui exposes the two mechanisms in the inbound form
-and feeds the recovered IP into the same pipeline that drives IP-limit enforcement, the online
-list, and multi-node sync — so once it is set, everything downstream just works.
+and feeds the recovered IP into the same pipeline that drives IP-limit enforcement and the online
+list — so once it is set, everything downstream just works.
 
 ## Where to set it
 
@@ -79,23 +79,10 @@ The form shows a warning when you select a preset that the current transport can
 > mutually exclusive and clear the other field for you; only mix them by hand if you know your
 > upstream chain needs it.
 
-## Multi-node
-
-No extra configuration is needed. The inbound's `streamSettings` (including these sockopt
-fields) is pushed to child nodes verbatim, so the node's Xray records the real IP, and the
-parent panel pulls each node's per-client IPs roughly every 10 seconds. The real visitor IP
-shows up on the parent automatically.
-
-Reports retain each address's newest timestamp within the 30-minute retention window.
-Flat and per-node IP blobs use a stable timestamp-ascending order, with IP text breaking
-ties, so equivalent reports preserve the same bytes and skip redundant writes. Flat-row
-merges use compare-and-set retries to preserve concurrent observations; advancing a
-timestamp remains a real change. GUID attribution stays separate from the flat union.
-
 ## Security note
 
 Both `acceptProxyProtocol` and `trustedXForwardedFor` are **server-side only** — they are
-stripped from subscription output, so they never reach clients. Only enable
+left out of the share links and the client profile, so they never reach clients. Only enable
 `trustedXForwardedFor` when the inbound is genuinely behind a trusted proxy that sets the
 header; otherwise a client could spoof the header and forge its own source IP.
 

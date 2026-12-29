@@ -8,6 +8,7 @@ import { isRecentLocalInvalidate } from '@/api/invalidationTracker';
 type Handler = (payload: unknown) => void;
 
 let invalidateTimer: number | null = null;
+const pendingInvalidates = new Set<'inbounds' | 'clients'>();
 
 export function useWebSocketBridge() {
   const queryClient = useQueryClient();
@@ -18,48 +19,35 @@ export function useWebSocketBridge() {
     const onInvalidate: Handler = (payload) => {
       const p = payload as { type?: string } | undefined;
       if (!p || (p.type !== 'inbounds' && p.type !== 'clients')) return;
+      pendingInvalidates.add(p.type);
       if (invalidateTimer != null) clearTimeout(invalidateTimer);
       invalidateTimer = window.setTimeout(() => {
         invalidateTimer = null;
+        const types = [...pendingInvalidates];
+        pendingInvalidates.clear();
         if (isRecentLocalInvalidate()) return;
-        if (p.type === 'inbounds') {
-          queryClient.invalidateQueries({ queryKey: ['inbounds'] });
-        } else {
-          queryClient.invalidateQueries({ queryKey: ['clients'] });
-        }
+        for (const type of types) queryClient.invalidateQueries({ queryKey: [type] });
       }, 200);
-    };
-
-    const onOutbounds: Handler = (payload) => {
-      if (!Array.isArray(payload)) return;
-      queryClient.setQueryData(keys.xray.outboundsTraffic(), payload);
-    };
-
-    const onNodes: Handler = (payload) => {
-      if (!Array.isArray(payload)) return;
-      queryClient.setQueryData(keys.nodes.list(), payload);
     };
 
     const onInbounds: Handler = (payload) => {
       if (!Array.isArray(payload)) return;
       queryClient.setQueryData(keys.inbounds.slim(), payload);
+      queryClient.invalidateQueries({ queryKey: keys.inbounds.options() });
     };
 
     client.on('invalidate', onInvalidate);
-    client.on('outbounds', onOutbounds);
-    client.on('nodes', onNodes);
     client.on('inbounds', onInbounds);
     client.connect();
 
     return () => {
       client.off('invalidate', onInvalidate);
-      client.off('outbounds', onOutbounds);
-      client.off('nodes', onNodes);
       client.off('inbounds', onInbounds);
       if (invalidateTimer != null) {
         clearTimeout(invalidateTimer);
         invalidateTimer = null;
       }
+      pendingInvalidates.clear();
     };
   }, [queryClient]);
 }

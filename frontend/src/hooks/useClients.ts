@@ -23,7 +23,6 @@ import {
   type ClientsSummary,
   type ClientPageResponse,
   type InboundOption,
-  type ExternalLink,
   type BulkAdjustResult,
   type BulkAttachResult,
   type BulkCreateResult,
@@ -34,30 +33,9 @@ import {
 import { DefaultsPayloadSchema } from '@/schemas/defaults';
 import { TRAFFIC_POLL_INTERVAL_S } from '@/lib/traffic/poll-interval';
 
-// One row sent to POST /clients/:email/externalLinks.
-export type ExternalLinkInput = {
-  kind: 'link' | 'subscription';
-  value: string;
-  remark: string;
-  enable: boolean;
-  expiryTime: number;
-  namePrefix: string;
-};
-
-export type { ClientRecord, ClientTraffic, ClientsSummary, InboundOption, ExternalLink };
+export type { ClientRecord, ClientTraffic, ClientsSummary, InboundOption };
 
 const JSON_HEADERS = { headers: { 'Content-Type': 'application/json' } } as const;
-
-interface SubSettings {
-  enable: boolean;
-  happLinkEnable: boolean;
-  subURI: string;
-  subJsonURI: string;
-  subJsonEnable: boolean;
-  subClashURI: string;
-  subClashEnable: boolean;
-  publicHost: string;
-}
 
 export interface ClientQueryParams {
   page: number;
@@ -74,9 +52,7 @@ export interface ClientQueryParams {
   usageFrom?: number;
   usageTo?: number;
   autoRenew?: 'on' | 'off' | '';
-  hasTgId?: 'yes' | 'no' | '';
   hasComment?: 'yes' | 'no' | '';
-  group?: string;
 }
 
 const DEFAULT_QUERY: ClientQueryParams = { page: 1, pageSize: 25 };
@@ -97,8 +73,6 @@ export interface ClientSpeedEntry {
   up: number;
   down: number;
 }
-
-type ClientSpeedSource = 'xray' | 'tuic';
 
 type ClientStatRow = ClientTraffic & { email?: string };
 
@@ -131,13 +105,11 @@ function buildQS(p: ClientQueryParams): string {
   if (p.usageFrom && p.usageFrom > 0) sp.set('usageFrom', String(p.usageFrom));
   if (p.usageTo && p.usageTo > 0) sp.set('usageTo', String(p.usageTo));
   if (p.autoRenew) sp.set('autoRenew', p.autoRenew);
-  if (p.hasTgId) sp.set('hasTgId', p.hasTgId);
   if (p.hasComment) sp.set('hasComment', p.hasComment);
-  if (p.group) sp.set('group', p.group);
   return sp.toString();
 }
 
-async function fetchClientPage(params: ClientQueryParams): Promise<ClientPageResponse> {
+export async function fetchClientPage(params: ClientQueryParams): Promise<ClientPageResponse> {
   const qs = buildQS(params);
   const msg = await HttpUtil.get(`/panel/api/clients/list/paged?${qs}`, undefined, {
     silent: true,
@@ -165,7 +137,7 @@ async function fetchDefaults(): Promise<Record<string, unknown>> {
 }
 
 export interface UseClientsOptions {
-  // Callers that only need the mutations — the bulk modals, the groups page —
+  // Callers that only need the mutations — the bulk modals —
   // pass false. Mounting them used to start a second 5-second poll of the paged
   // list whose result they never read, which on a large panel means a full
   // summary aggregate every 5 seconds for nothing.
@@ -201,9 +173,7 @@ export function useClients(options: UseClientsOptions = {}) {
         (prev.usageFrom ?? 0) === (next.usageFrom ?? 0) &&
         (prev.usageTo ?? 0) === (next.usageTo ?? 0) &&
         (prev.autoRenew ?? '') === (next.autoRenew ?? '') &&
-        (prev.hasTgId ?? '') === (next.hasTgId ?? '') &&
-        (prev.hasComment ?? '') === (next.hasComment ?? '') &&
-        (prev.group ?? '') === (next.group ?? '')
+        (prev.hasComment ?? '') === (next.hasComment ?? '')
       )
         return prev;
       return next;
@@ -250,7 +220,6 @@ export function useClients(options: UseClientsOptions = {}) {
   const clients = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
   const filtered = listQuery.data?.filtered ?? 0;
-  const allGroups = listQuery.data?.groups ?? [];
   const fetched = listQuery.data !== undefined || listQuery.isError;
   const fetchError = listQuery.error ? (listQuery.error as Error).message : '';
   // isFetching is deliberately NOT read here. Touching it makes it a tracked
@@ -266,62 +235,18 @@ export function useClients(options: UseClientsOptions = {}) {
   const onlines = useMemo(() => onlinesQuery.data ?? [], [onlinesQuery.data]);
 
   const defaults = defaultsQuery.data ?? {};
-  const subSettings: SubSettings = useMemo(
-    () => ({
-      enable: !!defaults.subEnable,
-      happLinkEnable: defaults.happLinkEnable === true,
-      subURI: (defaults.subURI as string) || '',
-      subJsonURI: (defaults.subJsonURI as string) || '',
-      subJsonEnable: !!defaults.subJsonEnable,
-      subClashURI: (defaults.subClashURI as string) || '',
-      subClashEnable: !!defaults.subClashEnable,
-      publicHost: (defaults.subDomain as string) || (defaults.webDomain as string) || '',
-    }),
-    [
-      defaults.subEnable,
-      defaults.happLinkEnable,
-      defaults.subURI,
-      defaults.subJsonURI,
-      defaults.subJsonEnable,
-      defaults.subClashURI,
-      defaults.subClashEnable,
-      defaults.subDomain,
-      defaults.webDomain,
-    ],
-  );
-
   const ipLimitEnable = !!defaults.ipLimitEnable;
-  const tgBotEnable = !!defaults.tgBotEnable;
   const expireDiff = ((defaults.expireDiff as number) ?? 0) * 86400000;
   const trafficDiff = ((defaults.trafficDiff as number) ?? 0) * 1073741824;
-  const pageSize = (defaults.pageSize as number) ?? 0;
-  // pageSize 0 means "one long page", which is indistinguishable from "the
-  // settings have not arrived yet" — so callers need this flag to know when the
-  // configured page size is real. isFetched (not isSuccess) so a failed
-  // settings request still lets the page fall back and render.
-  const settingsReady = defaultsQuery.isFetched;
 
-  const [clientSpeedBySource, setClientSpeedBySource] = useState<
-    Partial<Record<ClientSpeedSource, Record<string, ClientSpeedEntry>>>
-  >({});
-  const clientSpeedExpiryTimers = useRef<Partial<Record<ClientSpeedSource, number>>>({});
-  const clientSpeedSourceVersions = useRef<Record<ClientSpeedSource, number>>({ xray: 0, tuic: 0 });
-  const clientSpeed = useMemo(() => {
-    const combined: Record<string, ClientSpeedEntry> = {};
-    for (const source of Object.values(clientSpeedBySource)) {
-      if (!source) continue;
-      for (const [email, speed] of Object.entries(source)) {
-        const current = combined[email] ?? { up: 0, down: 0 };
-        combined[email] = { up: current.up + speed.up, down: current.down + speed.down };
-      }
-    }
-    return combined;
-  }, [clientSpeedBySource]);
+  const [clientSpeed, setClientSpeed] = useState<Record<string, ClientSpeedEntry>>({});
+  const clientSpeedExpiryTimer = useRef<number | undefined>(undefined);
+  const clientSpeedVersion = useRef(0);
 
   useEffect(
     () => () => {
-      for (const timer of Object.values(clientSpeedExpiryTimers.current)) {
-        if (timer !== undefined) window.clearTimeout(timer);
+      if (clientSpeedExpiryTimer.current !== undefined) {
+        window.clearTimeout(clientSpeedExpiryTimer.current);
       }
     },
     [],
@@ -352,22 +277,6 @@ export function useClients(options: UseClientsOptions = {}) {
   const createMut = useMutation({
     mutationFn: (payload: unknown) =>
       HttpUtil.post('/panel/api/clients/add', payload, JSON_HEADERS),
-    onSuccess: (msg) => {
-      if (msg?.success) invalidateAll();
-    },
-  });
-
-  const bulkAddToGroupMut = useMutation({
-    mutationFn: (body: { emails: string[]; group: string }) =>
-      HttpUtil.post('/panel/api/clients/groups/bulkAdd', body, JSON_HEADERS),
-    onSuccess: (msg) => {
-      if (msg?.success) invalidateAll();
-    },
-  });
-
-  const bulkRemoveFromGroupMut = useMutation({
-    mutationFn: (body: { emails: string[] }) =>
-      HttpUtil.post('/panel/api/clients/groups/bulkRemove', body, JSON_HEADERS),
     onSuccess: (msg) => {
       if (msg?.success) invalidateAll();
     },
@@ -422,8 +331,6 @@ export function useClients(options: UseClientsOptions = {}) {
       addDays: number;
       addBytes: number;
       flow?: string;
-      limitHwid?: number | null;
-      adTag?: string;
     }): Promise<Msg<BulkAdjustResult>> => {
       const raw = await HttpUtil.post('/panel/api/clients/bulkAdjust', payload, JSON_HEADERS);
       return parseMsg(raw, BulkAdjustResultSchema, 'clients/bulkAdjust');
@@ -458,18 +365,6 @@ export function useClients(options: UseClientsOptions = {}) {
       HttpUtil.post(
         `/panel/api/clients/${encodeURIComponent(email)}/attach`,
         { inboundIds },
-        { ...JSON_HEADERS, silentSuccess: true },
-      ),
-    onSuccess: (msg) => {
-      if (msg?.success) invalidateAll();
-    },
-  });
-
-  const setExternalLinksMut = useMutation({
-    mutationFn: ({ email, externalLinks }: { email: string; externalLinks: ExternalLinkInput[] }) =>
-      HttpUtil.post(
-        `/panel/api/clients/${encodeURIComponent(email)}/externalLinks`,
-        { externalLinks },
         { ...JSON_HEADERS, silentSuccess: true },
       ),
     onSuccess: (msg) => {
@@ -592,16 +487,9 @@ export function useClients(options: UseClientsOptions = {}) {
     [bulkCreateMut],
   );
   const bulkAdjust = useCallback(
-    (
-      emails: string[],
-      addDays: number,
-      addBytes: number,
-      flow = '',
-      limitHwid?: number | null,
-      adTag?: string,
-    ) => {
+    (emails: string[], addDays: number, addBytes: number, flow = '') => {
       if (!Array.isArray(emails) || emails.length === 0) return Promise.resolve(null);
-      return bulkAdjustMut.mutateAsync({ emails, addDays, addBytes, flow, limitHwid, adTag });
+      return bulkAdjustMut.mutateAsync({ emails, addDays, addBytes, flow });
     },
     [bulkAdjustMut],
   );
@@ -621,33 +509,12 @@ export function useClients(options: UseClientsOptions = {}) {
     },
     [bulkSetEnableMut],
   );
-  const bulkAddToGroup = useCallback(
-    (emails: string[], group: string) => {
-      if (!Array.isArray(emails) || emails.length === 0) return Promise.resolve(null);
-      return bulkAddToGroupMut.mutateAsync({ emails, group });
-    },
-    [bulkAddToGroupMut],
-  );
-  const bulkRemoveFromGroup = useCallback(
-    (emails: string[]) => {
-      if (!Array.isArray(emails) || emails.length === 0) return Promise.resolve(null);
-      return bulkRemoveFromGroupMut.mutateAsync({ emails });
-    },
-    [bulkRemoveFromGroupMut],
-  );
   const attach = useCallback(
     (email: string, inboundIds: number[]) => {
       if (!email) return Promise.resolve(null as unknown as Msg<unknown>);
       return attachMut.mutateAsync({ email, inboundIds });
     },
     [attachMut],
-  );
-  const setExternalLinks = useCallback(
-    (email: string, externalLinks: ExternalLinkInput[]) => {
-      if (!email) return Promise.resolve(null as unknown as Msg<unknown>);
-      return setExternalLinksMut.mutateAsync({ email, externalLinks });
-    },
-    [setExternalLinksMut],
   );
   const bulkAttach = useCallback(
     (emails: string[], inboundIds: number[]) => {
@@ -711,14 +578,10 @@ export function useClients(options: UseClientsOptions = {}) {
         email: base.email,
         subId: base.subId,
         id: base.uuid,
-        password: base.password,
-        auth: base.auth,
         flow: base.flow || '',
-        security: base.security || 'auto',
         totalGB: base.totalGB || 0,
         expiryTime: base.expiryTime || 0,
         limitIp: base.limitIp || 0,
-        limitHwid: base.limitHwid || 0,
         tgId: Number(base.tgId) || 0,
         reset: Number(base.reset) || 0,
         resetDay: Number(base.resetDay) || 0,
@@ -726,7 +589,6 @@ export function useClients(options: UseClientsOptions = {}) {
         resetMax: Number(base.resetMax) || 0,
         trafficReset: base.trafficReset || 'never',
         trafficResetDay: Number(base.trafficResetDay) || 1,
-        group: base.group || '',
         comment: base.comment || '',
         enable: !!enable,
       };
@@ -751,8 +613,6 @@ export function useClients(options: UseClientsOptions = {}) {
       const p = payload as {
         onlineClients?: string[];
         clientTraffics?: { email: string; up: number; down: number }[];
-        clientTrafficSource?: 'xray' | 'tuic';
-        clientTrafficIntervalMs?: number;
       };
       if (Array.isArray(p.onlineClients)) {
         queryClient.setQueryData(keys.clients.onlines(), p.onlineClients);
@@ -764,13 +624,7 @@ export function useClients(options: UseClientsOptions = {}) {
         // dropped and an unchanged result returns the previous object — which lets
         // React bail out of the update instead of re-rendering the table.
         const next: Record<string, ClientSpeedEntry> = {};
-        const source = p.clientTrafficSource === 'tuic' ? 'tuic' : 'xray';
-        const sampleIntervalMs =
-          typeof p.clientTrafficIntervalMs === 'number' &&
-          Number.isFinite(p.clientTrafficIntervalMs) &&
-          p.clientTrafficIntervalMs > 0
-            ? p.clientTrafficIntervalMs
-            : TRAFFIC_POLL_INTERVAL_S * 1000;
+        const sampleIntervalMs = TRAFFIC_POLL_INTERVAL_S * 1000;
         const sampleIntervalSeconds = sampleIntervalMs / 1000;
         for (const ct of p.clientTraffics) {
           if (!ct || !ct.email) continue;
@@ -783,23 +637,17 @@ export function useClients(options: UseClientsOptions = {}) {
             down: current.down + down / sampleIntervalSeconds,
           };
         }
-        setClientSpeedBySource((prev) =>
-          sameSpeedMap(prev[source] ?? {}, next) ? prev : { ...prev, [source]: next },
-        );
+        setClientSpeed((prev) => (sameSpeedMap(prev, next) ? prev : next));
 
-        const version = ++clientSpeedSourceVersions.current[source];
-        const previousTimer = clientSpeedExpiryTimers.current[source];
-        if (previousTimer !== undefined) window.clearTimeout(previousTimer);
-        clientSpeedExpiryTimers.current[source] = window.setTimeout(
+        const version = ++clientSpeedVersion.current;
+        if (clientSpeedExpiryTimer.current !== undefined) {
+          window.clearTimeout(clientSpeedExpiryTimer.current);
+        }
+        clientSpeedExpiryTimer.current = window.setTimeout(
           () => {
-            if (clientSpeedSourceVersions.current[source] !== version) return;
-            delete clientSpeedExpiryTimers.current[source];
-            setClientSpeedBySource((prev) => {
-              if (!prev[source]) return prev;
-              const nextSources = { ...prev };
-              delete nextSources[source];
-              return nextSources;
-            });
+            if (clientSpeedVersion.current !== version) return;
+            clientSpeedExpiryTimer.current = undefined;
+            setClientSpeed({});
           },
           Math.min(sampleIntervalMs * 2, 120_000),
         );
@@ -853,7 +701,6 @@ export function useClients(options: UseClientsOptions = {}) {
     total,
     filtered,
     summary,
-    allGroups,
     hydrate,
     query,
     setQuery,
@@ -862,13 +709,9 @@ export function useClients(options: UseClientsOptions = {}) {
     transitioning,
     fetched,
     fetchError,
-    subSettings,
     ipLimitEnable,
-    tgBotEnable,
     expireDiff,
     trafficDiff,
-    pageSize,
-    settingsReady,
     refresh,
     create,
     bulkCreate,
@@ -878,10 +721,7 @@ export function useClients(options: UseClientsOptions = {}) {
     bulkAdjust,
     bulkEnable,
     bulkDisable,
-    bulkAddToGroup,
-    bulkRemoveFromGroup,
     attach,
-    setExternalLinks,
     bulkAttach,
     detach,
     bulkDetach,

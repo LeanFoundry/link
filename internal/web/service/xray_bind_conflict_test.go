@@ -2,13 +2,9 @@ package service
 
 import (
 	"encoding/json"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/amneziawgnet"
-	"github.com/mhsanaei/3x-ui/v3/internal/database"
-	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
@@ -38,13 +34,13 @@ func TestBindConflicts(t *testing.T) {
 		{
 			"same listen, port and tcp",
 			`{"listen":"0.0.0.0","port":443,"protocol":"vless","tag":"a"},
-			 {"listen":"0.0.0.0","port":443,"protocol":"vmess","tag":"b"}`,
+			 {"listen":"0.0.0.0","port":443,"protocol":"vless","tag":"b"}`,
 			``, 1,
 		},
 		{
 			"tcp and udp on one port are legal",
 			`{"listen":"0.0.0.0","port":443,"protocol":"vless","tag":"a"},
-			 {"listen":"0.0.0.0","port":443,"protocol":"hysteria","tag":"b"}`,
+			 {"listen":"0.0.0.0","port":443,"protocol":"vless","tag":"b","streamSettings":{"network":"kcp"}}`,
 			``, 0,
 		},
 		{
@@ -80,13 +76,13 @@ func TestBindConflicts(t *testing.T) {
 		{
 			"wildcard listen overlaps a loopback one",
 			`{"listen":"0.0.0.0","port":8443,"protocol":"vless","tag":"a"},
-			 {"listen":"127.0.0.1","port":8443,"protocol":"trojan","tag":"b"}`,
+			 {"listen":"127.0.0.1","port":8443,"protocol":"vless","tag":"b"}`,
 			``, 1,
 		},
 		{
 			"absent listen means wildcard",
 			`{"port":8443,"protocol":"vless","tag":"a"},
-			 {"listen":"127.0.0.1","port":8443,"protocol":"trojan","tag":"b"}`,
+			 {"listen":"127.0.0.1","port":8443,"protocol":"vless","tag":"b"}`,
 			``, 1,
 		},
 		{
@@ -109,14 +105,14 @@ func TestBindConflicts(t *testing.T) {
 			``, 0,
 		},
 		{
-			// The relay the AmneziaWG family lives on: loopback tcp+udp, on the
-			// same port as a user inbound's tcp.
-			"amneziawg relay against a tcp inbound",
+			// A loopback socks inbound with udp on, on the same port as a user
+			// inbound's tcp.
+			"socks relay against a tcp inbound",
 			relay + "," + user, ``, 1,
 		},
 		{
-			"amneziawg relay against a udp inbound",
-			relay + `,{"listen":"0.0.0.0","port":65101,"protocol":"hysteria","tag":"user"}`,
+			"socks relay against a udp inbound",
+			relay + `,{"listen":"0.0.0.0","port":65101,"protocol":"vless","tag":"user","streamSettings":{"network":"kcp"}}`,
 			``, 1,
 		},
 		{
@@ -124,7 +120,7 @@ func TestBindConflicts(t *testing.T) {
 			// blanket "loopback owns everything" rule.
 			"socks bridge without udp coexists with a udp inbound",
 			`{"listen":"127.0.0.1","port":65101,"protocol":"socks","tag":"bridge","settings":{"auth":"noauth"}},
-			 {"listen":"0.0.0.0","port":65101,"protocol":"hysteria","tag":"user"}`,
+			 {"listen":"0.0.0.0","port":65101,"protocol":"vless","tag":"user","streamSettings":{"network":"kcp"}}`,
 			``, 0,
 		},
 		{
@@ -202,60 +198,5 @@ func TestBindConflicts_MessageNamesBothSides(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("conflict message %q must contain %q", msg, want)
 		}
-	}
-}
-
-// The probe must read what the panel really emits: the AmneziaWG relay is a
-// loopback "socks" inbound whose udp flag lives in settings, not streamSettings.
-func TestBindConflicts_GeneratedConfig(t *testing.T) {
-	cases := []struct {
-		name    string
-		portOff int
-		running bool
-		want    int
-	}{
-		{"user inbound on the relay port", 0, false, 1},
-		{"already running config", 0, true, 0},
-		{"user inbound on a free port", 1, false, 0},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			setupSettingTestDB(t)
-			seedInboundConflict(t, "awg-1", "0.0.0.0", 51820, model.AmneziaWG, ``, amneziawgRoutedSettings)
-
-			var awg model.Inbound
-			if err := database.GetDB().Where("tag = ?", "awg-1").First(&awg).Error; err != nil {
-				t.Fatalf("read seeded row: %v", err)
-			}
-			relayPort := amneziawgnet.SOCKSPortForInbound(awg.Id)
-			seedInboundConflict(t, "user", "0.0.0.0", relayPort+tc.portOff, model.VLESS, `{"network":"tcp"}`, `{}`)
-
-			svc := &XrayService{}
-			cfg, err := svc.GetXrayConfig()
-			if err != nil {
-				t.Fatalf("GetXrayConfig: %v", err)
-			}
-			running := (*xray.Config)(nil)
-			if tc.running {
-				if running, err = svc.GetXrayConfig(); err != nil {
-					t.Fatalf("second GetXrayConfig: %v", err)
-				}
-			}
-
-			got := bindConflicts(cfg, running)
-			if len(got) != tc.want {
-				t.Fatalf("bindConflicts = %v, want %d", got, tc.want)
-			}
-			if tc.want == 0 {
-				return
-			}
-			msg := got[0].String()
-			for _, want := range []string{`"awg-1"`, `"user"`, strconv.Itoa(relayPort)} {
-				if !strings.Contains(msg, want) {
-					t.Fatalf("conflict message %q must contain %q", msg, want)
-				}
-			}
-		})
 	}
 }

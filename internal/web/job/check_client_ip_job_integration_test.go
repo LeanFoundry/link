@@ -482,51 +482,53 @@ func TestHasLimitIp_ProbesClientRecords(t *testing.T) {
 	}
 }
 
-// The mirror of TestUpdateInboundClientIps_ExcessLiveIpIsStillBanned: with the
-// older address on the operator's allowlist nothing may be banned, it must not
-// consume the limit, and no fail2ban line may be written for it (#5378).
-func TestUpdateInboundClientIps_AllowlistedIpIsNeitherCountedNorBanned(t *testing.T) {
+// Catches a client that switched networks being banned: an address this scan no
+// longer sees is not connected, however recently it was.
+func TestProcessObserved_NetworkSwitchIsNotBanned(t *testing.T) {
 	setupIntegrationDB(t)
 
-	const email = "issue5378-office"
-	seedInboundWithClient(t, "inbound-issue5378", email, 1)
-
+	const email = "roaming-user"
+	seedLinkedInboundWithClient(t, "inbound-roaming", email, 1)
 	now := time.Now().Unix()
-	row := seedClientIps(t, email, []model.ClientIpEntry{
-		{IP: "203.0.113.10", Timestamp: now - 60},
-	})
+	seedClientIps(t, email, []model.ClientIpEntry{{IP: "198.51.100.1", Timestamp: now - 30}})
 
-	j := NewCheckClientIpJob()
-	j.allowlist = parseIpLimitAllowlist("203.0.113.0/24")
+	observed := map[string]map[string]int64{email: {"203.0.113.10": now}}
+	NewCheckClientIpJob().processObserved(observed, true, true)
 
-	live := []model.ClientIpEntry{
-		{IP: "203.0.113.10", Timestamp: now - 5},
-		{IP: "192.0.2.9", Timestamp: now},
+	if body, err := os.ReadFile(readIpLimitLogPath()); err == nil && len(body) > 0 {
+		t.Fatalf("no ban expected for a network switch, got:\n%s", body)
 	}
-
-	inbound, err := j.getInboundByEmail(email)
-	if err != nil {
-		t.Fatalf("getInboundByEmail: %v", err)
+	if _, ok := ipSet(readClientIps(t, email))["198.51.100.1"]; !ok {
+		t.Fatal("the previous address must stay in the recent-IP list")
 	}
-	banned, published := j.enforceIpLimitForTest(t, row, inbound, email, 1, live, false)
+}
 
-	if banned {
-		t.Fatal("an allowlisted address pushed the client over its limit and something was banned")
-	}
-	if len(published) != 0 {
-		t.Fatalf("published = %v, want none", published)
-	}
+// Catches the limit going unenforced because the client's first inbound is off.
+func TestProcessObserved_EnforcesThroughAnyEnabledInbound(t *testing.T) {
+	setupIntegrationDB(t)
 
-	persisted := ipSet(readClientIps(t, email))
-	for _, ip := range []string{"203.0.113.10", "192.0.2.9"} {
-		if _, ok := persisted[ip]; !ok {
-			t.Errorf("%s must still be persisted; got %v", ip, persisted)
-		}
+	const email = "two-inbound-user"
+	first := seedLinkedInboundWithClient(t, "inbound-off", email, 1)
+	second := seedInboundOnlyWithClient(t, "inbound-on", email, 1)
+	db := database.GetDB()
+	var client model.ClientRecord
+	if err := db.Where("email = ?", email).First(&client).Error; err != nil {
+		t.Fatal(err)
 	}
+	if err := db.Create(&model.ClientInbound{ClientId: client.Id, InboundId: second.Id}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(first).Update("enable", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	seedClientIps(t, email, nil)
 
-	if body, err := os.ReadFile(readIpLimitLogPath()); err == nil {
-		if contains(string(body), "203.0.113.10") {
-			t.Fatalf("an allowlisted address reached the fail2ban log:\n%s", body)
-		}
+	observed := map[string]map[string]int64{email: {"198.51.100.1": now - 5, "203.0.113.10": now}}
+	NewCheckClientIpJob().processObserved(observed, true, true)
+
+	body, err := os.ReadFile(readIpLimitLogPath())
+	if err != nil || !contains(string(body), "Disconnecting OLD IP = 198.51.100.1") {
+		t.Fatalf("the older address must be banned, log = %q err = %v", body, err)
 	}
 }

@@ -29,7 +29,7 @@ type ClientRenewalPreview struct {
 	DelayedStart        bool   `json:"delayedStart" example:"false"`
 }
 
-func (s *ClientService) PreviewRenewal(request ClientRenewalPreviewRequest, settings *SettingService) (*ClientRenewalPreview, error) {
+func (s *ClientService) PreviewRenewal(request ClientRenewalPreviewRequest) (*ClientRenewalPreview, error) {
 	client := model.Client{Reset: request.Reset, ResetDay: request.ResetDay, ResetWeekday: request.ResetWeekday}
 	if err := validateClientRenewal(client); err != nil {
 		return nil, err
@@ -40,11 +40,7 @@ func (s *ClientService) PreviewRenewal(request ClientRenewalPreviewRequest, sett
 	if request.ResetCount < 0 || request.Reset < 0 {
 		return nil, common.NewError("renewal preview reset and resetCount must not be negative")
 	}
-	loc, err := settings.GetTimeLocation()
-	if err != nil {
-		return nil, err
-	}
-	return previewClientRenewal(request, time.Now().UnixMilli(), loc)
+	return previewClientRenewal(request, time.Now().UnixMilli(), time.Local)
 }
 
 func previewClientRenewal(request ClientRenewalPreviewRequest, now int64, loc *time.Location) (*ClientRenewalPreview, error) {

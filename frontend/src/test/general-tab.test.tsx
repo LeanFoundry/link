@@ -6,37 +6,36 @@ import { AllSetting } from '@/models/setting';
 import GeneralTab from '@/pages/settings/GeneralTab';
 import { renderWithProviders } from './test-utils';
 
-// Mounting fetches inbound options with no visible change; settle it inside act().
 async function renderGeneralTab(updateSetting: (patch: Partial<AllSetting>) => void) {
   renderWithProviders(
     <MemoryRouter initialEntries={['/settings']}>
-      <GeneralTab allSetting={new AllSetting({ pageSize: 25 })} updateSetting={updateSetting} />
+      <GeneralTab allSetting={new AllSetting({ webPort: 2053 })} updateSetting={updateSetting} />
     </MemoryRouter>,
   );
   await act(async () => {});
 }
 
 describe('GeneralTab', () => {
-  it('keeps the stored page size when the field is cleared', async () => {
+  it('keeps the stored port when the field is cleared', async () => {
     const updateSetting = vi.fn();
 
     await renderGeneralTab(updateSetting);
 
-    const pageSizeInput = screen.getByDisplayValue('25');
-    fireEvent.change(pageSizeInput, { target: { value: '' } });
-    fireEvent.blur(pageSizeInput);
+    const portInput = screen.getByDisplayValue('2053');
+    fireEvent.change(portInput, { target: { value: '' } });
+    fireEvent.blur(portInput);
 
     expect(updateSetting).not.toHaveBeenCalled();
-    expect((pageSizeInput as HTMLInputElement).value).toBe('25');
+    expect((portInput as HTMLInputElement).value).toBe('2053');
   });
 
-  it('forwards typed page sizes unchanged, zero included', async () => {
+  it('forwards a typed port unchanged', async () => {
     const updateSetting = vi.fn();
 
     await renderGeneralTab(updateSetting);
 
-    fireEvent.change(screen.getByDisplayValue('25'), { target: { value: '0' } });
+    fireEvent.change(screen.getByDisplayValue('2053'), { target: { value: '8080' } });
 
-    expect(updateSetting).toHaveBeenCalledWith({ pageSize: 0 });
+    expect(updateSetting).toHaveBeenCalledWith({ webPort: 8080 });
   });
 });

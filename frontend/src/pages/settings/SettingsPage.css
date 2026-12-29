@@ -2,8 +2,11 @@
   margin-bottom: 10px;
 }
 
-.ldap-no-inbounds {
-  margin-top: 6px;
-  color: var(--ant-color-text-tertiary);
-  font-size: 12px;
+.vpn-hint {
+  color: var(--ant-color-text-secondary);
+}
+
+.settings-save-hint {
+  align-self: center;
+  color: var(--ant-color-text-secondary);
 }

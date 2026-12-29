@@ -141,14 +141,6 @@ func (h *metricHistory) append(metric string, t time.Time, v float64) {
 	s.add(t.Unix(), v)
 }
 
-// drop removes the entire history for one metric. Used when a node is deleted so
-// its old samples don't linger forever in the singleton.
-func (h *metricHistory) drop(metric string) {
-	h.mu.Lock()
-	delete(h.series, metric)
-	h.mu.Unlock()
-}
-
 // aggregate returns up to maxPoints buckets of size bucketSeconds, each carrying
 // the arithmetic mean of the underlying samples from the finest tier that covers
 // the requested span. Bucket alignment is to absolute Unix-second boundaries so
@@ -271,28 +263,14 @@ func (h *metricHistory) restore(data map[string]persistedSeries) {
 }
 
 // systemMetrics holds whole-host time series (cpu, mem, netUp, etc.) fed by
-// ServerService.RefreshStatus every 2s. nodeMetrics holds per-node CPU/Mem fed
-// by NodeHeartbeatJob. xrayMetrics holds xray expvar series. Only systemMetrics
-// is persisted; the others rebuild from live connections.
-var (
-	systemMetrics = newMetricHistory()
-	nodeMetrics   = newMetricHistory()
-	xrayMetrics   = newMetricHistory()
-)
+// ServerService.RefreshStatus every 2s and persisted between restarts.
+var systemMetrics = newMetricHistory()
 
 // SystemMetricKeys lists the metric names ServerService writes on every status
 // sample. Exposed for documentation/test purposes; the controller validates
 // incoming names against an allow-list.
 var SystemMetricKeys = []string{
-	"cpu", "mem", "swap", "netUp", "netDown", "pktUp", "pktDown", "diskRead", "diskWrite", "diskUsage", "tcpCount", "udpCount", "online", "load1", "load5", "load15",
-}
-
-// NodeMetricKeys lists the per-node metric names NodeHeartbeatJob writes.
-var NodeMetricKeys = []string{"cpu", "mem", "netUp", "netDown"}
-
-// XrayMetricKeys lists series sourced from xray's /debug/vars expvar endpoint.
-var XrayMetricKeys = []string{
-	"xrAlloc", "xrSys", "xrHeapObjects", "xrNumGC", "xrPauseNs",
+	"cpu", "mem", "netUp", "netDown", "pktUp", "pktDown", "diskRead", "diskWrite", "diskUsage", "tcpCount", "udpCount", "online", "load1", "load5", "load15",
 }
 
 // systemMetricsStorePath is where the host time-series is persisted between

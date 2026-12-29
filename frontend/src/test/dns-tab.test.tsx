@@ -151,4 +151,17 @@ describe('DnsTab', () => {
     fireEvent.change(script, { target: { value: '' } });
     expect(latest().dns).not.toHaveProperty('script');
   });
+
+  it('renders no tab strip while DNS is disabled and one tab is left', () => {
+    renderWithProviders(<DnsTab templateSettings={{}} setTemplateSettings={() => {}} />);
+
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(screen.getAllByRole('switch').length).toBeGreaterThan(0);
+  });
+
+  it('renders the tab strip once DNS is enabled', () => {
+    renderWithProviders(<DnsTab templateSettings={withHosts({})} setTemplateSettings={() => {}} />);
+
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
+  });
 });

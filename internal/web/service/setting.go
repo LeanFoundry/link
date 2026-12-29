@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"reflect"
 	"regexp"
@@ -17,252 +16,46 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/config"
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
-	"github.com/mhsanaei/3x-ui/v3/internal/util/netproxy"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/random"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/reflect_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/totp"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/entity"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
-	"github.com/mhsanaei/3x-ui/v3/internal/xray/dnsconf"
+	"github.com/mhsanaei/3x-ui/v3/internal/xray/egress"
 )
 
 //go:embed config.json
 var xrayTemplateConfig string
 
 const (
-	DefaultSubClashUserAgentRegex     = `(?i)(clash|mihomo)`
-	DefaultExternalSubUserAgent       = "v2rayNG/1.8.5"
-	DefaultSubJsonUserAgentRegex      = ``
-	DefaultRemarkTemplate             = "{{INBOUND}}-{{EMAIL}}|📊{{TRAFFIC_LEFT}}|⏳{{DAYS_LEFT}}D"
-	DefaultSubExpiredTemplate         = "⛔ {{EMAIL}} | Expired: {{EXPIRE_DATE}}"
-	DefaultSubTrafficDepletedTemplate = "🚫 {{EMAIL}} | Traffic Depleted | {{TRAFFIC_USED}}/{{TRAFFIC_TOTAL}}"
-	DefaultTrustedProxyCIDRs          = "127.0.0.1/32,::1/128"
-	maxRegexLength                    = 2048
-)
-
-// Built-in profile links expose the subscription URL and require an explicit opt-in.
-const (
-	SubProfileModeNone    = "none"
-	SubProfileModeBuiltin = "builtin"
-	SubProfileModeCustom  = "custom"
+	DefaultRemarkTemplate    = "{{INBOUND}}-{{EMAIL}}|📊{{TRAFFIC_LEFT}}|⏳{{DAYS_LEFT}}D"
+	DefaultTrustedProxyCIDRs = "127.0.0.1/32,::1/128"
+	maxRegexLength           = 2048
 )
 
 var defaultValueMap = map[string]string{
-	"xrayTemplateConfig": xrayTemplateConfig,
-	"webListen":          "",
-	"webDomain":          "",
-	"webPort":            "2053",
-	"webCertFile":        "",
-	"webKeyFile":         "",
-	"secret":             random.Seq(32),
-	"panelGuid":          uuid.NewString(),
-	"apiToken":           "",
-	// Node mTLS material (opt-in). All default empty: the CA + master client
-	// cert are minted lazily on first use, and the node-side trust CA is pasted
-	// in by the operator. Kept out of entity.AllSetting so private keys never
-	// reach the settings UI/export.
-	"nodeMtlsCaCertPem":           "",
-	"nodeMtlsCaKeyPem":            "",
-	"nodeMtlsClientCertPem":       "",
-	"nodeMtlsClientKeyPem":        "",
-	"nodeMtlsClientCertSha256":    "",
-	"nodeMtlsClientCAPem":         "",
-	"webBasePath":                 normalizeBasePath(getEnv("XUI_INIT_WEB_BASE_PATH", "/")),
-	"sessionMaxAge":               "360",
-	"trustedProxyCIDRs":           DefaultTrustedProxyCIDRs,
-	"realityScanCandidates":       DefaultRealityScanCandidatesCSV,
-	"ipLimitAllowlist":            "",
-	"pageSize":                    "25",
-	"expireDiff":                  "0",
-	"trafficDiff":                 "0",
-	"remarkTemplate":              DefaultRemarkTemplate,
-	"subShowIdentityOnAllLinks":   "false",
-	"subInfoNodeEnable":           "false",
-	"subHostSortMode":             "inbound-first",
-	"subCalendarExpireInclusive":  "false",
-	"subExpiredTemplate":          DefaultSubExpiredTemplate,
-	"subTrafficDepletedTemplate":  DefaultSubTrafficDepletedTemplate,
-	"timeLocation":                "Local",
-	"tgBotEnable":                 "false",
-	"tgBotToken":                  "",
-	"tgBotProxy":                  "",
-	"tgBotAPIServer":              "",
-	"tgBotChatId":                 "",
-	"tgRunTime":                   "@daily",
-	"tgBotBackup":                 "false",
-	"tgCpu":                       "80",
-	"tgMemory":                    "80",
-	"tgLang":                      "en-US",
-	"twoFactorEnable":             "false",
-	"twoFactorToken":              "",
-	"happLinkEnable":              "false",
-	"subEnable":                   "true",
-	"subJsonEnable":               "false",
-	"subJsonAutoDetect":           "false",
-	"subJsonAlwaysArray":          "false",
-	"subJsonUserAgentRegex":       "",
-	"subClashAutoDetect":          "false",
-	"subClashUserAgentRegex":      "",
-	"subTitle":                    "",
-	"subSupportUrl":               "",
-	"subProfileMode":              SubProfileModeNone,
-	"subProfileUrl":               "",
-	"subAnnounce":                 "",
-	"subEnableRouting":            "false",
-	"subRoutingRules":             "",
-	"subHideSettings":             "false",
-	"subHappAutoDetect":           "false",
-	"subHappProviderId":           "",
-	"subHappNewUrl":               "",
-	"subHappFallbackUrl":          "",
-	"subHappSubInfoColor":         "blue",
-	"subHappSubInfoText":          "",
-	"subHappSubInfoButtonText":    "",
-	"subHappSubInfoButtonLink":    "",
-	"subHappSubExpire":            "false",
-	"subHappSubExpireButtonLink":  "",
-	"subHappNotificationExpire":   "false",
-	"subHappNoLimit":              "false",
-	"subHappAlwaysHwid":           "false",
-	"subHappTunMode":              "",
-	"subHappTunType":              "",
-	"subHappExcludeRoutes":        "",
-	"subHappExcludeApns":          "false",
-	"subHappColorProfile":         "",
-	"subHappPingType":             "",
-	"subHappAutoConnect":          "false",
-	"subHappAutoConnectType":      "lowestdelay",
-	"subHappPerAppMode":           "off",
-	"subHappPerAppList":           "",
-	"subHappLocalProxyAuth":       "auto",
-	"subIncyEnableRouting":        "false",
-	"subIncyRoutingRules":         "",
-	"subIncyAppAutoDetect":        "false",
-	"subIncyProfileDescription":   "",
-	"subIncySortOrder":            "",
-	"subIncySupportEmail":         "",
-	"subIncyAnnounceUrl":          "",
-	"subIncyPremiumUrl":           "",
-	"subIncyBannerText":           "",
-	"subIncyBannerButtonText":     "",
-	"subIncyBannerButtonUrl":      "",
-	"subIncyBannerBgColor":        "",
-	"subIncyBannerButtonColor":    "",
-	"subIncyHideUrl":              "",
-	"subIncyHideCheck":            "",
-	"subIncyNoLimitEnabled":       "",
-	"subIncyPerAppEnable":         "",
-	"subIncyPerAppMode":           "",
-	"subIncyPerAppList":           "",
-	"subIncyFragmentationEnable":  "",
-	"subIncyFragmentLength":       "",
-	"subIncyFragmentInterval":     "",
-	"subIncyFragmentPackets":      "",
-	"subIncyNoisesEnable":         "",
-	"subIncyNoisesType":           "",
-	"subIncyNoisesPacket":         "",
-	"subIncyNoisesDelay":          "",
-	"subIncyResolveEnable":        "",
-	"subIncyResolveDnsDomain":     "",
-	"subIncyResolveDnsIp":         "",
-	"subListen":                   "",
-	"subPort":                     "2096",
-	"subPath":                     "/sub/",
-	"subDomain":                   "",
-	"subCertFile":                 "",
-	"subKeyFile":                  "",
-	"externalSubUserAgent":        DefaultExternalSubUserAgent,
-	"subUpdates":                  "12",
-	"subEncrypt":                  "true",
-	"subURI":                      "",
-	"subJsonPath":                 "/json/",
-	"subJsonURI":                  "",
-	"subClashEnable":              "false",
-	"subClashPath":                "/clash/",
-	"subClashURI":                 "",
-	"subClashEnableRouting":       "false",
-	"subClashRules":               "",
-	"subClashRemoteDNS":           "false",
-	"subJsonMux":                  "",
-	"subJsonRules":                "",
-	"subJsonRoutingRules":         "",
-	"subJsonDns":                  "",
-	"subJsonFinalMask":            "",
-	"subJsonObservatory":          "",
-	"subThemeDir":                 "",
-	"datepicker":                  "gregorian",
-	"warp":                        "",
-	"warpUpdateInterval":          "0",
-	"nord":                        "",
-	"pia":                         "",
-	"externalTrafficInformEnable": "false",
-	"externalTrafficInformURI":    "",
-	"restartXrayOnClientDisable":  "true",
-	"xrayOutboundTestUrl":         "https://www.google.com/generate_204",
-	"panelOutbound":               "",
-	"devChannelEnable":            "false",
-
-	// LDAP defaults
-	"ldapEnable":             "false",
-	"ldapHost":               "",
-	"ldapPort":               "389",
-	"ldapUseTLS":             "false",
-	"ldapInsecureSkipVerify": "false",
-	"ldapBindDN":             "",
-	"ldapPassword":           "",
-	"ldapBaseDN":             "",
-	"ldapUserFilter":         "(objectClass=person)",
-	"ldapUserAttr":           "mail",
-	"ldapVlessField":         "vless_enabled",
-	"ldapSyncCron":           "@every 1m",
-	"ldapFlagField":          "",
-	"ldapTruthyValues":       "true,1,yes,on",
-	"ldapInvertFlag":         "false",
-	"ldapInboundTags":        "",
-	"ldapAutoCreate":         "false",
-	"ldapAutoDelete":         "false",
-	"ldapDefaultTotalGB":     "0",
-	"ldapDefaultExpiryDays":  "0",
-	"ldapDefaultLimitIP":     "0",
-
-	// Event bus — per-subscriber event filtering (empty = all disabled)
-	"tgEnabledEvents":   "login.attempt,cpu.high",
-	"smtpEnabledEvents": "login.attempt,cpu.high",
-	"smtpCpu":           "80",
-	"smtpMemory":        "80",
-
-	// Consecutive failed observatory probes before an outbound.down event fires
-	"outboundDownThreshold": "3",
-
-	"nodeDownThreshold": "1",
-
-	// Email (SMTP) notifications
-	"smtpEnable":         "false",
-	"smtpHost":           "",
-	"smtpPort":           "587",
-	"smtpUsername":       "",
-	"smtpPassword":       "",
-	"smtpFrom":           "",
-	"smtpFromName":       "",
-	"smtpTo":             "",
-	"smtpEncryptionType": "starttls", // no, starttls, tls
-
-	// Discord bot notifications
-	"discordBotEnable":     "false",
-	"discordBotToken":      "",
-	"discordChannelId":     "",
-	"discordAdminIds":      "",
-	"discordRunTime":       "@daily",
-	"discordBotBackup":     "false",
-	"discordCpu":           "80",
-	"discordMemory":        "80",
-	"discordLang":          "en-US",
-	"discordEnabledEvents": "login.attempt,cpu.high",
+	"xrayTemplateConfig":         xrayTemplateConfig,
+	"webPort":                    "2053",
+	"secret":                     random.Seq(32),
+	"panelGuid":                  uuid.NewString(),
+	"webBasePath":                initialBasePath(),
+	"sessionMaxAge":              "360",
+	"trustedProxyCIDRs":          DefaultTrustedProxyCIDRs,
+	"expireDiff":                 "0",
+	"trafficDiff":                "0",
+	"remarkTemplate":             DefaultRemarkTemplate,
+	"twoFactorEnable":            "false",
+	"twoFactorToken":             "",
+	"restartXrayOnClientDisable": "true",
+	"deviceLimit":                "5",
+	// A missing row allows no private range; only a new database starts with all of them.
+	"vpnRangeMode":     egress.ModeCustom,
+	"vpnPrivateRanges": "[]",
+	"vpnDnsServer":     "1.1.1.1",
 }
 
 // SettingService provides business logic for application settings management.
@@ -341,11 +134,6 @@ func (s *SettingService) GetAllSetting() (*entity.AllSetting, error) {
 		}
 	}
 
-	// A missing mode must still preserve URLs configured before modes existed.
-	if !keyMap["subProfileMode"] {
-		allSetting.SubProfileMode = ""
-	}
-	allSetting.SubProfileMode = effectiveSubProfileMode(allSetting.SubProfileMode, allSetting.SubProfileUrl)
 	return allSetting, nil
 }
 
@@ -355,22 +143,8 @@ func (s *SettingService) GetAllSettingView() (*entity.AllSettingView, error) {
 		return nil, err
 	}
 	view := &entity.AllSettingView{AllSetting: *allSetting}
-	view.HasTgBotToken = secretConfigured(allSetting.TgBotToken)
 	view.HasTwoFactorToken = secretConfigured(allSetting.TwoFactorToken)
-	view.HasLdapPassword = secretConfigured(allSetting.LdapPassword)
-	view.HasWarpSecret = secretConfigured(mustString(s.GetWarp()))
-	view.HasNordSecret = secretConfigured(mustString(s.GetNord()))
-	view.HasSmtpPassword = secretConfigured(allSetting.SmtpPassword)
-	view.HasDiscordBotToken = secretConfigured(allSetting.DiscordBotToken)
-	var apiTokenCount int64
-	if err := database.GetDB().Model(model.ApiToken{}).Where("enabled = ?", true).Count(&apiTokenCount).Error; err == nil {
-		view.HasApiToken = apiTokenCount > 0
-	}
-	view.TgBotToken = ""
 	view.TwoFactorToken = ""
-	view.LdapPassword = ""
-	view.SmtpPassword = ""
-	view.DiscordBotToken = ""
 	return view, nil
 }
 
@@ -378,8 +152,28 @@ func secretConfigured(value string) bool {
 	return strings.TrimSpace(value) != ""
 }
 
-func mustString(value string, _ error) string {
-	return value
+func normalizeBasePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if !strings.HasSuffix(p, "/") {
+		p = p + "/"
+	}
+	return p
+}
+
+// initialBasePath ignores an unusable XUI_INIT_WEB_BASE_PATH, which would crash every start.
+func initialBasePath() string {
+	path := getEnv("XUI_INIT_WEB_BASE_PATH", "/")
+	if err := entity.CheckBasePath(path); err != nil {
+		logger.Warning("Ignoring XUI_INIT_WEB_BASE_PATH:", err)
+		return "/"
+	}
+	return normalizeBasePath(path)
 }
 
 func getEnv(key, fallback string) string {
@@ -395,18 +189,7 @@ func getEnv(key, fallback string) string {
 }
 
 func (s *SettingService) ResetSettings() error {
-	db := database.GetDB()
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("1 = 1").Delete(model.Setting{}).Error; err != nil {
-			return err
-		}
-		paths := []model.Setting{
-			{Key: "subPath", Value: "/" + random.NumLower(16) + "/"},
-			{Key: "subJsonPath", Value: "/" + random.NumLower(16) + "/"},
-			{Key: "subClashPath", Value: "/" + random.NumLower(16) + "/"},
-		}
-		return tx.Create(&paths).Error
-	})
+	return database.GetDB().Where("1 = 1").Delete(model.Setting{}).Error
 }
 
 func (s *SettingService) getSetting(key string) (*model.Setting, error) {
@@ -486,193 +269,8 @@ func (s *SettingService) setInt(key string, value int) error {
 	return s.setString(key, strconv.Itoa(value))
 }
 
-func (s *SettingService) GetWarpLastUpdate() (int64, error) {
-	setting, err := s.getSetting("warpLastUpdate")
-	if database.IsNotFound(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	if setting.Value == "" {
-		return 0, nil
-	}
-	return strconv.ParseInt(setting.Value, 10, 64)
-}
-
-func (s *SettingService) SetWarpLastUpdate(val int64) error {
-	return s.saveSetting("warpLastUpdate", strconv.FormatInt(val, 10))
-}
-
-func (s *SettingService) SetWarpUpdateInterval(val int) error {
-	return s.setInt("warpUpdateInterval", val)
-}
-
 func (s *SettingService) GetXrayConfigTemplate() (string, error) {
 	return s.getString("xrayTemplateConfig")
-}
-
-func (s *SettingService) GetXrayOutboundTestUrl() (string, error) {
-	return s.getString("xrayOutboundTestUrl")
-}
-
-func (s *SettingService) SetXrayOutboundTestUrl(url string) error {
-	clean, err := SanitizeHTTPURL(url)
-	if err != nil {
-		return err
-	}
-	return s.setString("xrayOutboundTestUrl", clean)
-}
-
-func (s *SettingService) GetListen() (string, error) {
-	return s.getString("webListen")
-}
-
-func (s *SettingService) SetListen(ip string) error {
-	return s.setString("webListen", ip)
-}
-
-func (s *SettingService) GetWebDomain() (string, error) {
-	return s.getString("webDomain")
-}
-
-func (s *SettingService) GetTgBotToken() (string, error) {
-	return s.getString("tgBotToken")
-}
-
-func (s *SettingService) SetTgBotToken(token string) error {
-	return s.setString("tgBotToken", token)
-}
-
-func (s *SettingService) GetTgBotProxy() (string, error) {
-	return s.getString("tgBotProxy")
-}
-
-func (s *SettingService) SetTgBotProxy(token string) error {
-	return s.setString("tgBotProxy", token)
-}
-
-// GetPanelOutbound returns the Xray outbound tag the panel's own outbound
-// requests (version checks, Telegram, subscription fetches) are routed through.
-func (s *SettingService) GetPanelOutbound() (string, error) {
-	return s.getString("panelOutbound")
-}
-
-func (s *SettingService) SetPanelOutbound(tag string) error {
-	return s.setString("panelOutbound", tag)
-}
-
-// PanelEgressProxyURL resolves the loopback SOCKS bridge that the generated
-// config exposes when a panel outbound is configured (see injectPanelEgress).
-// It returns "" — meaning a direct connection — when the feature is off or
-// the bridge is not present in the running core yet.
-func (s *SettingService) PanelEgressProxyURL() string {
-	tag, err := s.GetPanelOutbound()
-	if err != nil || tag == "" {
-		return ""
-	}
-	proc := XrayProcess()
-	if proc == nil || !proc.IsRunning() {
-		logger.Warning("panel outbound [", tag, "] is set but Xray is not running, using a direct connection")
-		return ""
-	}
-	cfg := proc.GetConfig()
-	if cfg == nil {
-		return ""
-	}
-	for i := range cfg.InboundConfigs {
-		if cfg.InboundConfigs[i].Tag == PanelEgressInboundTag {
-			return fmt.Sprintf("socks5://127.0.0.1:%d", cfg.InboundConfigs[i].Port)
-		}
-	}
-	logger.Warning("panel outbound [", tag, "] is set but the egress bridge is not in the running config, using a direct connection")
-	return ""
-}
-
-func (s *SettingService) NodeEgressProxyURL(nodeID int) string {
-	tag := NodeEgressInboundTag(nodeID)
-	proc := XrayProcess()
-	if proc == nil || !proc.IsRunning() {
-		logger.Warning("node outbound [", tag, "] is set but Xray is not running, using a direct connection")
-		return ""
-	}
-	cfg := proc.GetConfig()
-	if cfg == nil {
-		return ""
-	}
-	for i := range cfg.InboundConfigs {
-		if cfg.InboundConfigs[i].Tag == tag {
-			return fmt.Sprintf("socks5://127.0.0.1:%d", cfg.InboundConfigs[i].Port)
-		}
-	}
-	logger.Warning("node outbound [", tag, "] is set but the egress bridge is not in the running config, using a direct connection")
-	return ""
-}
-
-// NewProxiedHTTPClient returns an HTTP client that routes the panel's own
-// outbound requests through the configured panel outbound (via the loopback
-// SOCKS bridge in the running Xray). When the feature is off or the bridge
-// is unavailable it falls back to a direct client.
-func (s *SettingService) NewProxiedHTTPClient(timeout time.Duration) *http.Client {
-	proxyUrl := s.PanelEgressProxyURL()
-	client, err := netproxy.NewHTTPClient(proxyUrl, timeout)
-	if err != nil {
-		logger.Warningf("Invalid panel egress proxy %q, using direct connection: %v", proxyUrl, err)
-		return &http.Client{Timeout: timeout}
-	}
-	return client
-}
-
-func (s *SettingService) GetTgBotAPIServer() (string, error) {
-	return s.getString("tgBotAPIServer")
-}
-
-func (s *SettingService) SetTgBotAPIServer(token string) error {
-	return s.setString("tgBotAPIServer", token)
-}
-
-func (s *SettingService) GetTgBotChatId() (string, error) {
-	return s.getString("tgBotChatId")
-}
-
-func (s *SettingService) SetTgBotChatId(chatIds string) error {
-	return s.setString("tgBotChatId", chatIds)
-}
-
-func (s *SettingService) GetTgbotEnabled() (bool, error) {
-	return s.getBool("tgBotEnable")
-}
-
-func (s *SettingService) SetTgbotEnabled(value bool) error {
-	return s.setBool("tgBotEnable", value)
-}
-
-func (s *SettingService) GetTgbotRuntime() (string, error) {
-	return s.getString("tgRunTime")
-}
-
-func (s *SettingService) SetTgbotRuntime(time string) error {
-	return s.setString("tgRunTime", time)
-}
-
-func (s *SettingService) GetTgBotBackup() (bool, error) {
-	return s.getBool("tgBotBackup")
-}
-
-func (s *SettingService) GetTgCpu() (int, error) {
-	return s.getInt("tgCpu")
-}
-
-func (s *SettingService) GetTgMemory() (int, error) {
-	return s.getInt("tgMemory")
-}
-
-func (s *SettingService) SetTgMemory(value int) error {
-	return s.setInt("tgMemory", value)
-}
-
-func (s *SettingService) GetTgLang() (string, error) {
-	return s.getString("tgLang")
 }
 
 func (s *SettingService) GetTwoFactorEnable() (bool, error) {
@@ -717,22 +315,6 @@ func (s *SettingService) SetPort(port int) error {
 	return s.setInt("webPort", port)
 }
 
-func (s *SettingService) SetCertFile(webCertFile string) error {
-	return s.setString("webCertFile", webCertFile)
-}
-
-func (s *SettingService) GetCertFile() (string, error) {
-	return s.getString("webCertFile")
-}
-
-func (s *SettingService) SetKeyFile(webKeyFile string) error {
-	return s.setString("webKeyFile", webKeyFile)
-}
-
-func (s *SettingService) GetKeyFile() (string, error) {
-	return s.getString("webKeyFile")
-}
-
 func (s *SettingService) GetExpireDiff() (int, error) {
 	return s.getInt("expireDiff")
 }
@@ -745,46 +327,12 @@ func (s *SettingService) GetSessionMaxAge() (int, error) {
 	return s.getInt("sessionMaxAge")
 }
 
-// GetIpLimitAllowlist returns the operator's trusted addresses and networks,
-// which the IP limit neither counts nor bans.
-func (s *SettingService) GetIpLimitAllowlist() (string, error) {
-	return s.getString("ipLimitAllowlist")
-}
-
 func (s *SettingService) GetTrustedProxyCIDRs() (string, error) {
 	return s.getString("trustedProxyCIDRs")
 }
 
-func (s *SettingService) GetRealityScanCandidates() (string, error) {
-	return s.getString("realityScanCandidates")
-}
-
 func (s *SettingService) GetRemarkTemplate() (string, error) {
 	return s.getString("remarkTemplate")
-}
-
-func (s *SettingService) GetSubShowIdentityOnAllLinks() (bool, error) {
-	return s.getBool("subShowIdentityOnAllLinks")
-}
-
-func (s *SettingService) GetSubInfoNodeEnable() (bool, error) {
-	return s.getBool("subInfoNodeEnable")
-}
-
-func (s *SettingService) GetSubHostSortMode() (string, error) {
-	return s.getString("subHostSortMode")
-}
-
-func (s *SettingService) GetSubCalendarExpireInclusive() (bool, error) {
-	return s.getBool("subCalendarExpireInclusive")
-}
-
-func (s *SettingService) GetSubExpiredTemplate() (string, error) {
-	return s.getString("subExpiredTemplate")
-}
-
-func (s *SettingService) GetSubTrafficDepletedTemplate() (string, error) {
-	return s.getString("subTrafficDepletedTemplate")
 }
 
 func (s *SettingService) GetSecret() ([]byte, error) {
@@ -807,19 +355,24 @@ func (s *SettingService) GetSecret() ([]byte, error) {
 // node that hosts them across a chain of nodes (#4983), where per-panel
 // autoincrement node ids are meaningless one hop away.
 func (s *SettingService) GetPanelGuid() (string, error) {
-	guid, err := s.getString("panelGuid")
-	if err != nil {
+	setting, err := s.getSetting("panelGuid")
+	if err == nil {
+		return setting.Value, nil
+	}
+	if !database.IsNotFound(err) {
 		return "", err
 	}
-	if guid == defaultValueMap["panelGuid"] {
-		if saveErr := s.saveSetting("panelGuid", guid); saveErr != nil {
-			logger.Warning("save panelGuid failed:", saveErr)
-		}
+	guid := defaultValueMap["panelGuid"]
+	if saveErr := s.saveSetting("panelGuid", guid); saveErr != nil {
+		logger.Warning("save panelGuid failed:", saveErr)
 	}
 	return guid, nil
 }
 
 func (s *SettingService) SetBasePath(basePath string) error {
+	if err := entity.CheckBasePath(basePath); err != nil {
+		return err
+	}
 	if !strings.HasPrefix(basePath, "/") {
 		basePath = "/" + basePath
 	}
@@ -837,494 +390,6 @@ func (s *SettingService) GetBasePath() (string, error) {
 	return normalizeBasePath(basePath), nil
 }
 
-func (s *SettingService) GetTimeLocation() (*time.Location, error) {
-	l, err := s.getString("timeLocation")
-	if err != nil {
-		return nil, err
-	}
-	location, err := time.LoadLocation(l)
-	if err != nil {
-		defaultLocation := defaultValueMap["timeLocation"]
-		logger.Errorf("location <%v> not exist, using default location: %v", l, defaultLocation)
-		location, err = time.LoadLocation(defaultLocation)
-		if err != nil {
-			logger.Errorf("failed to load default location, using UTC: %v", err)
-			return time.UTC, nil
-		}
-		return location, nil
-	}
-	return location, nil
-}
-
-func (s *SettingService) GetSubEnable() (bool, error) {
-	return s.getBool("subEnable")
-}
-
-func (s *SettingService) GetHappLinkEnable() (bool, error) {
-	return s.getBool("happLinkEnable")
-}
-
-func (s *SettingService) GetSubJsonEnable() (bool, error) {
-	return s.getBool("subJsonEnable")
-}
-
-func (s *SettingService) GetSubJsonAutoDetect() (bool, error) {
-	return s.getBool("subJsonAutoDetect")
-}
-
-func (s *SettingService) GetSubJsonAlwaysArray() (bool, error) {
-	return s.getBool("subJsonAlwaysArray")
-}
-
-func (s *SettingService) GetSubJsonUserAgentRegex() (string, error) {
-	return s.getString("subJsonUserAgentRegex")
-}
-
-func (s *SettingService) GetSubClashAutoDetect() (bool, error) {
-	return s.getBool("subClashAutoDetect")
-}
-
-func (s *SettingService) GetSubClashUserAgentRegex() (string, error) {
-	return s.getString("subClashUserAgentRegex")
-}
-
-func (s *SettingService) GetSubTitle() (string, error) {
-	return s.getString("subTitle")
-}
-
-func (s *SettingService) GetSubSupportUrl() (string, error) {
-	value, err := s.getString("subSupportUrl")
-	return common.EnsureURLScheme(value), err
-}
-
-func (s *SettingService) GetSubProfileUrl() (string, error) {
-	value, err := s.getString("subProfileUrl")
-	return common.EnsureURLScheme(value), err
-}
-
-func (s *SettingService) GetSubProfileMode() (string, error) {
-	setting, err := s.getSetting("subProfileMode")
-	if err != nil && !database.IsNotFound(err) {
-		return SubProfileModeNone, err
-	}
-	if err == nil && setting.Value != "" {
-		return effectiveSubProfileMode(setting.Value, ""), nil
-	}
-	profileURL, err := s.getString("subProfileUrl")
-	if err != nil {
-		return SubProfileModeNone, err
-	}
-	return effectiveSubProfileMode("", profileURL), nil
-}
-
-func effectiveSubProfileMode(mode, profileURL string) string {
-	switch mode {
-	case SubProfileModeNone, SubProfileModeBuiltin, SubProfileModeCustom:
-		return mode
-	case "":
-		// Older settings have no mode; only an existing custom URL opts them in.
-		if strings.TrimSpace(profileURL) != "" {
-			return SubProfileModeCustom
-		}
-	}
-	return SubProfileModeNone
-}
-
-func (s *SettingService) GetSubAnnounce() (string, error) {
-	return s.getString("subAnnounce")
-}
-
-func (s *SettingService) GetSubEnableRouting() (bool, error) {
-	return s.getBool("subEnableRouting")
-}
-
-func (s *SettingService) GetSubRoutingRules() (string, error) {
-	return s.getString("subRoutingRules")
-}
-
-func (s *SettingService) GetSubHideSettings() (bool, error) {
-	return s.getBool("subHideSettings")
-}
-
-func (s *SettingService) GetSubHappAutoDetect() (bool, error) {
-	return s.getBool("subHappAutoDetect")
-}
-
-func (s *SettingService) GetSubHappProviderId() (string, error) {
-	return s.getString("subHappProviderId")
-}
-
-func (s *SettingService) GetSubHappNewUrl() (string, error) {
-	return s.getString("subHappNewUrl")
-}
-
-func (s *SettingService) GetSubHappFallbackUrl() (string, error) {
-	return s.getString("subHappFallbackUrl")
-}
-
-func (s *SettingService) GetSubHappSubInfoColor() (string, error) {
-	return s.getString("subHappSubInfoColor")
-}
-
-func (s *SettingService) GetSubHappSubInfoText() (string, error) {
-	return s.getString("subHappSubInfoText")
-}
-
-func (s *SettingService) GetSubHappSubInfoButtonText() (string, error) {
-	return s.getString("subHappSubInfoButtonText")
-}
-
-func (s *SettingService) GetSubHappSubInfoButtonLink() (string, error) {
-	return s.getString("subHappSubInfoButtonLink")
-}
-
-func (s *SettingService) GetSubHappSubExpire() (bool, error) {
-	return s.getBool("subHappSubExpire")
-}
-
-func (s *SettingService) GetSubHappSubExpireButtonLink() (string, error) {
-	return s.getString("subHappSubExpireButtonLink")
-}
-
-func (s *SettingService) GetSubHappNotificationExpire() (bool, error) {
-	return s.getBool("subHappNotificationExpire")
-}
-
-func (s *SettingService) GetSubHappNoLimit() (bool, error) {
-	return s.getBool("subHappNoLimit")
-}
-
-func (s *SettingService) GetSubHappAlwaysHwid() (bool, error) {
-	return s.getBool("subHappAlwaysHwid")
-}
-
-func (s *SettingService) GetSubHappTunMode() (string, error) {
-	return s.getString("subHappTunMode")
-}
-
-func (s *SettingService) GetSubHappTunType() (string, error) {
-	return s.getString("subHappTunType")
-}
-
-func (s *SettingService) GetSubHappExcludeRoutes() (string, error) {
-	return s.getString("subHappExcludeRoutes")
-}
-
-func (s *SettingService) GetSubHappExcludeApns() (bool, error) {
-	return s.getBool("subHappExcludeApns")
-}
-
-func (s *SettingService) GetSubHappColorProfile() (string, error) {
-	return s.getString("subHappColorProfile")
-}
-
-func (s *SettingService) GetSubHappPingType() (string, error) {
-	return s.getString("subHappPingType")
-}
-
-func (s *SettingService) GetSubHappAutoConnect() (bool, error) {
-	return s.getBool("subHappAutoConnect")
-}
-
-func (s *SettingService) GetSubHappAutoConnectType() (string, error) {
-	return s.getString("subHappAutoConnectType")
-}
-
-func (s *SettingService) GetSubHappPerAppMode() (string, error) {
-	return s.getString("subHappPerAppMode")
-}
-
-func (s *SettingService) GetSubHappPerAppList() (string, error) {
-	return s.getString("subHappPerAppList")
-}
-
-func (s *SettingService) GetSubHappLocalProxyAuth() (string, error) {
-	return s.getString("subHappLocalProxyAuth")
-}
-
-func (s *SettingService) GetSubIncyEnableRouting() (bool, error) {
-	return s.getBool("subIncyEnableRouting")
-}
-
-func (s *SettingService) GetSubIncyRoutingRules() (string, error) {
-	return s.getString("subIncyRoutingRules")
-}
-
-func (s *SettingService) GetSubIncyAppAutoDetect() (bool, error) {
-	return s.getBool("subIncyAppAutoDetect")
-}
-
-func (s *SettingService) GetSubIncyProfileDescription() (string, error) {
-	return s.getString("subIncyProfileDescription")
-}
-
-func (s *SettingService) GetSubIncySortOrder() (string, error) {
-	return s.getString("subIncySortOrder")
-}
-
-func (s *SettingService) GetSubIncySupportEmail() (string, error) {
-	return s.getString("subIncySupportEmail")
-}
-
-func (s *SettingService) GetSubIncyAnnounceUrl() (string, error) {
-	return s.getString("subIncyAnnounceUrl")
-}
-
-func (s *SettingService) GetSubIncyPremiumUrl() (string, error) {
-	return s.getString("subIncyPremiumUrl")
-}
-
-func (s *SettingService) GetSubIncyBannerText() (string, error) {
-	return s.getString("subIncyBannerText")
-}
-
-func (s *SettingService) GetSubIncyBannerButtonText() (string, error) {
-	return s.getString("subIncyBannerButtonText")
-}
-
-func (s *SettingService) GetSubIncyBannerButtonUrl() (string, error) {
-	return s.getString("subIncyBannerButtonUrl")
-}
-
-func (s *SettingService) GetSubIncyBannerBgColor() (string, error) {
-	return s.getString("subIncyBannerBgColor")
-}
-
-func (s *SettingService) GetSubIncyBannerButtonColor() (string, error) {
-	return s.getString("subIncyBannerButtonColor")
-}
-
-func (s *SettingService) GetSubIncyHideUrl() (string, error) {
-	return s.getString("subIncyHideUrl")
-}
-
-func (s *SettingService) GetSubIncyHideCheck() (string, error) {
-	return s.getString("subIncyHideCheck")
-}
-
-func (s *SettingService) GetSubIncyNoLimitEnabled() (string, error) {
-	return s.getString("subIncyNoLimitEnabled")
-}
-
-func (s *SettingService) GetSubIncyPerAppEnable() (string, error) {
-	return s.getString("subIncyPerAppEnable")
-}
-
-func (s *SettingService) GetSubIncyPerAppMode() (string, error) {
-	return s.getString("subIncyPerAppMode")
-}
-
-func (s *SettingService) GetSubIncyPerAppList() (string, error) {
-	return s.getString("subIncyPerAppList")
-}
-
-func (s *SettingService) GetSubIncyFragmentationEnable() (string, error) {
-	return s.getString("subIncyFragmentationEnable")
-}
-
-func (s *SettingService) GetSubIncyFragmentLength() (string, error) {
-	return s.getString("subIncyFragmentLength")
-}
-
-func (s *SettingService) GetSubIncyFragmentInterval() (string, error) {
-	return s.getString("subIncyFragmentInterval")
-}
-
-func (s *SettingService) GetSubIncyFragmentPackets() (string, error) {
-	return s.getString("subIncyFragmentPackets")
-}
-
-func (s *SettingService) GetSubIncyNoisesEnable() (string, error) {
-	return s.getString("subIncyNoisesEnable")
-}
-
-func (s *SettingService) GetSubIncyNoisesType() (string, error) {
-	return s.getString("subIncyNoisesType")
-}
-
-func (s *SettingService) GetSubIncyNoisesPacket() (string, error) {
-	return s.getString("subIncyNoisesPacket")
-}
-
-func (s *SettingService) GetSubIncyNoisesDelay() (string, error) {
-	return s.getString("subIncyNoisesDelay")
-}
-
-func (s *SettingService) GetSubIncyResolveEnable() (string, error) {
-	return s.getString("subIncyResolveEnable")
-}
-
-func (s *SettingService) GetSubIncyResolveDnsDomain() (string, error) {
-	return s.getString("subIncyResolveDnsDomain")
-}
-
-func (s *SettingService) GetSubIncyResolveDnsIp() (string, error) {
-	return s.getString("subIncyResolveDnsIp")
-}
-
-func (s *SettingService) GetSubListen() (string, error) {
-	return s.getString("subListen")
-}
-
-func (s *SettingService) GetSubPort() (int, error) {
-	return s.getInt("subPort")
-}
-
-func (s *SettingService) GetSubPath() (string, error) {
-	return s.getString("subPath")
-}
-
-func (s *SettingService) GetSubJsonPath() (string, error) {
-	return s.getString("subJsonPath")
-}
-
-func (s *SettingService) GetSubDomain() (string, error) {
-	return s.getString("subDomain")
-}
-
-func (s *SettingService) SetSubCertFile(subCertFile string) error {
-	return s.setString("subCertFile", subCertFile)
-}
-
-func (s *SettingService) GetSubCertFile() (string, error) {
-	return s.getString("subCertFile")
-}
-
-func (s *SettingService) SetSubKeyFile(subKeyFile string) error {
-	return s.setString("subKeyFile", subKeyFile)
-}
-
-func (s *SettingService) GetSubKeyFile() (string, error) {
-	return s.getString("subKeyFile")
-}
-
-func (s *SettingService) GetSubUpdates() (string, error) {
-	return s.getString("subUpdates")
-}
-
-func (s *SettingService) GetExternalSubUserAgent() (string, error) {
-	value, err := s.getString("externalSubUserAgent")
-	if err != nil {
-		return DefaultExternalSubUserAgent, err
-	}
-	if value = strings.TrimSpace(value); value == "" {
-		return DefaultExternalSubUserAgent, nil
-	}
-	return value, nil
-}
-
-func (s *SettingService) GetSubEncrypt() (bool, error) {
-	return s.getBool("subEncrypt")
-}
-
-func (s *SettingService) GetPageSize() (int, error) {
-	return s.getInt("pageSize")
-}
-
-func (s *SettingService) GetSubURI() (string, error) {
-	return s.getString("subURI")
-}
-
-func (s *SettingService) GetSubJsonURI() (string, error) {
-	return s.getString("subJsonURI")
-}
-
-func (s *SettingService) GetSubClashEnable() (bool, error) {
-	return s.getBool("subClashEnable")
-}
-
-func (s *SettingService) GetSubClashPath() (string, error) {
-	return s.getString("subClashPath")
-}
-
-func (s *SettingService) GetSubClashURI() (string, error) {
-	return s.getString("subClashURI")
-}
-
-func (s *SettingService) GetSubClashEnableRouting() (bool, error) {
-	return s.getBool("subClashEnableRouting")
-}
-
-func (s *SettingService) GetSubClashRules() (string, error) {
-	return s.getString("subClashRules")
-}
-
-func (s *SettingService) GetSubClashRemoteDNS() (bool, error) {
-	return s.getBool("subClashRemoteDNS")
-}
-
-func (s *SettingService) GetSubJsonMux() (string, error) {
-	return s.getString("subJsonMux")
-}
-
-func (s *SettingService) GetSubJsonRules() (string, error) {
-	return s.getString("subJsonRules")
-}
-
-func (s *SettingService) GetSubJsonRoutingRules() (string, error) {
-	return s.getString("subJsonRoutingRules")
-}
-
-func (s *SettingService) GetSubJsonDns() (string, error) {
-	return s.getString("subJsonDns")
-}
-
-func (s *SettingService) GetSubJsonFinalMask() (string, error) {
-	return s.getString("subJsonFinalMask")
-}
-
-func (s *SettingService) GetSubJsonObservatory() (string, error) {
-	return s.getString("subJsonObservatory")
-}
-
-func (s *SettingService) GetSubThemeDir() (string, error) {
-	return s.getString("subThemeDir")
-}
-
-func (s *SettingService) GetDatepicker() (string, error) {
-	return s.getString("datepicker")
-}
-
-func (s *SettingService) GetWarp() (string, error) {
-	return s.getString("warp")
-}
-
-func (s *SettingService) SetWarp(data string) error {
-	return s.setString("warp", data)
-}
-
-func (s *SettingService) GetNord() (string, error) {
-	return s.getString("nord")
-}
-
-func (s *SettingService) SetNord(data string) error {
-	return s.setString("nord", data)
-}
-
-func (s *SettingService) GetPia() (string, error) {
-	return s.getString("pia")
-}
-
-func (s *SettingService) SetPia(data string) error {
-	return s.setString("pia", data)
-}
-
-func (s *SettingService) GetExternalTrafficInformEnable() (bool, error) {
-	return s.getBool("externalTrafficInformEnable")
-}
-
-func (s *SettingService) SetExternalTrafficInformEnable(value bool) error {
-	return s.setBool("externalTrafficInformEnable", value)
-}
-
-func (s *SettingService) GetExternalTrafficInformURI() (string, error) {
-	return s.getString("externalTrafficInformURI")
-}
-
-func (s *SettingService) SetExternalTrafficInformURI(InformURI string) error {
-	return s.setString("externalTrafficInformURI", InformURI)
-}
-
 func (s *SettingService) GetRestartXrayOnClientDisable() (bool, error) {
 	return s.getBool("restartXrayOnClientDisable")
 }
@@ -1333,14 +398,45 @@ func (s *SettingService) SetRestartXrayOnClientDisable(value bool) error {
 	return s.setBool("restartXrayOnClientDisable", value)
 }
 
-// GetDevChannelEnable reports whether the panel self-update tracks the rolling
-// per-commit dev release instead of the latest stable tag.
-func (s *SettingService) GetDevChannelEnable() (bool, error) {
-	return s.getBool("devChannelEnable")
+// GetDeviceLimit is how many devices one person may have.
+func (s *SettingService) GetDeviceLimit() (int, error) {
+	return s.getInt("deviceLimit")
 }
 
-func (s *SettingService) SetDevChannelEnable(value bool) error {
-	return s.setBool("devChannelEnable", value)
+func (s *SettingService) GetVPNRangeMode() (string, error) {
+	return s.getString("vpnRangeMode")
+}
+
+// GetVPNPrivateRanges is the custom list, in force only in custom mode.
+func (s *SettingService) GetVPNPrivateRanges() ([]string, error) {
+	raw, err := s.getString("vpnPrivateRanges")
+	if err != nil {
+		return nil, err
+	}
+	var ranges []string
+	if err := json.Unmarshal([]byte(raw), &ranges); err != nil {
+		return nil, common.NewError("stored VPN private ranges are not a JSON list:", err)
+	}
+	return ranges, nil
+}
+
+// GetVPNRanges is the private CIDRs the VPN reaches, whichever mode is set.
+func (s *SettingService) GetVPNRanges() ([]string, error) {
+	mode, err := s.GetVPNRangeMode()
+	if err != nil {
+		return nil, err
+	}
+	var custom []string
+	if mode == egress.ModeCustom {
+		if custom, err = s.GetVPNPrivateRanges(); err != nil {
+			return nil, err
+		}
+	}
+	return egress.Ranges(mode, custom)
+}
+
+func (s *SettingService) GetVPNDNSServer() (string, error) {
+	return s.getString("vpnDnsServer")
 }
 
 // GetIpLimitEnable reports whether the IP-limit feature is available. Always
@@ -1362,337 +458,8 @@ func (s *SettingService) GetAccessLogEnable() (bool, error) {
 	return (accessLogPath != "none" && accessLogPath != ""), nil
 }
 
-// GetLdapEnable returns whether LDAP is enabled.
-func (s *SettingService) GetLdapEnable() (bool, error) {
-	return s.getBool("ldapEnable")
-}
-
-func (s *SettingService) GetLdapHost() (string, error) {
-	return s.getString("ldapHost")
-}
-
-func (s *SettingService) GetLdapPort() (int, error) {
-	return s.getInt("ldapPort")
-}
-
-func (s *SettingService) GetLdapUseTLS() (bool, error) {
-	return s.getBool("ldapUseTLS")
-}
-
-func (s *SettingService) GetLdapInsecureSkipVerify() (bool, error) {
-	return s.getBool("ldapInsecureSkipVerify")
-}
-
-func (s *SettingService) GetLdapBindDN() (string, error) {
-	return s.getString("ldapBindDN")
-}
-
-func (s *SettingService) GetLdapPassword() (string, error) {
-	return s.getString("ldapPassword")
-}
-
-func (s *SettingService) GetLdapBaseDN() (string, error) {
-	return s.getString("ldapBaseDN")
-}
-
-func (s *SettingService) GetLdapUserFilter() (string, error) {
-	return s.getString("ldapUserFilter")
-}
-
-func (s *SettingService) GetLdapUserAttr() (string, error) {
-	return s.getString("ldapUserAttr")
-}
-
-func (s *SettingService) GetLdapVlessField() (string, error) {
-	return s.getString("ldapVlessField")
-}
-
-func (s *SettingService) GetLdapSyncCron() (string, error) {
-	return s.getString("ldapSyncCron")
-}
-
-func (s *SettingService) GetLdapFlagField() (string, error) {
-	return s.getString("ldapFlagField")
-}
-
-func (s *SettingService) GetLdapTruthyValues() (string, error) {
-	return s.getString("ldapTruthyValues")
-}
-
-func (s *SettingService) GetLdapInvertFlag() (bool, error) {
-	return s.getBool("ldapInvertFlag")
-}
-
-func (s *SettingService) GetLdapInboundTags() (string, error) {
-	return s.getString("ldapInboundTags")
-}
-
-func (s *SettingService) GetLdapAutoCreate() (bool, error) {
-	return s.getBool("ldapAutoCreate")
-}
-
-func (s *SettingService) GetLdapAutoDelete() (bool, error) {
-	return s.getBool("ldapAutoDelete")
-}
-
-func (s *SettingService) GetLdapDefaultTotalGB() (int, error) {
-	return s.getInt("ldapDefaultTotalGB")
-}
-
-func (s *SettingService) GetLdapDefaultExpiryDays() (int, error) {
-	return s.getInt("ldapDefaultExpiryDays")
-}
-
-func (s *SettingService) GetLdapDefaultLimitIP() (int, error) {
-	return s.getInt("ldapDefaultLimitIP")
-}
-
-// Event bus — per-subscriber event filtering
-
-func (s *SettingService) GetTgEnabledEvents() (string, error) {
-	return s.getString("tgEnabledEvents")
-}
-
-func (s *SettingService) SetTgEnabledEvents(events string) error {
-	return s.setString("tgEnabledEvents", events)
-}
-
-func (s *SettingService) GetSmtpEnabledEvents() (string, error) {
-	return s.getString("smtpEnabledEvents")
-}
-
-func (s *SettingService) SetSmtpEnabledEvents(events string) error {
-	return s.setString("smtpEnabledEvents", events)
-}
-
-// Email (SMTP) settings
-
-func (s *SettingService) GetSmtpEnable() (bool, error) {
-	return s.getBool("smtpEnable")
-}
-
-func (s *SettingService) SetSmtpEnable(value bool) error {
-	return s.setBool("smtpEnable", value)
-}
-
-func (s *SettingService) GetSmtpHost() (string, error) {
-	return s.getString("smtpHost")
-}
-
-func (s *SettingService) SetSmtpHost(value string) error {
-	return s.setString("smtpHost", value)
-}
-
-func (s *SettingService) GetSmtpPort() (int, error) {
-	return s.getInt("smtpPort")
-}
-
-func (s *SettingService) SetSmtpPort(value int) error {
-	return s.setInt("smtpPort", value)
-}
-
-func (s *SettingService) GetSmtpUsername() (string, error) {
-	return s.getString("smtpUsername")
-}
-
-func (s *SettingService) SetSmtpUsername(value string) error {
-	return s.setString("smtpUsername", value)
-}
-
-func (s *SettingService) GetSmtpFrom() (string, error) {
-	return s.getString("smtpFrom")
-}
-
-func (s *SettingService) SetSmtpFrom(value string) error {
-	return s.setString("smtpFrom", value)
-}
-
-func (s *SettingService) GetSmtpFromName() (string, error) {
-	return s.getString("smtpFromName")
-}
-
-func (s *SettingService) SetSmtpFromName(value string) error {
-	return s.setString("smtpFromName", value)
-}
-
-func (s *SettingService) GetSmtpPassword() (string, error) {
-	return s.getString("smtpPassword")
-}
-
-func (s *SettingService) SetSmtpPassword(value string) error {
-	return s.setString("smtpPassword", value)
-}
-
-func (s *SettingService) GetSmtpTo() (string, error) {
-	return s.getString("smtpTo")
-}
-
-func (s *SettingService) SetSmtpTo(value string) error {
-	return s.setString("smtpTo", value)
-}
-
-func (s *SettingService) GetSmtpEncryptionType() (string, error) {
-	return s.getString("smtpEncryptionType")
-}
-
-func (s *SettingService) SetSmtpEncryptionType(value string) error {
-	return s.setString("smtpEncryptionType", value)
-}
-
-func (s *SettingService) GetSmtpCpu() (int, error) {
-	return s.getInt("smtpCpu")
-}
-
-func (s *SettingService) SetSmtpCpu(value int) error {
-	return s.setInt("smtpCpu", value)
-}
-
-func (s *SettingService) GetSmtpMemory() (int, error) {
-	return s.getInt("smtpMemory")
-}
-
-func (s *SettingService) SetSmtpMemory(value int) error {
-	return s.setInt("smtpMemory", value)
-}
-
-// Discord bot settings
-
-func (s *SettingService) GetDiscordBotEnable() (bool, error) {
-	return s.getBool("discordBotEnable")
-}
-
-func (s *SettingService) SetDiscordBotEnable(value bool) error {
-	return s.setBool("discordBotEnable", value)
-}
-
-func (s *SettingService) GetDiscordBotToken() (string, error) {
-	return s.getString("discordBotToken")
-}
-
-func (s *SettingService) SetDiscordBotToken(value string) error {
-	return s.setString("discordBotToken", value)
-}
-
-func (s *SettingService) GetDiscordChannelId() (string, error) {
-	return s.getString("discordChannelId")
-}
-
-func (s *SettingService) SetDiscordChannelId(value string) error {
-	return s.setString("discordChannelId", value)
-}
-
-func (s *SettingService) GetDiscordAdminIds() (string, error) {
-	return s.getString("discordAdminIds")
-}
-
-func (s *SettingService) SetDiscordAdminIds(value string) error {
-	return s.setString("discordAdminIds", value)
-}
-
-func (s *SettingService) GetDiscordEnabledEvents() (string, error) {
-	return s.getString("discordEnabledEvents")
-}
-
-func (s *SettingService) SetDiscordEnabledEvents(events string) error {
-	return s.setString("discordEnabledEvents", events)
-}
-
-func (s *SettingService) GetDiscordCpu() (int, error) {
-	return s.getInt("discordCpu")
-}
-
-func (s *SettingService) SetDiscordCpu(value int) error {
-	return s.setInt("discordCpu", value)
-}
-
-func (s *SettingService) GetDiscordMemory() (int, error) {
-	return s.getInt("discordMemory")
-}
-
-func (s *SettingService) SetDiscordMemory(value int) error {
-	return s.setInt("discordMemory", value)
-}
-
-func (s *SettingService) GetDiscordRunTime() (string, error) {
-	return s.getString("discordRunTime")
-}
-
-func (s *SettingService) SetDiscordRunTime(value string) error {
-	return s.setString("discordRunTime", value)
-}
-
-func (s *SettingService) GetDiscordBotBackup() (bool, error) {
-	return s.getBool("discordBotBackup")
-}
-
-func (s *SettingService) SetDiscordBotBackup(value bool) error {
-	return s.setBool("discordBotBackup", value)
-}
-
-func (s *SettingService) GetDiscordLang() (string, error) {
-	return s.getString("discordLang")
-}
-
-func (s *SettingService) SetDiscordLang(value string) error {
-	return s.setString("discordLang", value)
-}
-
-// GetOutboundDownThreshold returns how many consecutive failed observatory
-// probes an outbound must accumulate before an outbound.down notification is
-// emitted. 1 preserves the legacy "notify on the first failed probe" behaviour.
-func (s *SettingService) GetOutboundDownThreshold() (int, error) {
-	return s.getInt("outboundDownThreshold")
-}
-
-func (s *SettingService) SetOutboundDownThreshold(value int) error {
-	return s.setInt("outboundDownThreshold", value)
-}
-
-func (s *SettingService) GetNodeDownThreshold() (int, error) {
-	return s.getInt("nodeDownThreshold")
-}
-
-func (s *SettingService) SetNodeDownThreshold(value int) error {
-	return s.setInt("nodeDownThreshold", value)
-}
-
-// SecretClears marks redacted secrets the user explicitly emptied. Without a
-// flag, a blank submitted secret means "unchanged" (the field is always served
-// blank to the browser) and the stored value is preserved.
-type SecretClears struct {
-	TgBotToken      bool
-	LdapPassword    bool
-	SmtpPassword    bool
-	DiscordBotToken bool
-}
-
-func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting, clears SecretClears) error {
-	switch allSetting.SubHostSortMode {
-	case "":
-		allSetting.SubHostSortMode = "inbound-first"
-	case "inbound-first", "hosts-first":
-	default:
-		return errors.New("subscription host sort mode must be inbound-first or hosts-first")
-	}
-	switch allSetting.SubProfileMode {
-	case "", SubProfileModeNone, SubProfileModeBuiltin, SubProfileModeCustom:
-		allSetting.SubProfileMode = effectiveSubProfileMode(allSetting.SubProfileMode, allSetting.SubProfileUrl)
-	default:
-		return errors.New("subscription profile mode must be none, builtin, or custom")
-	}
-	if err := s.preserveRedactedSecrets(allSetting, clears); err != nil {
-		return err
-	}
-	if err := validateSettingsURLs(allSetting); err != nil {
-		return err
-	}
-	if err := validateSubUserAgentRegexes(allSetting); err != nil {
-		return err
-	}
-	if err := validateSubJsonDnsSetting(allSetting); err != nil {
-		return err
-	}
-	if err := validateFinalMaskJSONSalamander(allSetting.SubJsonFinalMask); err != nil {
+func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting) error {
+	if err := s.preserveRedactedSecrets(allSetting); err != nil {
 		return err
 	}
 	if err := allSetting.CheckValid(); err != nil {
@@ -1735,38 +502,6 @@ func (s *SettingService) UpdateAllSetting(allSetting *entity.AllSetting, clears 
 	})
 }
 
-func validateSubUserAgentRegexes(allSetting *entity.AllSetting) error {
-	jsonPattern, err := validateSubUserAgentRegex("Xray JSON", allSetting.SubJsonUserAgentRegex, DefaultSubJsonUserAgentRegex)
-	if err != nil {
-		return err
-	}
-	clashPattern, err := validateSubUserAgentRegex("Clash/Mihomo", allSetting.SubClashUserAgentRegex, DefaultSubClashUserAgentRegex)
-	if err != nil {
-		return err
-	}
-	allSetting.SubJsonUserAgentRegex = jsonPattern
-	allSetting.SubClashUserAgentRegex = clashPattern
-	return nil
-}
-
-func validateSubUserAgentRegex(name, pattern, defaultPattern string) (string, error) {
-	pattern = strings.TrimSpace(pattern)
-	effectivePattern := pattern
-	if effectivePattern == "" {
-		effectivePattern = defaultPattern
-	}
-	if len(effectivePattern) > maxRegexLength {
-		return "", common.NewErrorf("%s User-Agent regex must not exceed %d characters", name, maxRegexLength)
-	}
-	if _, err := regexp.Compile(effectivePattern); err != nil {
-		return "", common.NewErrorf("%s User-Agent regex is invalid: %v", name, err)
-	}
-	// Return the original pattern (empty string if cleared) so the caller
-	// can distinguish "user explicitly set empty" from "user set a value".
-	// The empty value is stored in the DB and inherited as runtime default.
-	return pattern, nil
-}
-
 func ValidateRegex(pattern string) error {
 	if len(pattern) > maxRegexLength {
 		return common.NewErrorf("Regular expression must not exceed %d characters", maxRegexLength)
@@ -1777,21 +512,7 @@ func ValidateRegex(pattern string) error {
 	return nil
 }
 
-func (s *SettingService) preserveRedactedSecrets(allSetting *entity.AllSetting, clears SecretClears) error {
-	if !clears.TgBotToken && strings.TrimSpace(allSetting.TgBotToken) == "" {
-		value, err := s.GetTgBotToken()
-		if err != nil {
-			return err
-		}
-		allSetting.TgBotToken = value
-	}
-	if !clears.LdapPassword && strings.TrimSpace(allSetting.LdapPassword) == "" {
-		value, err := s.GetLdapPassword()
-		if err != nil {
-			return err
-		}
-		allSetting.LdapPassword = value
-	}
+func (s *SettingService) preserveRedactedSecrets(allSetting *entity.AllSetting) error {
 	if allSetting.TwoFactorEnable && strings.TrimSpace(allSetting.TwoFactorToken) == "" {
 		value, err := s.GetTwoFactorToken()
 		if err != nil {
@@ -1799,98 +520,12 @@ func (s *SettingService) preserveRedactedSecrets(allSetting *entity.AllSetting, 
 		}
 		allSetting.TwoFactorToken = value
 	}
-	if !clears.SmtpPassword && strings.TrimSpace(allSetting.SmtpPassword) == "" {
-		value, err := s.GetSmtpPassword()
-		if err != nil {
-			return err
-		}
-		allSetting.SmtpPassword = value
-	}
-	if !clears.DiscordBotToken && strings.TrimSpace(allSetting.DiscordBotToken) == "" {
-		value, err := s.GetDiscordBotToken()
-		if err != nil {
-			return err
-		}
-		allSetting.DiscordBotToken = value
-	}
-	return nil
-}
-
-func validateSettingsURLs(allSetting *entity.AllSetting) error {
-	if allSetting.ExternalTrafficInformURI != "" {
-		u, err := SanitizeHTTPURL(allSetting.ExternalTrafficInformURI)
-		if err != nil {
-			return common.NewError("external traffic inform URI is invalid:", err)
-		}
-		allSetting.ExternalTrafficInformURI = u
-	}
-	if allSetting.TgBotAPIServer != "" {
-		u, err := SanitizeHTTPURL(allSetting.TgBotAPIServer)
-		if err != nil {
-			return common.NewError("telegram API server URL is invalid:", err)
-		}
-		allSetting.TgBotAPIServer = u
-	}
-	// Support/profile links land in subscription headers and page data, where
-	// client apps resolve a scheme-less value against the panel's own domain.
-	// Non-http schemes (tg://, mailto:) are legitimate here, so only default
-	// the scheme instead of forcing SanitizeHTTPURL's http(s)-only rule.
-	allSetting.SubSupportUrl = common.EnsureURLScheme(allSetting.SubSupportUrl)
-	allSetting.SubProfileUrl = common.EnsureURLScheme(allSetting.SubProfileUrl)
-	for _, ptr := range []*string{
-		&allSetting.SubHappNewUrl,
-		&allSetting.SubHappFallbackUrl,
-		&allSetting.SubHappSubInfoButtonLink,
-		&allSetting.SubHappSubExpireButtonLink,
-		&allSetting.SubIncyAnnounceUrl,
-		&allSetting.SubIncyPremiumUrl,
-		&allSetting.SubIncyBannerButtonUrl,
-		&allSetting.SubIncyResolveDnsDomain,
-	} {
-		if strings.TrimSpace(*ptr) != "" {
-			*ptr = common.EnsureURLScheme(strings.TrimSpace(*ptr))
-		}
-	}
-	for name, value := range map[string]*string{
-		"Happ routing source":              &allSetting.SubRoutingRules,
-		"Clash/Mihomo routing source":      &allSetting.SubClashRules,
-		"Incy routing source":              &allSetting.SubIncyRoutingRules,
-		"JSON subscription routing source": &allSetting.SubJsonRoutingRules,
-	} {
-		if err := validateRemoteRoutingURLSetting(name, value); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateRemoteRoutingURLSetting(name string, value *string) error {
-	canonical, remote, err := common.ParseRemoteRoutingURL(*value)
-	if err != nil {
-		return common.NewError(name, err.Error())
-	}
-	if remote {
-		*value = canonical
-	}
-	return nil
-}
-
-// The same parser the sub server uses, so a value can never be saved as valid
-// and then silently ignored at request time.
-func validateSubJsonDnsSetting(allSetting *entity.AllSetting) error {
-	value := strings.TrimSpace(allSetting.SubJsonDns)
-	if value != "" {
-		if _, err := dnsconf.Parse(value); err != nil {
-			return common.NewError("JSON subscription DNS is invalid:", err.Error())
-		}
-	}
-	allSetting.SubJsonDns = value
 	return nil
 }
 
 func (s *SettingService) UpdateSecret(key string, value string) error {
 	switch key {
-	case "tgBotToken", "ldapPassword", "twoFactorToken":
+	case "twoFactorToken":
 		return s.saveSetting(key, strings.TrimSpace(value))
 	default:
 		return common.NewError("secret key is not replaceable:", key)
@@ -1928,53 +563,13 @@ func extractHostname(host string) string {
 	return "[" + h + "]"
 }
 
-// BuildSubURIBase is shared by GetDefaultSettings (the panel's Client
-// Information page) and the subscription page so both render subscription
-// URLs identically.
-func (s *SettingService) BuildSubURIBase(host string) string {
-	subPort, _ := s.GetSubPort()
-	subDomain, _ := s.GetSubDomain()
-	subKeyFile, _ := s.GetSubKeyFile()
-	subCertFile, _ := s.GetSubCertFile()
-	subTLS := subKeyFile != "" && subCertFile != ""
-	if subDomain == "" {
-		subDomain = extractHostname(host)
-	}
-	scheme := "http"
-	if subTLS {
-		scheme = "https"
-	}
-	if (subPort == 443 && subTLS) || (subPort == 80 && !subTLS) {
-		return scheme + "://" + subDomain
-	}
-	return fmt.Sprintf("%s://%s:%d", scheme, subDomain, subPort)
-}
-
-func (s *SettingService) GetDefaultSettings(host string) (any, error) {
+func (s *SettingService) GetDefaultSettings() (any, error) {
 	type settingFunc func() (any, error)
 	settings := map[string]settingFunc{
-		"expireDiff":       func() (any, error) { return s.GetExpireDiff() },
-		"trafficDiff":      func() (any, error) { return s.GetTrafficDiff() },
-		"pageSize":         func() (any, error) { return s.GetPageSize() },
-		"defaultCert":      func() (any, error) { return s.GetCertFile() },
-		"defaultKey":       func() (any, error) { return s.GetKeyFile() },
-		"tgBotEnable":      func() (any, error) { return s.GetTgbotEnabled() },
-		"subThemeDir":      func() (any, error) { return s.GetSubThemeDir() },
-		"happLinkEnable":   func() (any, error) { return s.GetHappLinkEnable() },
-		"subEnable":        func() (any, error) { return s.GetSubEnable() },
-		"subJsonEnable":    func() (any, error) { return s.GetSubJsonEnable() },
-		"subClashEnable":   func() (any, error) { return s.GetSubClashEnable() },
-		"subTitle":         func() (any, error) { return s.GetSubTitle() },
-		"subURI":           func() (any, error) { return s.GetSubURI() },
-		"subJsonURI":       func() (any, error) { return s.GetSubJsonURI() },
-		"subClashURI":      func() (any, error) { return s.GetSubClashURI() },
-		"datepicker":       func() (any, error) { return s.GetDatepicker() },
-		"ipLimitEnable":    func() (any, error) { return s.GetIpLimitEnable() },
-		"accessLogEnable":  func() (any, error) { return s.GetAccessLogEnable() },
-		"webDomain":        func() (any, error) { return s.GetWebDomain() },
-		"subDomain":        func() (any, error) { return s.GetSubDomain() },
-		"devChannelEnable": func() (any, error) { return s.GetDevChannelEnable() },
-		"isDevBuild":       func() (any, error) { return config.IsDevBuild(), nil },
+		"expireDiff":      func() (any, error) { return s.GetExpireDiff() },
+		"trafficDiff":     func() (any, error) { return s.GetTrafficDiff() },
+		"ipLimitEnable":   func() (any, error) { return s.GetIpLimitEnable() },
+		"accessLogEnable": func() (any, error) { return s.GetAccessLogEnable() },
 	}
 
 	result := make(map[string]any)
@@ -1987,48 +582,11 @@ func (s *SettingService) GetDefaultSettings(host string) (any, error) {
 		result[key] = value
 	}
 
-	subEnable := result["subEnable"].(bool)
-	subJsonEnable := false
-	if v, ok := result["subJsonEnable"]; ok {
-		if b, ok2 := v.(bool); ok2 {
-			subJsonEnable = b
-		}
-	}
-	subClashEnable := false
-	if v, ok := result["subClashEnable"]; ok {
-		if b, ok2 := v.(bool); ok2 {
-			subClashEnable = b
-		}
-	}
-	if (subEnable && result["subURI"].(string) == "") || (subJsonEnable && result["subJsonURI"].(string) == "") || (subClashEnable && result["subClashURI"].(string) == "") {
-		subURI := s.BuildSubURIBase(host)
-		subTitle, _ := s.GetSubTitle()
-		subPath, _ := s.GetSubPath()
-		subJsonPath, _ := s.GetSubJsonPath()
-		subClashPath, _ := s.GetSubClashPath()
-		if subEnable && result["subURI"].(string) == "" {
-			result["subURI"] = subURI + subPath
-		}
-		if result["subTitle"].(string) == "" {
-			result["subTitle"] = subTitle
-		}
-		if subJsonEnable && result["subJsonURI"].(string) == "" {
-			result["subJsonURI"] = subURI + subJsonPath
-		}
-		if subClashEnable && result["subClashURI"].(string) == "" {
-			result["subClashURI"] = subURI + subClashPath
-		}
-	}
-
 	return result, nil
 }
 
 var factoryDefaultSecretKeys = map[string]bool{
-	"tgBotToken":      true,
-	"twoFactorToken":  true,
-	"ldapPassword":    true,
-	"smtpPassword":    true,
-	"discordBotToken": true,
+	"twoFactorToken": true,
 }
 
 /*
@@ -2037,8 +595,7 @@ the AllSetting json field name. Unlike GetDefaultSettings (which reports
 current effective values), this is defaultValueMap projected through the
 AllSetting field set: only keys that exist as an AllSetting json tag are
 returned, minus the credential fields in factoryDefaultSecretKeys. Keys
-with no AllSetting field (secret, panelGuid, the node mTLS material,
-xrayTemplateConfig) are excluded structurally rather than by deny-list.
+with no AllSetting field (secret, panelGuid, xrayTemplateConfig) are excluded structurally rather than by deny-list.
 */
 func (s *SettingService) GetFactoryDefaults() map[string]string {
 	result := make(map[string]string)

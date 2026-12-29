@@ -84,8 +84,9 @@ func (s *ClientService) ExportAll() ([]ClientCreatePayload, error) {
 		out = append(out, ClientCreatePayload{
 			Client:     *client,
 			InboundIds: attachments[rows[i].Id],
-			LimitHwid:  rows[i].LimitHwid,
 			Traffic:    trafficByEmail[rows[i].Email],
+
+			DisabledByOperator: rows[i].DisabledByOperator && !rows[i].Enable,
 		})
 	}
 	return out, nil
@@ -167,7 +168,7 @@ func (s *ClientService) ImportClients(inboundSvc *InboundService, items []Client
 		// An existing record (in the DB or just created from the attached set
 		// above) always wins — import never clobbers a live client.
 		var taken int64
-		if err := db.Model(&model.ClientRecord{}).Where("email = ?", email).Count(&taken).Error; err != nil {
+		if err := whereEmailIn(db.Model(&model.ClientRecord{}), []string{email}).Count(&taken).Error; err != nil {
 			return result, needRestart, err
 		}
 		if taken > 0 {
@@ -199,7 +200,6 @@ func (s *ClientService) ImportClients(inboundSvc *InboundService, items []Client
 		client.UpdatedAt = now
 
 		rec := client.ToRecord()
-		rec.LimitHwid = orphans[i].LimitHwid
 		if err := db.Create(rec).Error; err != nil {
 			skip(email, err.Error())
 			continue
@@ -215,11 +215,32 @@ func (s *ClientService) ImportClients(inboundSvc *InboundService, items []Client
 		inserted = append(inserted, orphanSrc[i])
 	}
 
+	if err := applyPortableOperatorDisable(items, inserted); err != nil {
+		return result, needRestart, err
+	}
 	if err := applyPortableTraffics(inboundSvc, items, inserted); err != nil {
 		return result, needRestart, err
 	}
 
 	return result, needRestart, nil
+}
+
+func applyPortableOperatorDisable(items []ClientCreatePayload, inserted []int) error {
+	var emails []string
+	for _, i := range inserted {
+		if items[i].DisabledByOperator {
+			emails = append(emails, strings.TrimSpace(items[i].Client.Email))
+		}
+	}
+	return runSerializedTx(func(tx *gorm.DB) error {
+		for _, batch := range chunkStrings(emails, sqlInChunk) {
+			if err := tx.Model(&model.ClientRecord{}).Where("email IN ? AND enable = ?", batch, false).
+				UpdateColumn("disabled_by_operator", true).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // applyPortableTraffics restores counters only for items that inserted a record,
@@ -235,14 +256,12 @@ func applyPortableTraffics(inboundSvc *InboundService, items []ClientCreatePaylo
 	for start := 0; start < len(withTraffic); start += batchSize {
 		batch := withTraffic[start:min(start+batchSize, len(withTraffic))]
 		if err := runSerializedTx(func(tx *gorm.DB) error {
-			emails := make([]string, 0, len(batch))
 			for _, i := range batch {
 				if err := applyPortableTraffic(tx, inboundSvc, items[i]); err != nil {
 					return err
 				}
-				emails = append(emails, strings.TrimSpace(items[i].Client.Email))
 			}
-			return adjustGroupBaselinesForRestoredTraffic(tx, emails)
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -284,28 +303,20 @@ func (s *ClientService) DeleteOrphans() (int, error) {
 
 	ids := make([]int, 0, len(rows))
 	emails := make([]string, 0, len(rows))
-	subIDs := make([]string, 0, len(rows))
 	for i := range rows {
 		ids = append(ids, rows[i].Id)
 		if rows[i].Email != "" {
 			emails = append(emails, rows[i].Email)
 		}
-		subIDs = append(subIDs, rows[i].SubID)
 	}
 	tombstoneClientEmails(emails)
 
 	if err := runSerializedTx(func(tx *gorm.DB) error {
-		if e := adjustGroupBaselinesForRemovedTraffic(tx, emails); e != nil {
-			return e
-		}
-		if e := clearClientHwidsBySubIDTx(tx, subIDs...); e != nil {
-			return e
-		}
 		for _, batch := range chunkInts(ids, sqlInChunk) {
 			if e := tx.Where("client_id IN ?", batch).Delete(&model.ClientInbound{}).Error; e != nil {
 				return e
 			}
-			if e := tx.Where("client_id IN ?", batch).Delete(&model.ClientExternalLink{}).Error; e != nil {
+			if e := tx.Where("client_id IN ?", batch).Delete(&model.Device{}).Error; e != nil {
 				return e
 			}
 		}
@@ -317,9 +328,6 @@ func (s *ClientService) DeleteOrphans() (int, error) {
 				if e := tx.Where("client_email IN ?", batch).Delete(&model.InboundClientIps{}).Error; e != nil {
 					return e
 				}
-			}
-			if e := clearGlobalTraffic(tx, emails...); e != nil {
-				return e
 			}
 		}
 		for _, batch := range chunkInts(ids, sqlInChunk) {

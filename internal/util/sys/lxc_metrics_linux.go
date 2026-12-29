@@ -85,7 +85,7 @@ func (r *LXCReader) resetCPU() {
 	r.mu.Unlock()
 }
 
-// LXCFS supplies container swap and uptime; sysinfo bypasses those mounts.
+// LXCFS supplies container uptime; sysinfo bypasses those mounts.
 func (r *LXCReader) Read(now time.Time) (*LXCStats, error) {
 	mounts, err := r.detect()
 	if len(mounts.sources) == 0 && err == nil {
@@ -96,23 +96,10 @@ func (r *LXCReader) Read(now time.Time) (*LXCStats, error) {
 	if err != nil {
 		r.resetCPU()
 		out.Scope = "unknown"
-		out.Unavailable = []string{"cpu", "swap", "uptime"}
+		out.Unavailable = []string{"cpu", "uptime"}
 		return out, fmt.Errorf("cannot determine metric scope: %w", err)
 	}
 	proc, cg := r.roots()
-	if mounts.sources["/proc/meminfo"] {
-		mem, err := readLXCBytes(filepath.Join(proc, "meminfo"))
-		total, tok := mem["SwapTotal"]
-		free, fok := mem["SwapFree"]
-		if err == nil && tok && fok && free <= total {
-			out.SwapTotal = total
-			out.SwapUsed = total - free
-		} else {
-			out.Unavailable = append(out.Unavailable, "swap")
-		}
-	} else {
-		out.Unavailable = append(out.Unavailable, "swap")
-	}
 	if mounts.sources["/proc/uptime"] {
 		data, err := os.ReadFile(filepath.Join(proc, "uptime"))
 		fields := strings.Fields(string(data))
@@ -169,37 +156,6 @@ func containerInitAtRoot(proc string) bool {
 	default:
 		return false
 	}
-}
-
-func readLXCBytes(path string) (map[string]uint64, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	wanted := map[string]bool{"SwapTotal": true, "SwapFree": true}
-	values := map[string]uint64{}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		key := strings.TrimSuffix(fields[0], ":")
-		if !wanted[key] {
-			continue
-		}
-		if len(fields) != 3 || fields[2] != "kB" {
-			return nil, errors.New("invalid meminfo unit")
-		}
-		if _, exists := values[key]; exists {
-			return nil, errors.New("duplicate meminfo field")
-		}
-		value, e := strconv.ParseUint(fields[1], 10, 64)
-		if e != nil || value > math.MaxUint64/1024 {
-			return nil, errors.New("invalid meminfo value")
-		}
-		values[key] = value * 1024
-	}
-	return values, nil
 }
 
 func (r *LXCReader) cpuCapacity(proc, cg string) (float64, int, error) {

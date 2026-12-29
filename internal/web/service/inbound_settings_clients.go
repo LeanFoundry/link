@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
+	"github.com/mhsanaei/3x-ui/v3/internal/logger"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/common"
 )
 
@@ -72,4 +73,19 @@ func normalizeLegacyClientSettings(inbound *model.Inbound) {
 	if out, err := json.MarshalIndent(settings, "", "  "); err == nil {
 		inbound.Settings = string(out)
 	}
+}
+
+// clientObjects drops entries that are not JSON objects: they cannot be clients, and
+// one of them would stop the handling of every other client.
+func clientObjects(inboundId int, entries []any) []any {
+	objects := make([]any, 0, len(entries))
+	for _, entry := range entries {
+		if _, ok := entry.(map[string]any); ok {
+			objects = append(objects, entry)
+		}
+	}
+	if dropped := len(entries) - len(objects); dropped > 0 {
+		logger.Warningf("inbound %d: ignored %d malformed client entries", inboundId, dropped)
+	}
+	return objects
 }

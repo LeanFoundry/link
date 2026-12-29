@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  Alert,
   Button,
   ConfigProvider,
   Form,
@@ -25,17 +26,29 @@ import {
 import { FormProvider, useForm } from 'react-hook-form';
 import { HttpUtil, LanguageManager } from '@/utils';
 import { FormField, rhfZodValidate } from '@/components/form/rhf';
+import LinkMark from '@/components/ui/LinkMark';
 import { setMessageInstance } from '@/utils/messageBus';
-import SponsorSlot from '@/components/sponsor/SponsorSlot';
 import { pauseAnimationsUntilLeave, useTheme } from '@/hooks/useTheme';
 import { LoginFormSchema, TwoFactorCodeSchema, type LoginFormValues } from '@/schemas/login';
 import './LoginPage.css';
 
-const HEADLINE_INTERVAL_MS = 2000;
-
 type LoginForm = LoginFormValues;
 
+interface OIDCConfig {
+  enabled: boolean;
+  providerName: string;
+  loginUrl: string;
+  autoRedirect: boolean;
+}
+
 const basePath = window.X_UI_BASE_PATH || '';
+
+// Codes sent by redirectError; anything else in the URL is someone else's text.
+const SSO_ERROR_CODES = new Set(
+  'disabled hostNotAllowed providerUnreachable internal sessionFailed providerRejected missingParams sessionExpired invalidState hostMismatch verificationFailed noIdToken invalidIdToken invalidNonce noAccessPolicy notAuthorized noEmail emailUnverified adminNotFound'.split(
+    ' ',
+  ),
+);
 
 export default function LoginPage() {
   const { t } = useTranslation();
@@ -49,27 +62,30 @@ export default function LoginPage() {
   const [fetched, setFetched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [twoFactorEnable, setTwoFactorEnable] = useState(false);
-  const [headlineIndex, setHeadlineIndex] = useState(0);
+  const [oidcConfig, setOidcConfig] = useState<OIDCConfig | null>(null);
+  const [showLocalForm, setShowLocalForm] = useState(false);
+  const [oidcError] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('oidc_error') || '';
+  });
+  const oidcErrorKey = SSO_ERROR_CODES.has(oidcError) ? oidcError : 'generic';
   const methods = useForm<LoginForm>({
     defaultValues: { username: '', password: '', twoFactorCode: '' },
   });
   const [lang, setLang] = useState<string>(() => LanguageManager.getLanguage());
 
-  const headlineWords = useMemo(() => [t('pages.login.hello'), t('pages.login.title')], [t]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setHeadlineIndex((i) => (i + 1) % headlineWords.length);
-    }, HEADLINE_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [headlineWords.length]);
-
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const msg = await HttpUtil.post('/getTwoFactorEnable');
+      const [twoFactorMsg, oidcMsg] = await Promise.all([
+        HttpUtil.post('/getTwoFactorEnable'),
+        HttpUtil.get('/auth/oidc/config', undefined, { silent: true }),
+      ]);
       if (cancelled) return;
-      if (msg.success) setTwoFactorEnable(!!msg.obj);
+      if (twoFactorMsg.success) setTwoFactorEnable(!!twoFactorMsg.obj);
+      if (oidcMsg.success && oidcMsg.obj && typeof oidcMsg.obj === 'object') {
+        setOidcConfig(oidcMsg.obj as OIDCConfig);
+      }
       setFetched(true);
     })();
     return () => {
@@ -140,13 +156,16 @@ export default function LoginPage() {
     <ConfigProvider theme={antdThemeConfig}>
       {messageContextHolder}
       <Layout className={pageClass}>
+        <div className="login-brand">
+          <LinkMark className="login-brand-mark" />
+          <span className="login-brand-name">Link</span>
+        </div>
         <Layout.Content className="login-content">
           <div className="login-toolbar">
             <Button
               id="login-theme-cycle"
               shape="circle"
               size="large"
-              className="toolbar-btn"
               aria-label={t('menu.theme')}
               title={t('menu.theme')}
               icon={themeIcon}
@@ -171,28 +190,40 @@ export default function LoginPage() {
               <Button
                 shape="circle"
                 size="large"
-                className="toolbar-btn"
                 aria-label={t('pages.settings.language')}
                 icon={<TranslationOutlined aria-hidden />}
               />
             </Popover>
           </div>
 
-          <div className="login-wrapper">
-            {!fetched ? (
-              <div className="login-loading">
-                <Spin size="large" />
-              </div>
-            ) : (
-              <div className="login-card">
-                <div className="brand">
-                  <span className="brand-name">3X-UI</span>
-                  <span className="brand-accent" aria-hidden="true" />
-                </div>
-                <h2 className="welcome">
-                  <b key={headlineIndex}>{headlineWords[headlineIndex]}</b>
-                </h2>
+          {!fetched ? (
+            <Spin size="large" />
+          ) : (
+            <main className="login-panel">
+              <h1>{t('pages.login.title')}</h1>
 
+              {oidcError && (
+                <Alert type="error" showIcon title={t(`pages.login.ssoErrors.${oidcErrorKey}`)} />
+              )}
+
+              {oidcConfig?.enabled && (
+                <>
+                  <Button type="primary" size="large" block href={oidcConfig.loginUrl}>
+                    {t('pages.login.continueWith', { provider: oidcConfig.providerName })}
+                  </Button>
+                  <Button
+                    type="text"
+                    size="large"
+                    block
+                    aria-expanded={showLocalForm}
+                    onClick={() => setShowLocalForm((open) => !open)}
+                  >
+                    {t('pages.login.usePassword')}
+                  </Button>
+                </>
+              )}
+
+              {(!oidcConfig?.enabled || showLocalForm) && (
                 <FormProvider {...methods}>
                   <Form
                     layout="vertical"
@@ -243,7 +274,7 @@ export default function LoginPage() {
 
                     <Form.Item className="submit-row">
                       <Button
-                        type="primary"
+                        type={oidcConfig?.enabled ? 'default' : 'primary'}
                         htmlType="submit"
                         loading={submitting}
                         size="large"
@@ -254,10 +285,9 @@ export default function LoginPage() {
                     </Form.Item>
                   </Form>
                 </FormProvider>
-                <SponsorSlot slot="login" variant="compact" className="login-sponsor" />
-              </div>
-            )}
-          </div>
+              )}
+            </main>
+          )}
         </Layout.Content>
       </Layout>
     </ConfigProvider>

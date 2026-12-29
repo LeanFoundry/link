@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/util/json_util"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -140,10 +139,5 @@ func configListen(raw json_util.RawMessage) string {
 // configTransports reads a generated inbound's transports through the same rule
 // the save-time guards use, so the two cannot drift apart.
 func configTransports(ib *xray.InboundConfig) transportBits {
-	// "socks" is the panel's own bridge shape (injectAmneziawgnetSocks and
-	// friends): its udp flag lives in settings like a mixed inbound's.
-	if ib.Protocol == "socks" {
-		return inboundTransports(model.Mixed, string(ib.StreamSettings), string(ib.Settings))
-	}
-	return inboundTransports(model.Protocol(ib.Protocol), string(ib.StreamSettings), string(ib.Settings))
+	return inboundTransports(string(ib.StreamSettings), string(ib.Settings))
 }

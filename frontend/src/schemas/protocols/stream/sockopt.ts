@@ -66,7 +66,8 @@ export const SockoptStreamSettingsSchema = z.object({
   tcpKeepAliveInterval: z.number().int().min(0).default(0),
   tcpKeepAliveIdle: z.number().int().min(0).default(0),
   tcpUserTimeout: z.number().int().min(0).default(0),
-  tcpcongestion: TcpCongestionSchema.default('bbr'),
+  // Absent means the system's algorithm; a default here would rewrite stored configs.
+  tcpcongestion: TcpCongestionSchema.optional(),
   V6Only: z.boolean().default(false),
   tcpWindowClamp: z.number().int().min(0).default(0),
   interface: z.string().default(''),

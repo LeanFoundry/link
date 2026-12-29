@@ -21,7 +21,7 @@ var version string
 var name string
 
 // buildCommit and buildDate are injected at build time via `-ldflags -X` for
-// CI per-commit (dev channel) builds; see .github/workflows/release.yml. They
+// manually started CI builds; see .github/workflows/release.yml. They
 // stay empty for a plain `go build` and for stable tagged releases, which is how
 // IsDevBuild tells a rolling dev build apart from a stable/local one.
 var (
@@ -65,7 +65,7 @@ func GetBuildDate() string {
 	return strings.TrimSpace(buildDate)
 }
 
-// IsDevBuild reports whether this binary is a CI per-commit (dev channel) build,
+// IsDevBuild reports whether this binary is a manually started CI build,
 // detected by the injected commit. Stable releases and local builds return false.
 func IsDevBuild() bool {
 	return GetBuildCommit() != ""
@@ -73,9 +73,7 @@ func IsDevBuild() bool {
 
 // GetPanelVersion returns the version a panel advertises to a managing master
 // node and displays in the UI: the plain version for stable builds, or
-// "dev+<short commit>" for dev builds. The dev form mirrors the master's
-// getPanelUpdateInfo latestVersion so a node on the current dev commit compares
-// as up to date instead of always showing "update available".
+// "dev+<short commit>" for dev builds.
 func GetPanelVersion() string {
 	if !IsDevBuild() {
 		return GetBaseVersion()
@@ -102,11 +100,6 @@ func GetLogLevel() LogLevel {
 // IsDebug returns true if debug mode is enabled via the XUI_DEBUG environment variable.
 func IsDebug() bool {
 	return os.Getenv("XUI_DEBUG") == "true"
-}
-
-// IsSkipHSTS returns true if skipping HSTS mode is enabled via the XUI_SKIP_HSTS environment variable.
-func IsSkipHSTS() bool {
-	return os.Getenv("XUI_SKIP_HSTS") == "true"
 }
 
 func GetPortOverride() (port int, configured bool, err error) {
@@ -169,14 +162,6 @@ func GetDBPath() string {
 	return fmt.Sprintf("%s/%s.db", GetDBFolderPath(), GetName())
 }
 
-// GetUpdateStatusFilePath returns the path to the panel self-update status
-// file update.sh writes on completion. It lives beside the database, outside
-// XUI_MAIN_FOLDER, so it survives an update regardless of what happens to
-// that folder.
-func GetUpdateStatusFilePath() string {
-	return filepath.Join(GetDBFolderPath(), "update-status.json")
-}
-
 // GetDBKind returns the configured database backend: "sqlite" (default) or "postgres".
 func GetDBKind() string {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("XUI_DB_TYPE")))
@@ -191,27 +176,6 @@ func GetDBKind() string {
 // GetDBDSN returns the PostgreSQL DSN from XUI_DB_DSN. Empty for sqlite.
 func GetDBDSN() string {
 	return strings.TrimSpace(os.Getenv("XUI_DB_DSN"))
-}
-
-// GetNodeTokenEncryptionMode returns off, migration, or required. Explicit
-// policy prevents a missing key from silently downgrading encrypted storage.
-func GetNodeTokenEncryptionMode() string {
-	return strings.TrimSpace(os.Getenv("NODE_TOKEN_ENCRYPTION"))
-}
-
-// GetNodeTokenKeyFile returns the mode-0600 keyring path, configurable through
-// XUI_NODE_TOKEN_KEY_FILE.
-func GetNodeTokenKeyFile() string {
-	if p := strings.TrimSpace(os.Getenv("XUI_NODE_TOKEN_KEY_FILE")); p != "" {
-		return p
-	}
-	return "/etc/x-ui/node_token_key.json"
-}
-
-// GetNodeTokenKeyEnv returns the name of the env var holding a single base64
-// 32-byte node-token key (secondary to the key file). Empty value => unused.
-func GetNodeTokenKeyEnv() string {
-	return "XUI_NODE_TOKEN_KEY"
 }
 
 // GetEnvFilePaths returns the candidate service environment file paths (the file

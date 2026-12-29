@@ -14,7 +14,6 @@ import {
 import { catTabLabel } from '@/pages/settings/catTabLabel';
 import PromptModal from '@/components/feedback/PromptModal';
 import TextModal from '@/components/feedback/TextModal';
-import { isBalancerLoopbackTag } from '../balancers/balancer-loopback';
 import RoutingBasic from './RoutingBasic';
 import RouteTester from './RouteTester';
 import RuleFormModal from './RuleFormModal';
@@ -33,7 +32,6 @@ interface RoutingTabProps {
   setTemplateSettings: SetTemplate;
   inboundTags: string[];
   clientReverseTags: string[];
-  subscriptionOutboundTags?: string[];
   isMobile: boolean;
 }
 
@@ -42,7 +40,6 @@ export default function RoutingTab({
   setTemplateSettings,
   inboundTags,
   clientReverseTags,
-  subscriptionOutboundTags,
   isMobile,
 }: RoutingTabProps) {
   const { t } = useTranslation();
@@ -63,32 +60,28 @@ export default function RoutingTab({
 
   const rows: RuleRow[] = useMemo(
     () =>
-      rules
-        .map((rule, idx) => {
-          const r: RuleRow = { key: idx };
-          r.enabled = rule.enabled !== false;
-          r.domain = arrJoin(rule.domain);
-          r.ip = arrJoin(rule.ip);
-          r.port = rule.port;
-          r.sourcePort = rule.sourcePort;
-          r.vlessRoute = rule.vlessRoute;
-          r.network = rule.network;
-          r.sourceIP = arrJoin(rule.sourceIP);
-          r.user = arrJoin(rule.user);
-          r.inboundTag = arrJoin(rule.inboundTag);
-          r.protocol = arrJoin(rule.protocol);
-          if (rule.attrs && typeof rule.attrs === 'object' && !Array.isArray(rule.attrs)) {
-            r.attrs = JSON.stringify(rule.attrs, null, 2);
-          }
-          r.comment = rule.comment || undefined;
-          r.outboundTag = rule.outboundTag;
-          r.balancerTag = rule.balancerTag;
-          return r;
-        })
-        .filter((r) => {
-          const inboundTags = (rules[r.key]?.inboundTag || []) as string[];
-          return !inboundTags.some(isBalancerLoopbackTag);
-        }),
+      rules.map((rule, idx) => {
+        const r: RuleRow = { key: idx };
+        r.enabled = rule.enabled !== false;
+        // Same precedence as xray-core and the rule form.
+        r.domain = arrJoin(rule.domains ?? rule.domain);
+        r.ip = arrJoin(rule.ip);
+        r.port = rule.port;
+        r.sourcePort = rule.sourcePort;
+        r.vlessRoute = rule.vlessRoute;
+        r.network = arrJoin(rule.network);
+        r.sourceIP = arrJoin(rule.sourceIP ?? rule.source);
+        r.user = arrJoin(rule.user);
+        r.inboundTag = arrJoin(rule.inboundTag);
+        r.protocol = arrJoin(rule.protocol);
+        if (rule.attrs && typeof rule.attrs === 'object' && !Array.isArray(rule.attrs)) {
+          r.attrs = JSON.stringify(rule.attrs, null, 2);
+        }
+        r.comment = rule.comment || undefined;
+        r.outboundTag = rule.outboundTag;
+        r.balancerTag = rule.balancerTag;
+        return r;
+      }),
     [rules],
   );
 
@@ -113,7 +106,7 @@ export default function RoutingTab({
     const seen = new Set<string>();
     const out: string[] = [];
     const push = (tag?: string) => {
-      if (!tag || seen.has(tag) || isBalancerLoopbackTag(tag)) return;
+      if (!tag || seen.has(tag)) return;
       seen.add(tag);
       out.push(tag);
     };
@@ -142,11 +135,8 @@ export default function RoutingTab({
     for (const tag of clientReverseTags || []) {
       if (tag) out.add(tag);
     }
-    for (const tag of subscriptionOutboundTags || []) {
-      if (tag) out.add(tag);
-    }
     return [...out];
-  }, [templateSettings?.outbounds, clientReverseTags, subscriptionOutboundTags]);
+  }, [templateSettings?.outbounds, clientReverseTags]);
 
   const balancerTagOptions = useMemo(() => {
     const out: string[] = [''];
@@ -345,7 +335,7 @@ export default function RoutingTab({
               <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
                 <Space wrap>
                   <Button type="primary" icon={<PlusOutlined aria-hidden />} onClick={openAdd}>
-                    {t('pages.xray.Routings')}
+                    {t('pages.xray.rules.add')}
                   </Button>
                   <Dropdown
                     trigger={['click']}

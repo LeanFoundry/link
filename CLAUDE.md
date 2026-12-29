@@ -11,19 +11,7 @@ file locations when it can answer in one hop.
 - Backend: Go 1.27 (`module github.com/mhsanaei/3x-ui/v3`), Gin, GORM.
   Runs Xray-core as a managed child process (`internal/xray/process.go`) and
   imports `github.com/xtls/xray-core` for config types + gRPC stats/handler/router
-  API. MTProto inbounds run a second managed child — the `mtg-multi` binary
-  (a multi-secret mtg fork — NOT a Go dependency; its prebuilt release binary is
-  fetched at image/release build time by `DockerInit.sh` + `release.yml`,
-  panel-side code in `internal/mtproto/`) — outside Xray, one process per inbound
-  serving each
-  client's FakeTLS secret via the fork's `[secrets]` section (plus per-client
-  ad-tags via `[secret-ad-tags]` and per-client data quota / expiry via
-  `[secret-limits]`, mapped from the client's `totalGB`/`expiryTime`). Client,
-  ad-tag and quota/expiry edits are hot-applied through the fork's management API
-  (`PUT /secrets`, bearer-token guarded) so connections survive; the manager
-  falls back to a process restart on older binaries. A client's panel-side
-  traffic reset also calls `POST /secrets/{name}/reset-quota` so a renewed client
-  is not re-blocked by the sidecar's quota counter.
+  API. Single-node and VLESS-only; the fork adds an OIDC `/me` client portal.
 - Storage: SQLite by default (`/etc/x-ui/x-ui.db` on Linux; the executable dir on
   Windows), PostgreSQL optional (`XUI_DB_TYPE` / `XUI_DB_DSN`). The CGo SQLite
   driver (`mattn/go-sqlite3`) needs a C compiler — `CGO_ENABLED=0` builds fail.
@@ -31,48 +19,32 @@ file locations when it can answer in one hop.
   built into `internal/web/dist/` (gitignored) and embedded via `embed.FS`.
 
 ## Repo map
-- `main.go` — entry point + `x-ui` CLI (run, migrate, migrate-db, encrypt-tokens, setting, cert).
+- `main.go` — entry point + `x-ui` CLI (run, migrate, migrate-db, setting).
 - `internal/config/` — env parsing (XUI_DEBUG, XUI_LOG_LEVEL, XUI_LOG_FOLDER,
-  XUI_BIN_FOLDER, XUI_SKIP_HSTS, XUI_PORT, XUI_DB_*).
-- `internal/database/` + `internal/database/model/` — GORM schema (~24 models;
+  XUI_BIN_FOLDER, XUI_PORT, XUI_DB_*).
+- `internal/database/` + `internal/database/model/` — GORM schema (~11 models;
   Inbound, Client, Setting, User are the core), inbound Protocol enum,
   AutoMigrate + hand-written migrations in `db.go`.
 - `internal/xray/` — Xray child-process lifecycle, config generation, gRPC API.
 - `internal/xray/geodata/` — streaming geosite/geoip `.dat` reader (cached
   category index + paged entries) and `geosite:`/`geoip:`/`ext:` token parsing.
-- `internal/mtproto/` — MTProto inbounds via the bundled `mtg-multi` binary.
-- `internal/tuic/` — TUIC v5 inbounds: `tuic-server` sidecar supervisor, native Go UDP relay traffic metering.
-- `internal/amneziawg/` — AmneziaWG protocol shape: instance/peer derivation
-  from an inbound, 3.1 obfuscation param generation + validation, port-forward
-  spec parsing.
-- `internal/amneziawgnet/` — embedded AmneziaWG runtime: amneziawg-go device
-  over a gVisor userspace netstack, per-inbound reconcile manager, TCP/UDP
-  relay into a loopback per-peer-auth SOCKS5 Xray inbound, port-forward
-  listeners, per-peer IPv6 egress aliases.
-- `internal/pia/` — PIA WireGuard protocol client (auth, signed server list, `/addKey`).
-- `internal/sub/` — subscription server (raw / JSON / Clash).
-- `internal/eventbus/` — in-process pub/sub (outbound/node health, xray.crash,
-  cpu.high, memory.high, login.attempt).
-- `internal/logger/`, `internal/util/` (link, crypto, sys, ldap, …),
+- `internal/logger/`, `internal/util/` (crypto, sys, netproxy, random, …),
   `internal/tunnelmonitor/` — shared infrastructure.
 - `internal/web/` — Gin server (embeds `dist/` + `translation/`).
   - `controller/` — panel + REST API handlers; OpenAPI at /panel/api/openapi.json.
-  - `service/` — business logic (InboundService, SettingService, XrayService,
-    node sync); subpackages tgbot/, discord/, email/, outbound/, panel/, integration/.
-  - `job/` — 19 cron jobs (traffic, fail2ban IP-limit, node heartbeat/sync, LDAP,
-    CPU/memory watchdogs, …); full table in `docs/architecture.md` §5.4.
+  - `service/` — business logic (InboundService, ClientService, SettingService,
+    XrayService, OIDC); subpackage panel/.
+  - `job/` — 9 cron jobs (traffic, fail2ban IP-limit, xray watchdog, log clearing,
+    memory release, …); full table in `docs/architecture.md` §5.4.
   - `middleware/`, `entity/`, `global/`, `session/` (CSRF), `network/`,
-    `runtime/` (master/sub-node over mTLS), `websocket/`.
+    `runtime/` (local Xray only), `websocket/`.
   - `locale/` + `translation/` — i18n, 14 embedded locale JSON files.
 - `frontend/` — React + TS source (see `frontend/CLAUDE.md`).
 - `tools/openapigen/` — Go generator that emits frontend types + Zod/JSON schemas
   into `frontend/src/generated/` from Go structs. The OpenAPI doc itself
   (`frontend/public/openapi.json`) is assembled from those + `endpoints.ts` by
   `frontend/scripts/build-openapi.mjs`.
-- `docs/` — separate Next.js/Fumadocs site (pnpm, own CI in `docs-ci.yml`,
-  outside `make verify`). Holds a THIRD independent implementation of
-  link/subscription generation in `docs/lib/xray/` — check it whenever
-  share-link or install-command output changes.
+- `docs/` — a few long-form markdown notes (architecture, Xray DNS, real client IP, PWA).
 
 ## Hard rules (non-negotiable)
 - Correct fix over small fix. Find the root cause and fix it the right way, however
@@ -97,16 +69,11 @@ file locations when it can answer in one hop.
   `cd frontend && npm run gen`). Hand-maintained but pinned both ways by
   `TestRouteRegistryContract` (`internal/web/routes_contract_test.go`): a missing
   OR stale entry fails `make test-go`. Scope: `/panel/api/*` + a few session
-  routes; sub-server routes are exempt.
+  routes; the `/me` portal and OIDC routes are exempt.
 - Response examples come from Go struct `example:` tags via `tools/openapigen` —
   never hand-write them. A new struct must be added to openapigen's `StructAllow`
   allowlist (`tools/openapigen/main.go`) or it is silently omitted from
   schemas/examples (and `build-openapi.mjs` then fails on the missing schema).
-- A new or renamed endpoint has a FOURTH step: copy
-  `frontend/public/openapi.json` → `docs/public/openapi.json`, then
-  `cd docs && pnpm gen:api` to refresh the MDX under
-  `docs/content/docs/en/reference/api/`. The `codegen` job and `make verify`
-  fail on a stale copy, and `docs-ci.yml` fails on stale MDX.
 - A new English i18n key goes in EVERY locale JSON in `internal/web/translation/`
   (14 files) AND must be referenced from `frontend/src` or Go in the SAME commit —
   `frontend/src/test/i18n-dead-keys.test.ts` fails both ways. It is a frontend
@@ -115,8 +82,8 @@ file locations when it can answer in one hop.
 - DB / model changes require a migration in `internal/database/db.go`.
 - Every state-changing inbound/client op dispatches through `runtime.Runtime`
   (`internal/web/runtime/`) — never straight to `internal/xray/api.go`, never from
-  a controller or cron job. A direct call passes every local test and silently
-  breaks every multi-node deployment. Other layering rules: `docs/architecture.md` §8.
+  a controller or cron job. A direct call passes every local test and skips the
+  runtime abstraction. Other layering rules: `docs/architecture.md` §8.
 - Conventional commits: `type(area): short imperative summary`, then a body
   explaining the why. Types in use: `fix`, `feat`, `chore`, `refactor`, `perf`,
   `docs`, `style`.
@@ -159,11 +126,11 @@ file locations when it can answer in one hop.
   (`internal/database/dbtest`: copies a once-migrated template and registers
   `CloseDB` cleanup; a fresh `database.InitDB` costs ~7x more, ~850ms under
   `-race`); `httptest` for HTTP. Keep `database.InitDB` for reopening a file or
-  migrating a hand-built legacy DB. `internal/sub`'s `initSubDB(t)` is the template.
+  migrating a hand-built legacy DB.
 - Code must pass `golangci-lint run` (gofumpt + goimports formatting): `make lint`.
-- Postgres, xray-gRPC-e2e, master+node and scale tests `t.Skip` unless
-  `XUI_TEST_PG_DSN`, `XUI_DB_TYPE`+`XUI_DB_DSN`, `XRAY_E2E_BINARY`,
-  `XUI_NODE_E2E_BINARY` or `XUI_SCALE_TEST` is set — a green `go test ./...`
+- Postgres, xray-gRPC-e2e and scale tests `t.Skip` unless
+  `XUI_TEST_PG_DSN`, `XUI_DB_TYPE`+`XUI_DB_DSN`, `XRAY_E2E_BINARY`
+  or `XUI_SCALE_TEST` is set — a green `go test ./...`
   does not mean those paths ran.
 
 ## Frontend conventions (summary; full version in frontend/CLAUDE.md)
@@ -190,16 +157,11 @@ reads as a broken repo, not a missing step. Run `make dist-stub` once; every
 `make` Go target already depends on it, which is why `make test-go` beats
 `go test ./...`. Run `make help` for all targets. The local gate:
 
-    make verify   # gen-check + lint + typecheck + test + build + build-storybook + docs-openapi-check
+    make verify   # gen-check + lint + format-check + typecheck + test + build + build-storybook
 
-That is the *fast* gate, not all of CI. `ci.yml` also runs `make race`,
-`make vulncheck`, a live-Postgres job (where a SKIP counts as a failure),
-`make node-e2e` (a real master and node panel, `internal/nodee2e/`) and a
-30s fuzz smoke on `FuzzParseLink`/`FuzzDecodeCertPin` — run those locally when
-you touch DB/dialect, node sync or parser code. Node sync has two layers: every
-`runtime.Remote` call gets a cell in `internal/web/node_contract_test.go` (fast,
-in `make test-go`; a method without one fails it), and a multi-tick flow (cron,
-adopt, node down) gets one in `internal/nodee2e/node_sync_test.go`.
+GitHub only builds releases (`release.yml`, `docker.yml`), so no check runs on a
+push. When you touch DB/dialect code, also run `make race`, `make vulncheck` and
+the Postgres tests against a live server (a SKIP there counts as a failure).
 
 Common targets: `make gen` (regenerate Zod/OpenAPI), `make lint` (Go + frontend),
 `make test` (Go `-shuffle=on` + frontend), `make race`, `make build`. See `Makefile`.

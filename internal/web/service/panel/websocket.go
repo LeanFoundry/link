@@ -36,8 +36,8 @@ func NewWebSocketService(hub *websocket.Hub) *WebSocketService {
 
 // HandleConnection takes ownership of an upgraded WebSocket connection:
 // registers a new client, starts the read/write pumps, and returns
-// immediately. The connection is closed when both pumps exit.
-func (s *WebSocketService) HandleConnection(conn *ws.Conn, remoteIP string) {
+// immediately. The connection is closed when both pumps exit or authorized turns false.
+func (s *WebSocketService) HandleConnection(conn *ws.Conn, remoteIP string, authorized func() bool) {
 	if s == nil || s.hub == nil || conn == nil {
 		if conn != nil {
 			conn.Close()
@@ -49,7 +49,7 @@ func (s *WebSocketService) HandleConnection(conn *ws.Conn, remoteIP string) {
 	s.hub.Register(client)
 	logger.Debugf("WebSocket client %s registered from %s", client.ID, remoteIP)
 
-	go s.writePump(client, conn)
+	go s.writePump(client, conn, authorized)
 	go s.readPump(client, conn)
 }
 
@@ -81,7 +81,7 @@ func (s *WebSocketService) readPump(client *websocket.Client, conn *ws.Conn) {
 }
 
 // writePump pushes hub messages to the connection and emits keepalive pings.
-func (s *WebSocketService) writePump(client *websocket.Client, conn *ws.Conn) {
+func (s *WebSocketService) writePump(client *websocket.Client, conn *ws.Conn, authorized func() bool) {
 	ticker := time.NewTicker(wsPingPeriod)
 	defer func() {
 		if r := common.Recover("WebSocket writePump panic"); r != nil {
@@ -99,6 +99,10 @@ func (s *WebSocketService) writePump(client *websocket.Client, conn *ws.Conn) {
 				_ = conn.WriteMessage(ws.CloseMessage, []byte{})
 				return
 			}
+			if !authorized() {
+				closeRevoked(conn)
+				return
+			}
 			if err := conn.WriteMessage(ws.TextMessage, msg); err != nil {
 				logger.Debugf("WebSocket write error for client %s: %v", client.ID, err)
 				return
@@ -106,10 +110,18 @@ func (s *WebSocketService) writePump(client *websocket.Client, conn *ws.Conn) {
 
 		case <-ticker.C:
 			_ = conn.SetWriteDeadline(time.Now().Add(wsWriteWait))
+			if !authorized() {
+				closeRevoked(conn)
+				return
+			}
 			if err := conn.WriteMessage(ws.PingMessage, nil); err != nil {
 				logger.Debugf("WebSocket ping error for client %s: %v", client.ID, err)
 				return
 			}
 		}
 	}
+}
+
+func closeRevoked(conn *ws.Conn) {
+	_ = conn.WriteMessage(ws.CloseMessage, ws.FormatCloseMessage(ws.ClosePolicyViolation, "session revoked"))
 }

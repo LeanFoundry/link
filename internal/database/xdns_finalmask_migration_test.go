@@ -2,10 +2,31 @@ package database
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
+
+func initMigrateDB(t *testing.T) {
+	t.Helper()
+	if err := InitDB(filepath.Join(t.TempDir(), "x-ui.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { _ = CloseDB() })
+}
+
+func seedInboundWithStream(t *testing.T, tag string, port int, stream string) *model.Inbound {
+	t.Helper()
+	ib := &model.Inbound{
+		UserId: 1, Tag: tag, Enable: true, Port: port, Protocol: model.VLESS,
+		Remark: tag, Settings: `{"clients":[]}`, StreamSettings: stream,
+	}
+	if err := GetDB().Create(ib).Error; err != nil {
+		t.Fatalf("create inbound %s: %v", tag, err)
+	}
+	return ib
+}
 
 // legacyXdnsFinalmask is the 26.9.30 object shape the previous seeder left in panel DBs;
 // xray-core 26.10.10 reads neither its "name" nor its typed resolver.
@@ -36,20 +57,9 @@ func TestXdnsFinalmaskSeederUpgradesEveryStoredMask(t *testing.T) {
 	initMigrateDB(t)
 	ib := seedInboundWithStream(t, "xdns-in", 5353,
 		`{"network":"kcp","security":"none","finalmask":`+legacyXdnsFinalmask+`}`)
-	host := &model.Host{InboundId: ib.Id, Remark: "h", Address: "cdn.example.com", Port: 53, FinalMask: legacyXdnsFinalmask}
-	if err := GetDB().Create(host).Error; err != nil {
-		t.Fatalf("create host: %v", err)
-	}
 	seedTemplate(t, `{"outbounds":[{"protocol":"vless","tag":"dns-tunnel","settings":{},"streamSettings":{"network":"kcp","finalmask":`+legacyXdnsFinalmask+`}}]}`)
 	if err := GetDB().Create(&model.Setting{Key: "subJsonFinalMask", Value: legacyXdnsFinalmask}).Error; err != nil {
 		t.Fatalf("seed subJsonFinalMask: %v", err)
-	}
-	sub := &model.OutboundSubscription{
-		Remark: "donor", Url: "https://donor.example.com/sub",
-		LastFetchedOutbounds: `[{"protocol":"vless","tag":"sub-1","settings":{},"streamSettings":{"network":"kcp","finalmask":` + legacyXdnsFinalmask + `}}]`,
-	}
-	if err := GetDB().Create(sub).Error; err != nil {
-		t.Fatalf("create outbound subscription: %v", err)
 	}
 	if err := GetDB().Where("seeder_name = ?", "XdnsFinalmaskNamesAddrsFix").
 		Delete(&model.HistoryOfSeeders{}).Error; err != nil {
@@ -69,16 +79,6 @@ func TestXdnsFinalmaskSeederUpgradesEveryStoredMask(t *testing.T) {
 		t.Fatalf("inbound stream is not JSON: %v", err)
 	}
 	assertXdnsUpgraded(t, "inbound stream", stream["finalmask"])
-
-	var storedHost model.Host
-	if err := GetDB().First(&storedHost, host.Id).Error; err != nil {
-		t.Fatalf("reload host: %v", err)
-	}
-	var hostMask any
-	if err := json.Unmarshal([]byte(storedHost.FinalMask), &hostMask); err != nil {
-		t.Fatalf("host finalMask is not JSON: %v", err)
-	}
-	assertXdnsUpgraded(t, "host finalMask", hostMask)
 
 	var template struct {
 		Outbounds []struct {
@@ -101,18 +101,4 @@ func TestXdnsFinalmaskSeederUpgradesEveryStoredMask(t *testing.T) {
 		t.Fatalf("subJsonFinalMask is not JSON: %v", err)
 	}
 	assertXdnsUpgraded(t, "subJsonFinalMask", subFinalmask)
-
-	var storedSub model.OutboundSubscription
-	if err := GetDB().First(&storedSub, sub.Id).Error; err != nil {
-		t.Fatalf("reload outbound subscription: %v", err)
-	}
-	var cached []struct {
-		StreamSettings struct {
-			Finalmask any `json:"finalmask"`
-		} `json:"streamSettings"`
-	}
-	if err := json.Unmarshal([]byte(storedSub.LastFetchedOutbounds), &cached); err != nil || len(cached) != 1 {
-		t.Fatalf("cached subscription outbounds unreadable (%v)", err)
-	}
-	assertXdnsUpgraded(t, "cached subscription outbound", cached[0].StreamSettings.Finalmask)
 }

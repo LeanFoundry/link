@@ -52,16 +52,10 @@ export interface Endpoint {
   security?: readonly Record<string, readonly string[]>[];
 }
 
-export interface SubscriptionHeader {
-  name: string;
-  desc: string;
-}
-
 export interface Section {
   id: string;
   title: string;
   description?: string;
-  subHeader?: SubscriptionHeader[];
   endpoints: Endpoint[];
 }
 
@@ -69,139 +63,12 @@ export interface Section {
 const inboundBody =
   '{\n  "enable": true,\n  "remark": "VLESS-443",\n  "listen": "",\n  "port": 443,\n  "protocol": "vless",\n  "expiryTime": 0,\n  "total": 0,\n  "settings": {\n    "clients": [{ "id": "...", "email": "user1" }],\n    "decryption": "none",\n    "fallbacks": []\n  },\n  "streamSettings": {\n    "network": "tcp",\n    "security": "reality",\n    "realitySettings": { "show": false, "dest": "..." }\n  },\n  "sniffing": {\n    "enabled": true,\n    "destOverride": ["http", "tls"]\n  }\n}';
 
-const outboundSubscriptionBodyParams: EndpointParam[] = [
-  {
-    name: 'remark',
-    in: 'body (form)',
-    type: 'string',
-    desc: 'Optional display label.',
-    optional: true,
-  },
-  {
-    name: 'url',
-    in: 'body (form)',
-    type: 'string',
-    desc: 'Subscription URL (required). Must be a public http(s) address; private/internal targets are blocked unless allowPrivate is true.',
-  },
-  {
-    name: 'tagPrefix',
-    in: 'body (form)',
-    type: 'string',
-    desc: 'Prefix for generated outbound tags. Defaults to the lowest free "sub<N>-" prefix.',
-    optional: true,
-  },
-  {
-    name: 'userAgent',
-    in: 'body (form)',
-    type: 'string',
-    desc: 'Custom User-Agent sent when fetching this subscription. Defaults to "3x-ui-outbound-sub/1.0".',
-    optional: true,
-    defaultValue: '3x-ui-outbound-sub/1.0',
-  },
-  {
-    name: 'updateInterval',
-    in: 'body (form)',
-    type: 'integer',
-    desc: 'Seconds between auto-refreshes. Default 600.',
-    optional: true,
-    defaultValue: 600,
-  },
-  {
-    name: 'enabled',
-    in: 'body (form)',
-    type: 'boolean',
-    desc: 'Whether the subscription is active. Default true.',
-    optional: true,
-    defaultValue: true,
-  },
-  {
-    name: 'allowPrivate',
-    in: 'body (form)',
-    type: 'boolean',
-    desc: 'Allow the URL to point at a private/internal/loopback address. Default false.',
-    optional: true,
-    defaultValue: false,
-  },
-  {
-    name: 'allowInsecure',
-    in: 'body (form)',
-    type: 'boolean',
-    desc: "Skip TLS certificate verification when fetching the subscription's URL. Default false.",
-    optional: true,
-    defaultValue: false,
-  },
-  {
-    name: 'prepend',
-    in: 'body (form)',
-    type: 'boolean',
-    desc: "Place this subscription's outbounds before the manual template outbounds. Default false.",
-    optional: true,
-    defaultValue: false,
-  },
-];
-
-const subBalancerBodyParams: EndpointParam[] = [
-  {
-    name: 'remark',
-    in: 'body (form)',
-    type: 'string',
-    desc: 'Display label, used as the config remarks (required).',
-  },
-  {
-    name: 'strategy',
-    in: 'body (form)',
-    type: 'string',
-    desc: 'Balancer strategy: "leastLoad", "leastPing", "roundRobin" or "random". Default "random".',
-    optional: true,
-    defaultValue: 'random',
-  },
-  {
-    name: 'inboundIds',
-    in: 'body (form)',
-    type: 'integer[]',
-    desc: 'Repeated form keys selecting the member inbounds (required, at least one).',
-  },
-  {
-    name: 'memberWeights',
-    in: 'body (form)',
-    type: 'object',
-    desc: 'leastLoad only: JSON object mapping inbound id to a static weight > 0, e.g. {"3":0.2}. Lower weight = picked more often; absent ids weigh 1. Rejected for other strategies; entries for unselected inbounds are dropped.',
-    optional: true,
-  },
-  {
-    name: 'sortOrder',
-    in: 'body (form)',
-    type: 'integer',
-    desc: '1-based position in the subscription list. Default 1.',
-    optional: true,
-    defaultValue: 1,
-  },
-  {
-    name: 'enabled',
-    in: 'body (form)',
-    type: 'boolean',
-    desc: 'Whether the balancer is emitted. Default true on create; unchanged when omitted on update.',
-    optional: true,
-  },
-];
-
-const subscriptionHeadResponses = {
-  '200': { description: 'Subscription is available. Headers match GET; no response body.' },
-  '404': { description: 'No enabled client matches the subscription ID.' },
-  '500': { description: 'Subscription generation failed.' },
-};
-
-const hwidStatusErrorResponses = {
-  '404': { description: 'No enabled client matches the subscription ID. Empty body.' },
-  '500': { description: 'Database lookup failed. Empty body.' },
-};
-
 export const sections: readonly Section[] = [
   {
     id: 'authentication',
     title: 'Authentication',
     description:
-      'Two authentication modes are supported. UI sessions use a cookie set by the login endpoint. Programmatic clients (bots, scripts, remote panels) authenticate with a Bearer token taken from Settings → Security → API Token. Both work for every endpoint under /panel/api/*.',
+      'Authentication uses a session cookie set by the login endpoint. Every endpoint under /panel/api/* requires it.',
     endpoints: [
       {
         method: 'POST',
@@ -233,15 +100,8 @@ export const sections: readonly Section[] = [
         method: 'GET',
         path: '/csrf-token',
         summary:
-          'Mint a CSRF token for the current session. The SPA replays it in the X-CSRF-Token header on unsafe requests. Bearer-token callers can skip this — the middleware short-circuits CSRF for authenticated API requests.',
+          'Mint a CSRF token for the current session. The SPA replays it in the X-CSRF-Token header on unsafe requests.',
         response: '{\n  "success": true,\n  "obj": "csrf-token-string"\n}',
-      },
-      {
-        method: 'GET',
-        path: '/sponsors',
-        summary:
-          'Public. Active paid sponsor placements read from the project sponsors.json (cached for 1h); entries outside their from/until window are dropped. Logos are proxied by the panel at /sponsors/logo/{name}. Used by the login page and panel sponsor slots.',
-        responseSchema: 'SponsorList',
       },
       {
         method: 'POST',
@@ -257,7 +117,7 @@ export const sections: readonly Section[] = [
     id: 'inbounds',
     title: 'Inbounds',
     description:
-      'Manage inbound configurations and their clients. All endpoints live under /panel/api/inbounds and require a logged-in session or Bearer token. Link-generating endpoints honour forwarded headers only when the request comes from a configured trusted proxy.',
+      'Manage inbound configurations and their clients. All endpoints live under /panel/api/inbounds and require a logged-in session. Link-generating endpoints honour forwarded headers only when the request comes from a configured trusted proxy.',
     endpoints: [
       {
         method: 'GET',
@@ -279,25 +139,18 @@ export const sections: readonly Section[] = [
         method: 'GET',
         path: '/panel/api/inbounds/options',
         summary:
-          'Lightweight picker projection of the authenticated user’s inbounds. Returns id, remark, tag, protocol, port, a server-computed tlsFlowCapable flag (true for VLESS on TCP with tls or reality, or on XHTTP with VLESS encryption / vlessenc enabled), and ssMethod (the Shadowsocks cipher, empty for non-Shadowsocks inbounds — used by the client UI to generate a valid Shadowsocks 2022 PSK). Use this for dropdowns and attach pickers — it skips settings, streamSettings, and clientStats so the payload stays small even on panels with thousands of clients.',
+          'Lightweight picker projection of the authenticated user’s inbounds. Returns id, remark, tag, protocol, port, a server-computed tlsFlowCapable flag (true for VLESS on TCP with tls or reality, or on XHTTP with VLESS encryption / vlessenc enabled). Use this for dropdowns and attach pickers — it skips settings, streamSettings, and clientStats so the payload stays small even on panels with thousands of clients.',
         responseSchema: 'InboundOption',
         responseSchemaArray: true,
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/inbounds/amneziawgKernelReadiness',
-        responseSchema: 'Readiness',
-        summary:
-          'Whether this host can run an AmneziaWG inbound on the kernel module. Returns ready, host blocker codes (root/tools/module/nft), and the command that fixes them. Saving an inbound also checks its features and rejects IPv6, port forwarding, routeThroughXray, or a pinned listen address that the kernel backend cannot honor.',
       },
       {
         method: 'GET',
         path: '/panel/api/inbounds/allLinks',
         responseObjectSchema: { type: 'array', nullable: true, items: { type: 'string' } },
         summary:
-          'Return every protocol URL (vless://, vmess://, trojan://, ss://, hysteria://, mtproto) across all inbounds and all of their clients. Links are rendered through the subscription engine, so the configured remark template (name-only display part) is applied per client — the same output the client info/QR pages use. Protocols without a URL form (socks, http, mixed, wireguard, dokodemo, tunnel) contribute nothing. Used by the panel’s "Export all inbound links" action.',
+          'Return every vless:// URL across all inbounds and all of their clients. Links are rendered by the panel link builder, so the configured remark template (name-only display part) is applied per client — the same output the client info/QR pages use. Used by the panel’s "Export all inbound links" action.',
         response:
-          '{\n  "success": true,\n  "obj": [\n    "vless://uuid@host:443?security=reality&...#Germany-alice",\n    "vmess://eyJ2IjoyLC..."\n  ]\n}',
+          '{\n  "success": true,\n  "obj": [\n    "vless://uuid@host:443?security=reality&...#Germany-alice"\n  ]\n}',
       },
       {
         method: 'GET',
@@ -346,14 +199,6 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
-        path: '/panel/api/inbounds/:id/subSortIndex',
-        summary:
-          'Set only the subscription sort order. Reads the stored inbound, so a reorder cannot carry a stale client list over a concurrent edit.',
-        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Inbound ID.' }],
-        body: '{\n  "subSortIndex": 2\n}',
-      },
-      {
-        method: 'POST',
         path: '/panel/api/inbounds/:id/resetTraffic',
         summary:
           'Zero out upload + download counters for a single inbound. Does not touch per-client counters.',
@@ -363,7 +208,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/inbounds/:id/delAllClients',
         summary:
-          'Remove every client attached to a single inbound while keeping the inbound itself. Collects emails from settings.clients[] and feeds them into the optimized bulk-delete path (runtime user removal + traffic-row cleanup + SyncInbound). Destructive and cannot be undone.',
+          'Remove every client attached to a single inbound while keeping the inbound itself. Clients also attached to other inbounds are only detached and keep their record and traffic; the rest are deleted. "deleted" counts both. Cannot be undone.',
         params: [{ name: 'id', in: 'path', type: 'number', desc: 'Inbound ID.' }],
         response: '{\n  "success": true,\n  "obj": {\n    "deleted": 12\n  }\n}',
       },
@@ -388,32 +233,10 @@ export const sections: readonly Section[] = [
         ],
       },
       {
-        method: 'POST',
-        path: '/panel/api/inbounds/pushClientTraffics',
-        summary:
-          "Receive a master panel's aggregated per-client usage, keyed by the master's GUID. Stored in a side table used only for the UI display overlay and local quota enforcement — never folded into the local counters that masters poll, so delta accounting stays intact. Called panel-to-panel by the node traffic sync job.",
-        params: [
-          {
-            name: 'masterGuid',
-            in: 'body (json)',
-            type: 'string',
-            desc: 'Stable GUID of the pushing master panel.',
-          },
-          {
-            name: 'traffics',
-            in: 'body (json)',
-            type: 'object[]',
-            desc: 'Client traffic rows; only email/up/down are read.',
-          },
-        ],
-        body: '{\n  "masterGuid": "9f6c2d-…",\n  "traffics": [\n    { "email": "alice", "up": 1048576, "down": 2097152 }\n  ]\n}',
-        response: '{\n  "success": true\n}',
-      },
-      {
         method: 'GET',
         path: '/panel/api/inbounds/:id/fallbacks',
         summary:
-          "List the fallback rules attached to a master VLESS/Trojan TCP-TLS inbound. Each rule links one child inbound (the dest) to optional SNI/ALPN/path/dest/xver match criteria. When dest is empty the child inbound's listen+port is used.",
+          "List the fallback rules attached to a master VLESS TCP-TLS inbound. Each rule links one child inbound (the dest) to optional SNI/ALPN/path/dest/xver match criteria. When dest is empty the child inbound's listen+port is used.",
         params: [{ name: 'id', in: 'path', type: 'number', desc: 'Master inbound ID.' }],
         response:
           '{\n  "success": true,\n  "obj": [\n    {\n      "id": 1,\n      "masterId": 10,\n      "childId": 11,\n      "name": "",\n      "alpn": "",\n      "path": "/vlws",\n      "dest": "",\n      "xver": 2,\n      "sortOrder": 0\n    }\n  ]\n}',
@@ -448,15 +271,15 @@ export const sections: readonly Section[] = [
         method: 'GET',
         path: '/panel/api/openapi.json',
         summary:
-          'Serve this API description as an OpenAPI 3 document — the same file that powers the API Docs page. Requires a session or Bearer token like the rest of /panel/api. Useful for generating clients or importing into API tooling.',
+          'Serve this API description as an OpenAPI 3 document — the same file that powers the API Docs page. Requires a session like the rest of /panel/api. Useful for generating clients or importing into API tooling.',
       },
       {
         method: 'GET',
         path: '/panel/api/server/status',
         summary:
-          'Real-time machine snapshot: CPU, memory, swap, disk, network IO, load averages, open connections, Xray state. Cached and refreshed every 2 seconds in the background.',
+          'Real-time machine snapshot: CPU, memory, disk, network IO, load averages, open connections, Xray state. Cached and refreshed every 2 seconds in the background.',
         response:
-          '{\n  "success": true,\n  "obj": {\n    "cpu": 12.5,\n    "mem": { "current": 2147483648, "total": 8589934592 },\n    "swap": { "current": 0, "total": 4294967296 },\n    "disk": { "current": 53687091200, "total": 268435456000 },\n    "netIO": { "up": 1073741824, "down": 2147483648 },\n    "xray": { "state": "running", "version": "v25.10.31" },\n    "tcpCount": 42,\n    "load": { "load1": 0.5, "load5": 0.3, "load15": 0.2 }\n  }\n}',
+          '{\n  "success": true,\n  "obj": {\n    "cpu": 12.5,\n    "mem": { "current": 2147483648, "total": 8589934592 },\n    "disk": { "current": 53687091200, "total": 268435456000 },\n    "netIO": { "up": 1073741824, "down": 2147483648 },\n    "xray": { "state": "running", "version": "v25.10.31" },\n    "tcpCount": 42,\n    "load": { "load1": 0.5, "load5": 0.3, "load15": 0.2 }\n  }\n}',
       },
       {
         method: 'GET',
@@ -504,73 +327,9 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'GET',
-        path: '/panel/api/server/xrayMetricsState',
-        summary:
-          'Xray runtime metrics state — whether the xray config has a `metrics` block, which expvar keys are flowing, and the current snapshot values for each. Returns an empty state when metrics are not configured.',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/server/xrayMetricsHistory/:metric/:bucket',
-        summary:
-          'Time-series history for one Xray runtime metric over the last ~6 hours. Same {t, v} shape as /history/:metric/:bucket.',
-        params: [
-          {
-            name: 'metric',
-            in: 'path',
-            type: 'string',
-            desc: 'xrAlloc | xrSys | xrHeapObjects | xrNumGC | xrPauseNs.',
-          },
-          {
-            name: 'bucket',
-            in: 'path',
-            type: 'number',
-            desc: 'Bucket size in seconds. Allowed: 2, 30, 60, 120, 180, 300.',
-          },
-        ],
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/server/xrayObservatory',
-        summary:
-          'Latest snapshot from the Xray observatory — per-outbound latency, health status, and last-probe time. Only populated when the Xray config has an observatory configured.',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/server/xrayObservatoryHistory/:tag/:bucket',
-        summary:
-          'Time-series of observatory probe results for one outbound tag. Same {t, v} shape as the other history endpoints.',
-        params: [
-          {
-            name: 'tag',
-            in: 'path',
-            type: 'string',
-            desc: 'Outbound tag from the observatory config.',
-          },
-          {
-            name: 'bucket',
-            in: 'path',
-            type: 'number',
-            desc: 'Bucket size in seconds. Allowed: 2, 30, 60, 120, 180, 300.',
-          },
-        ],
-      },
-      {
-        method: 'GET',
         path: '/panel/api/server/getXrayVersion',
         summary: 'List Xray binary versions available for install on this host.',
         response: '{\n  "success": true,\n  "obj": ["v25.10.31", "v25.9.15", "v25.8.1"]\n}',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/server/getPanelUpdateInfo',
-        summary: 'Check whether a newer 3x-ui release is available on GitHub.',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/server/getUpdateStatus',
-        summary:
-          'Report the outcome of the most recently launched panel self-update (see POST updatePanel). Compare the returned runId against the one updatePanel returned to tell this run apart from a stale result.',
-        responseSchema: 'PanelUpdateStatus',
       },
       {
         method: 'GET',
@@ -596,22 +355,6 @@ export const sections: readonly Section[] = [
         path: '/panel/api/server/getNewUUID',
         summary: 'Generate a fresh UUID v4. Convenience helper for client IDs.',
         responseSchema: 'NewUUIDResponse',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/server/getWebCertFiles',
-        summary:
-          'Return this panel\'s own web TLS certificate and key file paths. The central panel calls it on a node (via the node API token) so "Set Cert from Panel" fills a node-assigned inbound with paths that exist on the node.',
-        response:
-          '{\n  "success": true,\n  "obj": {\n    "webCertFile": "/root/cert/example.com/fullchain.pem",\n    "webKeyFile": "/root/cert/example.com/privkey.pem"\n  }\n}',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/server/descendants',
-        summary:
-          'Read-only summaries (guid, parentGuid, name, address, status, versions) of the nodes this panel manages. A parent panel calls it on a node (via the node API token) to surface transitive sub-nodes in a chained topology. Counts are computed by the parent, not returned here.',
-        response:
-          '{\n  "success": true,\n  "obj": [\n    {\n      "guid": "c3d4-...",\n      "parentGuid": "a1b2-...",\n      "name": "Node3",\n      "address": "10.0.0.3",\n      "status": "online"\n    }\n  ]\n}',
       },
       {
         method: 'GET',
@@ -666,37 +409,6 @@ export const sections: readonly Section[] = [
             desc: 'Xray tag (e.g. v25.10.31) or "latest".',
           },
         ],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/server/updatePanel',
-        summary:
-          'Self-update the panel to the latest version. The server restarts on success. Bearer-token callers need admin or node-admin scope.',
-        params: [
-          {
-            name: 'dev',
-            in: 'body (form)',
-            type: 'boolean',
-            desc: "Override this run's channel. Omit to use the panel's configured channel.",
-            optional: true,
-          },
-        ],
-        response: '{\n  "success": true,\n  "obj": {\n    "runId": "1735689600123456789"\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/server/setUpdateChannel',
-        summary:
-          'Toggle the panel update channel between stable and the rolling per-commit dev release. Only effective on dev builds.',
-        params: [
-          {
-            name: 'dev',
-            in: 'body (form)',
-            type: 'boolean',
-            desc: 'true = dev channel, false = stable.',
-          },
-        ],
-        body: 'dev=true',
       },
       {
         method: 'POST',
@@ -785,29 +497,6 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
-        path: '/panel/api/server/amneziawglogs/:count',
-        summary:
-          'Return live AmneziaWG peer activity (handshake, endpoint, transfer) plus the panel’s own AmneziaWG event lines.',
-        params: [
-          {
-            name: 'count',
-            in: 'path',
-            type: 'number',
-            desc: 'Maximum peer rows and event lines to return.',
-          },
-          {
-            name: 'filter',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Keyword filter — only rows/lines containing this string.',
-            optional: true,
-          },
-        ],
-        body: 'filter=awg1',
-        responseSchema: 'AmneziaWGLogs',
-      },
-      {
-        method: 'POST',
         path: '/panel/api/server/importDB',
         summary:
           'Restore the panel DB from an uploaded backup (multipart form, field name "db"). SQLite panels accept a SQLite database (.db) or a SQLite migration dump (.dump); PostgreSQL panels accept a pg_dump archive (.dump), a SQLite database (.db), or a SQLite migration dump. The panel restarts after restore. Destructive.',
@@ -822,7 +511,7 @@ export const sections: readonly Section[] = [
             name: 'keepHostSettings',
             in: 'body (multipart)',
             type: 'boolean',
-            desc: "Keep this machine's addresses, certificates and node identity. Default true.",
+            desc: "Keep this machine's addresses, certificates and panel identity. Default true.",
             optional: true,
             defaultValue: true,
           },
@@ -936,52 +625,19 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/server/scanRealityTargets',
         summary:
-          'Probe/discover REALITY targets and return each verdict ranked by feasibility then latency. Each comma-separated token may be a domain (validated with SNI), a bare IP, or a CIDR range (discovered without SNI by reading the certificate domain). When empty, the realityScanCandidates setting is probed (the built-in seed list if that setting is empty).',
+          'Probe/discover REALITY targets and return each verdict ranked by feasibility then latency. Each comma-separated token may be a domain (validated with SNI), a bare IP, or a CIDR range (discovered without SNI by reading the certificate domain). When empty, the built-in seed list is probed.',
         params: [
           {
             name: 'targets',
             in: 'body (form)',
             type: 'string',
             optional: true,
-            desc: 'Optional comma-separated tokens: domain[:port], IP[:port], or CIDR (e.g. 104.16.0.0/24). When omitted, the realityScanCandidates setting is probed (the built-in seed list if that setting is empty).',
+            desc: 'Optional comma-separated tokens: domain[:port], IP[:port], or CIDR (e.g. 104.16.0.0/24). When omitted, the built-in seed list is probed.',
           },
         ],
         body: 'targets=104.16.0.0/24,www.apple.com:443',
         responseSchema: 'RealityScanResult',
         responseSchemaArray: true,
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/server/clientIps',
-        summary:
-          'Fetch the fully aggregated inbound_client_ips database table. Used by nodes to sync recently active IPs across the cluster.',
-        responseSchema: 'InboundClientIps',
-        responseSchemaArray: true,
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/server/clientIps',
-        summary:
-          'Submit a list of recently active IP timestamps. The panel merges them with the existing database to maintain a unified global IP-limit view.',
-        requestSchema: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              clientEmail: { type: 'string' },
-              ips: {
-                type: 'array',
-                nullable: true,
-                items: {
-                  type: 'object',
-                  properties: { ip: { type: 'string' }, timestamp: { type: 'integer' } },
-                  required: ['ip', 'timestamp'],
-                },
-              },
-            },
-            required: ['clientEmail', 'ips'],
-          },
-        },
       },
     ],
   },
@@ -998,7 +654,7 @@ export const sections: readonly Section[] = [
         summary:
           'List every client with its attached inbound IDs and traffic record. The reverse field, if set, is returned as a nested JSON object (legacy JSON-encoded-string form is still accepted on write).',
         response:
-          '{\n  "success": true,\n  "obj": [\n    {\n      "id": 1,\n      "email": "alice@example.com",\n      "subId": "abcd1234",\n      "uuid": "...",\n      "totalGB": 53687091200,\n      "expiryTime": 1735689600000,\n      "enable": true,\n      "reverse": null,\n      "inboundIds": [3, 5],\n      "traffic": { "up": 1024, "down": 4096, "enable": true }\n    }\n  ]\n}',
+          '{\n  "success": true,\n  "obj": [\n    {\n      "id": 1,\n      "email": "alice@example.com",\n      "uuid": "...",\n      "totalGB": 53687091200,\n      "expiryTime": 1735689600000,\n      "enable": true,\n      "reverse": null,\n      "inboundIds": [3, 5],\n      "traffic": { "up": 1024, "down": 4096, "enable": true }\n    }\n  ]\n}',
       },
       {
         method: 'GET',
@@ -1026,7 +682,7 @@ export const sections: readonly Section[] = [
             name: 'search',
             in: 'query',
             type: 'string',
-            desc: 'Case-insensitive substring match on email, subId, comment, UUID, password, auth or Telegram ID.',
+            desc: 'Case-insensitive substring match on email, subId, comment, UUID, password, auth, Telegram ID, device name or owner email.',
             optional: true,
           },
           {
@@ -1040,7 +696,7 @@ export const sections: readonly Section[] = [
             name: 'protocol',
             in: 'query',
             type: 'string',
-            desc: 'CSV inbound protocols: vmess, vless, trojan, shadowsocks, wireguard, hysteria, http, mixed, tunnel, tun, mtproto or amneziawg. Values are ORed.',
+            desc: 'CSV inbound protocols; only vless exists. Values are ORed.',
             optional: true,
           },
           {
@@ -1054,11 +710,12 @@ export const sections: readonly Section[] = [
             name: 'sort',
             in: 'query',
             type: 'string',
-            desc: 'Sort key. An omitted or unknown value falls back to client ID ascending.',
+            desc: 'Sort key. owner keeps one person together: the device owner, or the email of a client without a device. An omitted or unknown value falls back to client ID ascending.',
             optional: true,
             enum: [
               'enable',
               'email',
+              'owner',
               'inboundIds',
               'traffic',
               'remaining',
@@ -1113,27 +770,12 @@ export const sections: readonly Section[] = [
             enum: ['on', 'off'],
           },
           {
-            name: 'hasTgId',
-            in: 'query',
-            type: 'string',
-            desc: 'yes selects clients with a non-zero Telegram ID; no selects clients without one.',
-            optional: true,
-            enum: ['yes', 'no'],
-          },
-          {
             name: 'hasComment',
             in: 'query',
             type: 'string',
             desc: 'yes selects clients with a non-blank comment; no selects clients without one.',
             optional: true,
             enum: ['yes', 'no'],
-          },
-          {
-            name: 'group',
-            in: 'query',
-            type: 'string',
-            desc: 'CSV group names, matched case-insensitively after trimming. Values are ORed.',
-            optional: true,
           },
         ],
         responseSchema: 'ClientPageResponse',
@@ -1147,14 +789,14 @@ export const sections: readonly Section[] = [
           { name: 'email', in: 'path', type: 'string', desc: 'Client email (unique identifier).' },
         ],
         response:
-          '{\n  "success": true,\n  "obj": {\n    "client": { "id": 1, "email": "alice@example.com", ... },\n    "inboundIds": [3, 5],\n    "externalLinks": [\n      { "id": 11, "kind": "link", "value": "vless://...", "remark": "DE", "enable": true, "expiryTime": 0 },\n      { "id": 12, "kind": "subscription", "value": "https://provider.example/sub/abc", "remark": "Provider", "enable": false, "expiryTime": 1767225600000, "namePrefix": "[zjh] ", "lastFetchAt": 1767220000000, "lastFetchError": "" }\n    ]\n  }\n}',
+          '{\n  "success": true,\n  "obj": {\n    "client": { "id": 1, "email": "alice@example.com", ... },\n    "inboundIds": [3, 5]\n  }\n}',
       },
       {
         method: 'GET',
         path: '/panel/api/clients/get/subId/:subId',
         summary: 'Fetch clients by subscription ID.',
         description:
-          'Matches the exact subscription ID and orders results by client ID. Returns an array of the same payloads as GET /clients/get/:email, since multiple clients can share a subscription ID. Includes disabled, expired and unattached clients. An unknown ID returns HTTP 200 with success:false, obj:null and a record-not-found message, matching the email lookup. Requires an admin token or a panel login session.',
+          'Matches the exact subscription ID and orders results by client ID. Returns an array of the same payloads as GET /clients/get/:email, since multiple clients can share a subscription ID. Includes disabled, expired and unattached clients. An unknown ID returns HTTP 200 with success:false, obj:null and a record-not-found message, matching the email lookup. Requires a panel login session.',
         params: [
           {
             name: 'subId',
@@ -1171,37 +813,24 @@ export const sections: readonly Section[] = [
             properties: {
               client: { $ref: '#/components/schemas/ClientRecord' },
               inboundIds: { type: 'array', items: { type: 'integer' } },
-              externalLinks: { type: 'array', items: { type: 'object' } },
               usedTraffic: { type: 'integer', format: 'int64' },
-              tunnelAllowedIPs: { type: 'object', additionalProperties: { type: 'string' } },
             },
           },
         },
       },
       {
-        method: 'GET',
-        path: '/panel/api/clients/get/tgId/:tgId',
-        summary:
-          'Fetch clients by Telegram user ID. Returns an array since multiple clients can share the same Telegram ID.',
-        params: [
-          { name: 'tgId', in: 'path', type: 'integer', desc: 'Telegram user ID (numeric).' },
-        ],
-        response:
-          '{\n  "success": true,\n  "obj": [\n    {\n      "client": { "id": 1, "email": "alice@example.com", ... },\n      "inboundIds": [3, 5],\n      "externalLinks": [],\n      "usedTraffic": 1048576\n    }\n  ]\n}',
-      },
-      {
         method: 'POST',
         path: '/panel/api/clients/add',
         summary:
-          'Create a new client and attach it to one or more inbounds in a single call. Body is JSON. Per-protocol secrets are generated server-side when omitted, so callers can send only the universal fields.',
+          'Create a new client and attach it to one or more inbounds in a single call. Body is JSON. The client `id` is generated server-side when omitted, so callers can send only the universal fields.',
         description:
-          'Fields the server fills in when they are omitted — a valid value sent by the caller is never overwritten. Re-adding an email that already exists, with its stored `subId`, reuses the stored `id`, `password`, `auth` and `secret` instead of minting new ones, so the identity stays in sync across its inbounds.\n\n- **VLESS / VMess** — `id`, a fresh UUID\n- **Trojan** — `password`\n- **Shadowsocks** — `password`. On a `2022-blake3-*` inbound a supplied password that does not base64-decode to the key length of the cipher (16 or 32 bytes) is replaced by a generated key and the call still succeeds, so read the client back if you did not let the server pick. Legacy ciphers keep any non-empty password\n- **Hysteria** — `auth`\n- **mtproto** — `secret`, a FakeTLS secret derived from the fronting domain of the inbound, or from `www.cloudflare.com` when it has none\n- **WireGuard** — `privateKey` and `publicKey` when both are blank, or `publicKey` alone when only a `privateKey` was sent, plus `allowedIPs`: one free `/32` taken from the /24 the existing peers of that inbound already sit in, or from `10.0.0.0/24` when it has none\n\nAccepted on the same body but never generated: `preSharedKey` and `keepAlive` (WireGuard), `adTag` (mtproto).\n\nWireGuard is the only one of these that can fail. Allocation widens the search to the containing /16 before giving up with `inbound <id>: wireguard: no free address available in <scope>`, and an `allowedIPs` supplied by the caller is validated instead of allocated: `inbound <id>: wireguard: allowedIPs entry <entry> overlaps <address> used by another client` when its range overlaps an address or prefix a different client of that same inbound holds, or `... used by a client on <inbound>` when the holder sits on another WireGuard or AmneziaWG inbound. Ranges are compared, not strings, so `10.0.0.9/24` collides with `10.0.0.5/32`; a `0.0.0.0/0` or `::/0` default route claims no address. Allocation likewise skips every address inside a prefix another client holds. The same validation runs on POST /panel/api/clients/{email}/attach, where a client that already carries an address brings it along.\n\nAn `inboundIds` entry that names no existing inbound rejects the whole call before anything is written. Past that, the inbounds are applied concurrently and independently: one that fails no longer stops the others, so a `success:false` response can still have created the client on the rest. Every error names the inbound it came from (`inbound 7: <message>`), and several failures are reported together, one per line. `limitHwid` is applied only when every inbound succeeded, so re-run the call after fixing the failure.',
+          'Fields the server fills in when they are omitted — a valid value sent by the caller is never overwritten. Re-adding an email that already exists, with its stored `subId`, reuses the stored `id` so the identity stays in sync across its inbounds. For VLESS the generated field is `id`, a fresh UUID.\n\nAn `inboundIds` entry that names no existing inbound rejects the whole call before anything is written. Past that, the inbounds are applied concurrently and independently: one that fails no longer stops the others, so a `success:false` response can still have created the client on the rest. Every error names the inbound it came from (`inbound 7: <message>`), and several failures are reported together, one per line.',
         params: [
           {
             name: 'client',
             in: 'body (json)',
             type: 'object',
-            desc: 'Client fields: email, subId, id (uuid), password, auth, flow, totalGB, expiryTime, limitIp, limitHwid, tgId (numeric Telegram user ID, 0 = none), comment, enable. Protocol-specific: secret and adTag (mtproto), privateKey, publicKey, preSharedKey, allowedIPs and keepAlive (WireGuard).',
+            desc: 'Client fields: email, subId, id (uuid), flow, totalGB, expiryTime, limitIp, tgId (numeric Telegram user ID, 0 = none), comment, enable.',
           },
           {
             name: 'inboundIds',
@@ -1210,7 +839,7 @@ export const sections: readonly Section[] = [
             desc: 'Inbound IDs to attach the client to. At least one required.',
           },
         ],
-        body: '{\n  "client": {\n    "email": "alice@example.com",\n    "totalGB": 53687091200,\n    "expiryTime": 1735689600000,\n    "tgId": 0,\n    "limitIp": 0,\n    "limitHwid": 0,\n    "enable": true\n  },\n  "inboundIds": [3, 5]\n}',
+        body: '{\n  "client": {\n    "email": "alice@example.com",\n    "totalGB": 53687091200,\n    "expiryTime": 1735689600000,\n    "tgId": 0,\n    "limitIp": 0,\n    "enable": true\n  },\n  "inboundIds": [3, 5]\n}',
         response: '{\n  "success": true,\n  "msg": "Client added"\n}',
       },
       {
@@ -1274,7 +903,7 @@ export const sections: readonly Section[] = [
             desc: 'Current client email (unique identifier).',
           },
         ],
-        body: '{\n  "email": "alice@example.com",\n  "totalGB": 107374182400,\n  "expiryTime": 1767225600000,\n  "limitHwid": 2,\n  "tgId": 123456789,\n  "enable": true\n}',
+        body: '{\n  "email": "alice@example.com",\n  "totalGB": 107374182400,\n  "expiryTime": 1767225600000,\n  "tgId": 123456789,\n  "enable": true\n}',
         response: '{\n  "success": true,\n  "msg": "Client updated"\n}',
       },
       {
@@ -1300,7 +929,7 @@ export const sections: readonly Section[] = [
         path: '/panel/api/clients/:email/attach',
         summary: 'Attach an existing client to one or more additional inbounds. Body is JSON.',
         description:
-          'A WireGuard client brings its stored `allowedIPs` into the new inbound instead of being given a fresh address, so the call fails with `inbound <id>: wireguard: allowedIPs entry <entry> overlaps <address> used by another client` when its range overlaps an address or prefix a different client of the target inbound holds. Free the address on that inbound first — see POST /panel/api/clients/add for the full rule. Inbounds are applied independently, so the remaining ones are still attached and a `success:false` response can be partial.',
+          'Inbounds are applied independently, so the remaining ones are still attached and a `success:false` response can be partial.',
         params: [
           { name: 'email', in: 'path', type: 'string', desc: 'Client email (unique identifier).' },
           {
@@ -1333,23 +962,6 @@ export const sections: readonly Section[] = [
       },
       {
         method: 'POST',
-        path: '/panel/api/clients/:email/externalLinks',
-        summary:
-          "Replace a client's external links and external subscriptions. Sends the full set; the server replaces all rows. Disabled rows stay saved for editing but are not emitted in generated subscriptions. The owning client's disabled or expired state also stops these rows from being emitted on future subscription fetches; credentials already imported by an app remain valid until the external provider revokes them.",
-        params: [
-          { name: 'email', in: 'path', type: 'string', desc: 'Client email (unique identifier).' },
-          {
-            name: 'externalLinks',
-            in: 'body',
-            type: 'object[]',
-            desc: "Full replacement list; the server replaces all rows. Each row supports { kind, value, remark, enable, expiryTime, namePrefix }. kind=link: value must be a supported share link such as vless://, vmess://, trojan://, ss://, hysteria2://, or wireguard://, and remark overrides the exported node name. kind=subscription: value must be an http(s) subscription URL, and namePrefix is prepended to fetched node names. Omit enable to default true; enable=false or an expired expiryTime keeps the row saved but excludes it from generated subscriptions. expiryTime is a unix millisecond timestamp where 0 means no link-specific expiry; the owning client's enabled state and expiry still apply. A negative value is rejected. Rows are matched by kind+value across saves, so id is ignored on write. lastFetchAt and lastFetchError are read-only status fields returned by GET.",
-          },
-        ],
-        body: '{\n  "externalLinks": [\n    { "kind": "link", "value": "vless://uuid@host:443?...#srv", "remark": "DE", "enable": true, "expiryTime": 0 },\n    { "kind": "subscription", "value": "https://provider.example/sub/abc", "remark": "Provider", "enable": false, "expiryTime": 1767225600000, "namePrefix": "[zjh] " }\n  ]\n}',
-        response: '{\n  "success": true\n}',
-      },
-      {
-        method: 'POST',
         path: '/panel/api/clients/resetAllTraffics',
         summary:
           'Reset the up/down counters for every client globally. Quotas and expiry are not affected. Triggers an Xray restart if any counter actually moved.',
@@ -1366,7 +978,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/clients/delOrphans',
         summary:
-          'Delete every client that is not attached to any inbound, along with its traffic record, IP log, HWID devices, and external links. Useful for clearing clients left unattached after their inbounds were removed. Returns the deleted count. Cannot be undone.',
+          'Delete every client that is not attached to any inbound, along with its traffic record, and IP log. Useful for clearing clients left unattached after their inbounds were removed. Returns the deleted count. Cannot be undone.',
         response: '{\n  "success": true,\n  "obj": {\n    "deleted": 0\n  }\n}',
       },
       {
@@ -1375,7 +987,7 @@ export const sections: readonly Section[] = [
         summary:
           'Return every client as a {client, inboundIds, traffic} array — the shape /import accepts — so the payload round-trips straight back through /import. traffic carries the usage counters (up, down, resetCount, lastOnline, lastSubFetch) and is omitted for a client with no traffic row; the quota itself stays in client.totalGB. Clients with no inbound attachment are included with an empty inboundIds list. The UI shows this in a CodeMirror viewer (copy / download); programmatic callers get the array in obj.',
         response:
-          '{\n  "success": true,\n  "obj": [\n    {\n      "client": {\n        "email": "alice@example.com",\n        "id": "...",\n        "totalGB": 53687091200,\n        "expiryTime": 0,\n        "limitHwid": 2,\n        "enable": true,\n        "subId": "..."\n      },\n      "inboundIds": [7, 9],\n      "traffic": {\n        "up": 1048576,\n        "down": 2097152,\n        "resetCount": 0,\n        "lastOnline": 1735680000000\n      }\n    }\n  ]\n}',
+          '{\n  "success": true,\n  "obj": [\n    {\n      "client": {\n        "email": "alice@example.com",\n        "id": "...",\n        "totalGB": 53687091200,\n        "expiryTime": 0,\n        "enable": true,\n      },\n      "inboundIds": [7, 9],\n      "traffic": {\n        "up": 1048576,\n        "down": 2097152,\n        "resetCount": 0,\n        "lastOnline": 1735680000000\n      }\n    }\n  ]\n}',
       },
       {
         method: 'POST',
@@ -1390,8 +1002,8 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/clients/bulkAdjust',
         summary:
-          'Shift expiry and/or traffic quota for many clients in one call. addDays/addBytes may be negative. Clients with unlimited expiry (expiryTime=0) or unlimited traffic (totalGB=0) are skipped for the corresponding field — bulk extend never converts unlimited to limited. A client that was auto-disabled solely because it was depleted (expired or over quota) is automatically re-enabled — locally and on its node — when the adjustment lifts it out of depletion; a manually-disabled or still-depleted client is left disabled. The optional flow directive sets the XTLS flow on every client: "none" clears it, "xtls-rprx-vision"/"xtls-rprx-vision-udp443" set it where the inbound supports it (omit or "" to leave it unchanged). The optional limitHwid sets maximum registered devices (0 = unlimited). The optional adTag sets MTProto Telegram sponsor channel ("none" clears). Returns the adjusted count and per-email skip reasons.',
-        body: '{\n  "emails": ["alice", "bob"],\n  "addDays": 30,\n  "addBytes": 53687091200,\n  "flow": "xtls-rprx-vision",\n  "limitHwid": 2,\n  "adTag": "0123456789abcdef0123456789abcdef"\n}',
+          'Shift expiry and/or traffic quota for many clients in one call. addDays/addBytes may be negative. Clients with unlimited expiry (expiryTime=0) or unlimited traffic (totalGB=0) are skipped for the corresponding field — bulk extend never converts unlimited to limited. A client that was auto-disabled solely because it was depleted (expired or over quota) is automatically re-enabled — locally and on its node — when the adjustment lifts it out of depletion; a manually-disabled or still-depleted client is left disabled. The optional flow directive sets the XTLS flow on every client: "none" clears it, "xtls-rprx-vision"/"xtls-rprx-vision-udp443" set it where the inbound supports it (omit or "" to leave it unchanged). Returns the adjusted count and per-email skip reasons.',
+        body: '{\n  "emails": ["alice", "bob"],\n  "addDays": 30,\n  "addBytes": 53687091200,\n  "flow": "xtls-rprx-vision"\n}',
         response:
           '{\n  "success": true,\n  "obj": {\n    "adjusted": 2,\n    "skipped": [\n      { "email": "carol", "reason": "unlimited expiry" }\n    ]\n  }\n}',
       },
@@ -1399,7 +1011,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/clients/bulkEnable',
         summary:
-          'Enable many clients in one call. Emails are grouped by inbound and applied with a single read-modify-write per inbound; the running Xray (local or remote node) is updated to add each user. Note that enabling a client whose quota is exhausted or whose expiry has passed only flips the flag — the traffic loop will disable it again on the next tick. Returns the changed count and per-email skip reasons.',
+          'Enable many clients in one call. Emails are grouped by inbound and applied with a single read-modify-write per inbound; the running Xray is updated to add each user. Note that enabling a client whose quota is exhausted or whose expiry has passed only flips the flag — the traffic loop will disable it again on the next tick. Returns the changed count and per-email skip reasons.',
         body: '{\n  "emails": ["alice", "bob"]\n}',
         response:
           '{\n  "success": true,\n  "obj": {\n    "changed": 2,\n    "skipped": [\n      { "email": "carol", "reason": "client not found" }\n    ]\n  }\n}',
@@ -1408,7 +1020,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/clients/bulkDisable',
         summary:
-          'Disable many clients in one call. Emails are grouped by inbound and applied with a single read-modify-write per inbound; the running Xray (local or remote node) is updated to remove each user. Returns the changed count and per-email skip reasons.',
+          'Disable many clients in one call. Emails are grouped by inbound and applied with a single read-modify-write per inbound; the running Xray is updated to remove each user. Returns the changed count and per-email skip reasons.',
         body: '{\n  "emails": ["alice", "bob"]\n}',
         response:
           '{\n  "success": true,\n  "obj": {\n    "changed": 2,\n    "skipped": [\n      { "email": "carol", "reason": "client not found" }\n    ]\n  }\n}',
@@ -1427,25 +1039,9 @@ export const sections: readonly Section[] = [
         path: '/panel/api/clients/bulkCreate',
         summary:
           'Create many clients in one call. Body is a JSON array of {client, inboundIds} payloads — the same shape /add accepts. Items are processed sequentially; per-email skip reasons are returned for items that fail (e.g., duplicate email). Triggers a single Xray restart at the end if any inbound was running.',
-        body: '[\n  {\n    "client": {\n      "email": "alice@example.com",\n      "totalGB": 53687091200,\n      "expiryTime": 0,\n      "limitHwid": 2,\n      "enable": true\n    },\n    "inboundIds": [7]\n  },\n  {\n    "client": {\n      "email": "bob@example.com",\n      "totalGB": 53687091200,\n      "expiryTime": 0,\n      "limitHwid": 0,\n      "enable": true\n    },\n    "inboundIds": [7, 9]\n  }\n]',
+        body: '[\n  {\n    "client": {\n      "email": "alice@example.com",\n      "totalGB": 53687091200,\n      "expiryTime": 0,\n      "enable": true\n    },\n    "inboundIds": [7]\n  },\n  {\n    "client": {\n      "email": "bob@example.com",\n      "totalGB": 53687091200,\n      "expiryTime": 0,\n      "enable": true\n    },\n    "inboundIds": [7, 9]\n  }\n]',
         response:
           '{\n  "success": true,\n  "obj": {\n    "created": 2,\n    "skipped": [\n      { "email": "alice@example.com", "reason": "email already in use" }\n    ]\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/groups/bulkAdd',
-        summary:
-          "Add many clients to a group in one call. Updates clients.group_name and patches the matching client entry inside every owning inbound's settings JSON in a single transaction. If the group name does not yet exist (in client_groups or as a derived label), it is auto-created as a persistent group. To clear the group label, use /groups/bulkRemove instead.",
-        body: '{\n  "emails": ["alice", "bob"],\n  "group": "customer-a"\n}',
-        response: '{\n  "success": true,\n  "obj": {\n    "affected": 2\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/groups/bulkRemove',
-        summary:
-          "Clear the group label on many clients in one call. Inverse of /groups/bulkAdd. Clients themselves are kept — only the group label is cleared from clients.group_name and from each owning inbound's settings JSON. Groups become empty if all their members are removed.",
-        body: '{\n  "emails": ["alice", "bob"]\n}',
-        response: '{\n  "success": true,\n  "obj": {\n    "affected": 2\n  }\n}',
       },
       {
         method: 'POST',
@@ -1497,63 +1093,15 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/clients/bulkResetTraffic',
         summary:
-          'Zero up/down counters for many clients in one call. Loops the single-reset path so each client is re-enabled across its attached inbounds and pushed to Xray/remote nodes. Returns the count of successfully reset clients.',
+          'Zero up/down counters for many clients in one call. Loops the single-reset path so each client is re-enabled across its attached inbounds and pushed to Xray. Returns the count of successfully reset clients.',
         body: '{\n  "emails": ["alice", "bob"]\n}',
         response: '{\n  "success": true,\n  "obj": {\n    "affected": 2\n  }\n}',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/clients/groups',
-        summary:
-          'List all client groups with their member counts. Merges persisted groups (rows in client_groups, including empty placeholders) with the distinct group_name values currently set on clients. Sorted alphabetically (case-insensitive).',
-        response:
-          '{\n  "success": true,\n  "obj": [\n    { "name": "customer-a", "clientCount": 5 },\n    { "name": "internal", "clientCount": 0 }\n  ]\n}',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/clients/groups/:name/emails',
-        summary:
-          'Return just the email list of clients that currently belong to the given group. Useful for fanning a single bulk action over an entire group without round-tripping the full client list.',
-        params: [{ name: 'name', in: 'path', type: 'string', desc: 'Group name (URL-encoded).' }],
-        response: '{\n  "success": true,\n  "obj": ["alice", "bob", "carol"]\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/groups/create',
-        summary:
-          'Create a new empty (placeholder) group. The group becomes selectable in client forms and the filter drawer even before any client is added to it. Errors if a group with the same name already exists.',
-        body: '{\n  "name": "customer-a"\n}',
-        response: '{\n  "success": true,\n  "obj": {\n    "name": "customer-a"\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/groups/rename',
-        summary:
-          "Rename a group. The new name is applied to the client_groups row AND propagated to every matching client (both clients.group_name and the client entry inside every owning inbound's settings JSON) in a single transaction. Returns the number of clients whose label was updated.",
-        body: '{\n  "oldName": "customer-a",\n  "newName": "tier-1"\n}',
-        response: '{\n  "success": true,\n  "obj": {\n    "affected": 5\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/groups/delete',
-        summary:
-          'Remove a group. Deletes the client_groups row and clears the group label from every matching client (both clients.group_name and the inbound settings JSON). The clients themselves are NOT deleted — use /bulkDel after filtering by group for that. Returns the count of clients whose label was cleared.',
-        body: '{\n  "name": "customer-a"\n}',
-        response: '{\n  "success": true,\n  "obj": {\n    "affected": 5\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/groups/resetTraffic',
-        summary:
-          "Reset only the group-level traffic counter shown on the groups page. Snapshots the current up/down sum of the group's members as a baseline so the group total reads zero, while leaving each client's own counters (and their quotas) untouched. No Xray restart is triggered. Creates the client_groups row if the group exists only as a derived label.",
-        body: '{\n  "name": "customer-a"\n}',
-        response: '{\n  "success": true,\n  "obj": {\n    "name": "customer-a"\n  }\n}',
       },
       {
         method: 'POST',
         path: '/panel/api/clients/resetTraffic/:email',
         summary:
-          'Zero out a single client’s up/down counters. Re-enables the client across every attached inbound and pushes the change to Xray (or the remote node) so depleted users can connect again immediately.',
+          'Zero out a single client’s up/down counters. Re-enables the client across every attached inbound and pushes the change to Xray so depleted users can connect again immediately.',
         params: [{ name: 'email', in: 'path', type: 'string', desc: 'Client email.' }],
       },
       {
@@ -1568,7 +1116,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/clients/ips/:email',
         summary:
-          'List source IPs that have connected with the given client’s credentials. Returns an array of "ip (timestamp)" strings.',
+          'List source IPs that have connected with the given client’s credentials. Returns an array of { ip, time } objects.',
         params: [{ name: 'email', in: 'path', type: 'string', desc: 'Client email.' }],
       },
       {
@@ -1578,68 +1126,32 @@ export const sections: readonly Section[] = [
         params: [{ name: 'email', in: 'path', type: 'string', desc: 'Client email.' }],
       },
       {
-        method: 'POST',
-        path: '/panel/api/clients/hwids/:email',
+        method: 'GET',
+        path: '/panel/api/clients/connected',
         summary:
-          'List registered HWID devices for a client with a short fingerprint. Full hashes are not exposed.',
-        params: [{ name: 'email', in: 'path', type: 'string', desc: 'Client email.' }],
-        response:
-          '{\n  "success": true,\n  "obj": [\n    {\n      "id": 1,\n      "firstSeen": 1735000000000,\n      "lastSeen": 1735100000000,\n      "userAgent": "Happ/1.0",\n      "deviceOs": "android",\n      "osVersion": "15",\n      "deviceModel": "Pixel 9",\n      "fingerprint": "6ad17c93e821"\n    }\n  ]\n}',
-      },
-      {
-        method: 'DELETE',
-        path: '/panel/api/clients/hwids/:email',
-        summary:
-          'Clear all registered HWID devices for a client so new devices can register again.',
-        params: [{ name: 'email', in: 'path', type: 'string', desc: 'Client email.' }],
-      },
-      {
-        method: 'DELETE',
-        path: '/panel/api/clients/hwids/:email/:id',
-        summary:
-          'Remove a single registered HWID device by its id, freeing one slot under the HWID limit.',
-        params: [
-          { name: 'email', in: 'path', type: 'string', desc: 'Client email.' },
-          { name: 'id', in: 'path', type: 'number', desc: 'Device id, from the list endpoint.' },
-        ],
+          'Devices online now, by owner then device name: the same set as onlines, limited to stored clients. connectedSince (ms) is first seen by this panel and resets on a panel restart or a gap of 20 seconds. ips is what Xray reports, which may be a proxy address, and is empty on a core without the online-stats API. up and down are the client traffic counters.',
+        responseSchema: 'ConnectedDevice',
+        responseSchemaArray: true,
       },
       {
         method: 'POST',
         path: '/panel/api/clients/onlines',
-        summary:
-          'List the emails of currently connected clients (last seen within the heartbeat window), deduped across every node.',
+        summary: 'List the emails of currently connected clients.',
         response: '{\n  "success": true,\n  "obj": ["user1", "user2"]\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/onlinesByGuid',
-        summary:
-          'Online client emails grouped by the panelGuid of the node that physically hosts each client. The local panel uses its own GUID; each node (at any depth in a chain) uses its GUID. Lets the inbounds page attribute online status to the real node instead of the intermediate one it syncs through.',
-        response:
-          '{\n  "success": true,\n  "obj": {\n    "a1b2-...": ["user1"],\n    "c3d4-...": ["user1", "user2"]\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/clientIpsByGuid',
-        summary:
-          'Per-client source IPs grouped by the panelGuid of the node that observed them. Lets the central panel attribute and enforce per-client IP limits using the real visitor IPs each node sees, instead of the address of the intermediate panel it syncs through.',
-        response:
-          '{\n  "success": true,\n  "obj": {\n    "a1b2-...": {\n      "user1": [\n        { "ip": "1.2.3.4", "timestamp": 1700000000 }\n      ]\n    }\n  }\n}',
       },
       {
         method: 'POST',
         path: '/panel/api/clients/activeInbounds',
         summary:
-          "Inbound tags that carried traffic within the heartbeat window, grouped by the hosting node's panelGuid. Pairs with onlinesByGuid so the inbounds page only marks a multi-inbound client online on the inbounds it actually used. Nodes that do not report per-inbound activity are absent.",
-        response:
-          '{\n  "success": true,\n  "obj": {\n    "a1b2-...": ["in-443-tcp", "in-8443-tcp"]\n  }\n}',
+          'Inbound tags that carried traffic recently. Pairs with onlines so the inbounds page only marks a multi-inbound client online on the inbounds it actually used.',
+        response: '{\n  "success": true,\n  "obj": ["in-443-tcp", "in-8443-tcp"]\n}',
       },
       {
         method: 'POST',
         path: '/panel/api/clients/lastOnline',
-        summary: 'Map of client email → last-seen unix timestamp.',
+        summary: 'Map of client email → last-seen unix timestamp in milliseconds.',
         response:
-          '{\n  "success": true,\n  "obj": {\n    "user1": 1700000000,\n    "user2": 1699999000\n  }\n}',
+          '{\n  "success": true,\n  "obj": {\n    "user1": 1700000000000,\n    "user2": 1699999000000\n  }\n}',
       },
       {
         method: 'GET',
@@ -1659,7 +1171,7 @@ export const sections: readonly Section[] = [
         method: 'GET',
         path: '/panel/api/clients/subLinks/:subId',
         summary:
-          'Return every protocol URL (vless://, vmess://, trojan://, ss://, hysteria://, hy2://) for clients matching the subscription ID. Same result set as the configured subPath endpoint, but as a JSON array — no base64. When an inbound has streamSettings.externalProxy set, one URL is emitted per external proxy. Empty array when the subId has no enabled clients.',
+          'Return every vless:// URL for clients matching the subscription ID. Returned as a JSON array. When an inbound has streamSettings.externalProxy set, one URL is emitted per external proxy. Empty array when the subId has no enabled clients.',
         params: [
           {
             name: 'subId',
@@ -1669,21 +1181,13 @@ export const sections: readonly Section[] = [
           },
         ],
         response:
-          '{\n  "success": true,\n  "obj": [\n    "vless://uuid@host:443?security=reality&...#user1",\n    "vmess://eyJ2IjoyLC..."\n  ]\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/clients/happLink/:id',
-        summary:
-          'Generate a fresh Happ crypt5 link locally from the current client subscription URL when Happ link generation is enabled. The panel applies a resource limit of 8192 UTF-8 bytes to the source URL; this is not a Happ client maximum. Longer sources return success: false with msg: happ_source_too_long and obj: null. The source URL is not sent to a generation provider, and the result is not stored or reused.',
-        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Stable client record ID.' }],
-        responseSchema: 'HappLinkResult',
+          '{\n  "success": true,\n  "obj": [\n    "vless://uuid@host:443?security=reality&...#user1"\n  ]\n}',
       },
       {
         method: 'GET',
         path: '/panel/api/clients/links/:email',
         summary:
-          'Return every URL for one client across all attached inbounds, one per advertised endpoint: the managed hosts of the inbound, else its streamSettings.externalProxy entries, else its own address. Supported protocols: vmess, vless, trojan, shadowsocks, hysteria, mtproto. Protocols without a URL form (socks, http, mixed, wireguard, dokodemo, tunnel) contribute nothing.',
+          'Return every URL for one client across all attached inbounds, one per advertised endpoint: its streamSettings.externalProxy entries, else its own address.',
         params: [
           { name: 'email', in: 'path', type: 'string', desc: 'Client email (unique identifier).' },
         ],
@@ -1694,257 +1198,66 @@ export const sections: readonly Section[] = [
   },
 
   {
-    id: 'nodes',
-    title: 'Nodes',
+    id: 'connections',
+    title: 'Connections',
     description:
-      'Manage remote 3x-ui panels acting as nodes for a central panel. All endpoints under /panel/api/nodes.',
+      'Public endpoints devices connect through. A ws-cdn or ws-direct connection points at an existing VLESS WebSocket inbound; a hysteria2 connection owns its own inbound. All endpoints live under /panel/api/connections and never return a private key.',
     endpoints: [
       {
         method: 'GET',
-        path: '/panel/api/nodes/list',
+        path: '/panel/api/clients/profiles/:email',
         summary:
-          'List every configured node with its connection details, health, and last heartbeat patch.',
-        responseSchema: 'NodeView',
-        responseSchemaArray: true,
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/mtls/ca',
-        summary:
-          "This panel's node-auth CA certificate (public, PEM) to paste into a node's mTLS trust setting. Lazily mints the CA and the master client cert on first call. Pair with setting tlsVerifyMode=mtls on the node.",
-        response:
-          '{\n  "success": true,\n  "obj": {\n    "caCert": "-----BEGIN CERTIFICATE-----\\n...\\n-----END CERTIFICATE-----\\n"\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/mtls/trustCA',
-        summary:
-          "Set the CA certificate this panel trusts for incoming node-API client certificates (this panel acting as a node). Paste the managing panel's CA (from nodes/mtls/ca). An empty caCert disables it. A non-empty value must be a PEM certificate. Applied on the next panel restart.",
-        body: '{\n  "caCert": "-----BEGIN CERTIFICATE-----\\n...\\n-----END CERTIFICATE-----\\n"\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/mtls/reloadClient',
-        summary:
-          'Validate the stored master mTLS client credential and invalidate cached transports. Each transport closes its old idle pool and rebuilds with the rotated certificate before its next request.',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/nodes/get/:id',
-        summary: 'Fetch a single node by ID.',
-        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Node ID.' }],
-        responseSchema: 'NodeView',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/nodes/webCert/:id',
-        summary:
-          'Fetch a node\'s own web TLS certificate/key file paths (proxied to the node). Used by the inbound form\'s "Set Cert from Panel" so a node-assigned inbound gets paths that exist on the node, not the central panel.',
-        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Node ID.' }],
-        response:
-          '{\n  "success": true,\n  "obj": {\n    "webCertFile": "/root/cert/example.com/fullchain.pem",\n    "webKeyFile": "/root/cert/example.com/privkey.pem"\n  }\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/add',
-        summary:
-          'Register a new remote node. Provide its URL, write-only apiToken, and optional remark / allowPrivateAddress flag. Responses expose hasApiToken only.',
-        body: '{\n  "name": "de-fra-1",\n  "remark": "",\n  "scheme": "https",\n  "address": "node1.example.com",\n  "port": 2053,\n  "basePath": "/",\n  "apiToken": "abcdef...",\n  "clearApiToken": false,\n  "enable": true,\n  "allowPrivateAddress": false\n}',
-        responseSchema: 'NodeView',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/update/:id',
-        summary:
-          'Replace a node\u2019s connection details. apiToken is write-only: omit it or send an empty string to keep the stored token; set clearApiToken=true to clear it.',
-        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Node ID.' }],
-        body: '{\n  "name": "de-fra-1",\n  "remark": "",\n  "scheme": "https",\n  "address": "node1.example.com",\n  "port": 2053,\n  "basePath": "/",\n  "apiToken": "",\n  "clearApiToken": false,\n  "enable": true,\n  "allowPrivateAddress": false\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/del/:id',
-        summary: 'Delete a node. Inbounds bound to it are not auto-migrated.',
-        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Node ID.' }],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/setEnable/:id',
-        summary: 'Pause or resume traffic sync with this node.',
-        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Node ID.' }],
-        body: '{\n  "enable": true\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/test',
-        summary:
-          'Probe a node without saving it. Uses the body as connection details and returns the same heartbeat snapshot a registered node would have.',
-        body: '{\n  "scheme": "https",\n  "address": "node1.example.com",\n  "port": 2053,\n  "basePath": "/",\n  "apiToken": "abcdef..."\n}',
-        responseSchema: 'ProbeResultUI',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/certFingerprint',
-        summary:
-          "Connect to the node over HTTPS without verifying its certificate and return the leaf certificate's SHA-256 (base64). Used by the Add/Edit Node dialog to fetch and pin a self-signed certificate. Uses the same body as /test.",
-        body: '{\n  "scheme": "https",\n  "address": "node1.example.com",\n  "port": 2053,\n  "basePath": "/"\n}',
-        response: '{\n  "success": true,\n  "obj": "k3b1...base64-sha256...="\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/inbounds',
-        summary:
-          'Use unsaved node connection details to list the remote inbounds available for selective import.',
-        body: '{\n  "name": "de-fra-1",\n  "scheme": "https",\n  "address": "node1.example.com",\n  "port": 2053,\n  "basePath": "/",\n  "apiToken": "abcdef..."\n}',
-        response:
-          '{\n  "success": true,\n  "obj": [\n    { "tag": "inbound-443", "remark": "VLESS", "protocol": "vless", "port": 443 }\n  ]\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/probe/:id',
-        summary: 'Probe an existing node, updating its cached health state.',
-        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Node ID.' }],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/nodes/updatePanel',
-        summary:
-          'Trigger the official panel self-updater on each given node (downloads the latest release and restarts). Only enabled, online nodes are updated; offline/disabled ones are reported as skipped. Set "dev": true to move the nodes to the rolling per-commit dev channel instead of the latest stable release. Returns a per-node result list.',
-        body: '{\n  "ids": [1, 2, 3],\n  "dev": false\n}',
-        response:
-          '{\n  "success": true,\n  "obj": [\n    { "id": 1, "name": "de-1", "ok": true },\n    { "id": 2, "name": "fr-1", "ok": false, "error": "node is offline" }\n  ]\n}',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/nodes/history/:id/:metric/:bucket',
-        summary:
-          'Aggregated metric history for a node — same shape as /server/history, scoped to one node.',
+          'Return the sing-box profile URLs of one client, per enabled connection it can use. split sends only the private ranges through the VPN, full sends everything. Empty array when the client is disabled, expired, over its quota, or its subId is shorter than 16 characters. The URLs are secrets.',
         params: [
-          { name: 'id', in: 'path', type: 'number', desc: 'Node ID.' },
-          { name: 'metric', in: 'path', type: 'string', desc: 'cpu | mem.' },
-          {
-            name: 'bucket',
-            in: 'path',
-            type: 'number',
-            desc: 'Bucket size in seconds. Allowed: 2, 30, 60, 120, 180, 300.',
-          },
+          { name: 'email', in: 'path', type: 'string', desc: 'Client email (unique identifier).' },
         ],
+        responseSchema: 'ClientProfile',
+        responseSchemaArray: true,
       },
-    ],
-  },
-
-  {
-    id: 'hosts',
-    title: 'Hosts',
-    description:
-      'Per-inbound override endpoints. Each enabled host renders one extra subscription link/proxy with its own address/port/TLS, superseding the legacy externalProxy array. All endpoints under /panel/api/hosts.',
-    endpoints: [
       {
         method: 'GET',
-        path: '/panel/api/hosts/list',
+        path: '/panel/api/connections/list',
+        summary: 'Every connection in display order, with the listen port of its inbound.',
+        responseSchema: 'ConnectionView',
+        responseSchemaArray: true,
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/connections/add',
         summary:
-          'List every host across all inbounds, grouped by inbound then ordered by sort order.',
-        responseSchema: 'HostGroup',
-        responseSchemaArray: true,
+          'Add a connection, last in order. hysteria2 creates its UDP inbound and attaches every device; listenPort 0 uses port. certMode is self-signed (panel-made, pinned) or files (certFile and keyFile, not pinned).',
+        body: '{\n  "name": "Direct UDP",\n  "enabled": true,\n  "slug": "udp",\n  "type": "hysteria2",\n  "address": "udp.example.com",\n  "port": 8443,\n  "listenPort": 0,\n  "certMode": "self-signed"\n}',
+        responseSchema: 'ConnectionView',
       },
       {
-        method: 'GET',
-        path: '/panel/api/hosts/raw',
+        method: 'POST',
+        path: '/panel/api/connections/update/:id',
         summary:
-          'List every host row with its numeric id, for id-based pickers such as the per-client host rule override.',
-        responseSchema: 'Host',
-        responseSchemaArray: true,
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/hosts/get/:groupId',
-        summary: 'Fetch a single host group by Group ID.',
-        params: [{ name: 'groupId', in: 'path', type: 'string', desc: 'Host Group ID.' }],
-        responseSchema: 'HostGroup',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/hosts/byInbound/:inboundId',
-        summary: "Fetch one inbound's hosts, grouped by host group.",
-        params: [{ name: 'inboundId', in: 'path', type: 'number', desc: 'Inbound ID.' }],
-        responseSchema: 'HostGroup',
-        responseSchemaArray: true,
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/hosts/tags',
-        summary: 'Distinct, sorted set of tags used across all hosts.',
-        response: '{\n  "success": true,\n  "obj": ["CDN", "EU", "FAST"]\n}',
+          'Replace a connection. The type cannot change, inboundId applies to WebSocket types only, listenPort 0 keeps the current one, and the certificate is replaced only when certMode or a file path changes.',
+        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Connection ID.' }],
+        body: '{\n  "name": "Cloudflare",\n  "enabled": true,\n  "slug": "cloudflare",\n  "type": "ws-cdn",\n  "inboundId": 1,\n  "address": "vpn.example.com",\n  "port": 443\n}',
+        responseSchema: 'ConnectionView',
       },
       {
         method: 'POST',
-        path: '/panel/api/hosts/add',
-        summary: 'Create a host group on inbounds.',
-        body: '{\n  "inboundIds": [1],\n  "remark": "cdn-front",\n  "hosts": ["cdn.example.com"],\n  "port": 8443,\n  "security": "same",\n  "tags": ["CDN"]\n}',
-        responseSchema: 'Host',
-        responseSchemaArray: true,
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/hosts/update/:groupId',
-        summary: 'Replace a host group’s content.',
-        params: [{ name: 'groupId', in: 'path', type: 'string', desc: 'Host Group ID.' }],
-        body: '{\n  "inboundIds": [1],\n  "remark": "cdn-front",\n  "hosts": ["cdn.example.com"],\n  "port": 8443,\n  "security": "same",\n  "tags": ["CDN"]\n}',
-        responseSchema: 'Host',
-        responseSchemaArray: true,
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/hosts/del/:groupId',
-        summary: 'Delete a host group.',
-        params: [{ name: 'groupId', in: 'path', type: 'string', desc: 'Host Group ID.' }],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/hosts/setEnable/:groupId',
-        summary: 'Enable or disable a host group.',
-        params: [{ name: 'groupId', in: 'path', type: 'string', desc: 'Host Group ID.' }],
-        body: '{\n  "enable": true\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/hosts/reorder',
+        path: '/panel/api/connections/del/:id',
         summary:
-          'Set host group sort order by the position of each groupId in the array. IDs must be unique and refer to existing groups; omitted groups follow in their previous order.',
-        body: '{\n  "ids": ["abc-123", "def-456"]\n}',
+          'Delete a connection. A hysteria2 connection takes its inbound with it; clients and a shared inbound stay.',
+        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Connection ID.' }],
       },
       {
         method: 'POST',
-        path: '/panel/api/hosts/bulk/add',
-        summary: 'Add a host group to inbounds (same as /add).',
-        body: '{\n  "inboundIds": [1, 2],\n  "hosts": ["cdn.example.com", "cdn2.example.com:443"],\n  "remark": "Cloudflare CDN",\n  "port": 0,\n  "security": "same",\n  "isDisabled": false\n}',
-        responseSchema: 'Host',
-        responseSchemaArray: true,
+        path: '/panel/api/connections/reorder',
+        summary: 'Set the display order. ids must list every connection exactly once.',
+        body: '{\n  "ids": [2, 1, 3]\n}',
       },
       {
         method: 'POST',
-        path: '/panel/api/hosts/bulk/setEnable',
-        summary: 'Enable or disable many host groups in one call.',
-        body: '{\n  "ids": ["abc-123", "def-456"],\n  "enable": false\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/hosts/bulk/del',
-        summary: 'Delete many host groups in one call.',
-        body: '{\n  "ids": ["abc-123", "def-456"]\n}',
-      },
-    ],
-  },
-
-  {
-    id: 'backup',
-    title: 'Backup',
-    description: 'Operations that interact with the configured Telegram bot.',
-    endpoints: [
-      {
-        method: 'POST',
-        path: '/panel/api/backuptotgbot',
+        path: '/panel/api/connections/test/:id',
         summary:
-          'Send a fresh DB backup to every Telegram chat configured as an admin recipient. No body, no params.',
+          'WebSocket types: a TLS and WebSocket upgrade from the server to the public address. hysteria2: the inbound is enabled, the core has its UDP port open and the certificate is valid; reachability from outside is not tested.',
+        params: [{ name: 'id', in: 'path', type: 'number', desc: 'Connection ID.' }],
+        responseSchema: 'ConnectionTestResult',
       },
     ],
   },
@@ -1953,15 +1266,15 @@ export const sections: readonly Section[] = [
     id: 'settings',
     title: 'Settings',
     description:
-      'Panel configuration and user credentials. All endpoints live under /panel/api/setting and require a logged-in session or Bearer token.',
+      'Panel configuration and user credentials. All endpoints live under /panel/api/setting and require a logged-in session.',
     endpoints: [
       {
         method: 'POST',
         path: '/panel/api/setting/all',
         summary:
-          'Return every panel setting: web server, Telegram bot, subscription, security, LDAP. The full JSON blob that the Settings page edits.',
+          'Return every panel setting: web server, security. The full JSON blob that the Settings page edits.',
         response:
-          '{\n  "success": true,\n  "obj": {\n    "webPort": 2053,\n    "webCertFile": "",\n    "webKeyFile": "",\n    "webBasePath": "/",\n    "subPort": 10882,\n    "subPath": "/sub/",\n    "subClashAutoDetect": false,\n    "subClashUserAgentRegex": "",\n    "subJsonEnable": false,\n    "subJsonAutoDetect": false,\n    "subJsonAlwaysArray": false,\n    "subJsonUserAgentRegex": "",\n    "subJsonPath": "/json/",\n    "subJsonURI": "https://sub.example.com/json/",\n    "subClashEnable": true,\n    "subClashPath": "/clash/",\n    "subClashURI": "https://sub.example.com/clash/",\n    "tgBotEnable": false,\n    "tgBotToken": "",\n    ...\n  }\n}',
+          '{\n  "success": true,\n  "obj": {\n    "webPort": 2053,\n    "webBasePath": "/",\n    ...\n  }\n}',
       },
       {
         method: 'POST',
@@ -1973,14 +1286,24 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/setting/factoryDefaults',
         summary:
-          'Return the shipped (factory) default value per browser-safe setting key, so clients can tell a stored value apart from the default it would fall back to. Per-install material (secret, panelGuid, mTLS keys) and credential fields are never included.',
+          'Return the shipped (factory) default value per browser-safe setting key, so clients can tell a stored value apart from the default it would fall back to. Per-install material (secret, panelGuid) and credential fields are never included.',
       },
       {
         method: 'POST',
         path: '/panel/api/setting/update',
         summary:
           'Persist every setting at once. The body mirrors the shape returned by /all. Invalid values (bad ports, missing cert pairs, etc.) are rejected before write.',
-        body: '{\n  "webPort": 2053,\n  "webBasePath": "/",\n  "subPort": 10882,\n  "subPath": "/sub/",\n  "subClashAutoDetect": false,\n  "subClashUserAgentRegex": "",\n  "subJsonEnable": false,\n  "subJsonAutoDetect": false,\n  "subJsonAlwaysArray": false,\n  "subJsonUserAgentRegex": "",\n  "subJsonPath": "/json/",\n  "subJsonURI": "https://sub.example.com/json/",\n  "subClashEnable": true,\n  "subClashPath": "/clash/",\n  "subClashURI": "https://sub.example.com/clash/",\n  "tgBotEnable": false,\n  ...\n}',
+        requestSchema: {
+          type: 'object',
+          properties: {
+            twoFactorCode: {
+              type: 'string',
+              description:
+                'Current 2FA code. Required while 2FA is enabled if the request turns it off or changes its secret.',
+            },
+          },
+        },
+        body: '{\n  "webPort": 2053,\n  "webBasePath": "/",\n  ...\n}',
       },
       {
         method: 'POST',
@@ -2000,6 +1323,13 @@ export const sections: readonly Section[] = [
           { name: 'oldPassword', in: 'body', type: 'string', desc: 'Current admin password.' },
           { name: 'newUsername', in: 'body', type: 'string', desc: 'Desired new username.' },
           { name: 'newPassword', in: 'body', type: 'string', desc: 'Desired new password.' },
+          {
+            name: 'twoFactorCode',
+            in: 'body',
+            type: 'string',
+            desc: 'Current 2FA code. Required while 2FA is enabled.',
+            optional: true,
+          },
         ],
         body: '{\n  "oldUsername": "admin",\n  "oldPassword": "admin",\n  "newUsername": "newadmin",\n  "newPassword": "newpass"\n}',
       },
@@ -2007,34 +1337,7 @@ export const sections: readonly Section[] = [
         method: 'POST',
         path: '/panel/api/setting/restartPanel',
         summary:
-          'Restart the entire 3x-ui process after a 3-second grace period. The connection drops immediately; the panel comes back online ~5-10 seconds later.',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/setting/testSmtp',
-        summary:
-          'Test SMTP connection with stage-by-stage reporting (connect, auth, send). Returns structured result with stage and message.',
-        response:
-          '{\n  "success": true,\n  "stage": "send",\n  "msg": "Test email sent successfully"\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/setting/testTgBot',
-        summary: 'Test Telegram bot connection by sending a test message to the configured chat.',
-        response: '{\n  "success": true,\n  "msg": "Test message sent to Telegram"\n}',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/setting/tgBotCapabilities',
-        summary:
-          'Report what the configured bot can do. Inline mode is a BotFather switch, so the panel warns when it is off.',
-        responseSchema: 'TgBotCapabilities',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/setting/testDiscord',
-        summary: 'Test Discord bot connection by sending a test embed to the configured channel.',
-        response: '{\n  "success": true,\n  "msg": "Test notification sent successfully"\n}',
+          'Restart the entire panel process after a 3-second grace period. The connection drops immediately; the panel comes back online ~5-10 seconds later.',
       },
       {
         method: 'GET',
@@ -2042,90 +1345,62 @@ export const sections: readonly Section[] = [
         summary:
           'Return the built-in default Xray JSON config template that ships with this panel version.',
       },
-    ],
-  },
-
-  {
-    id: 'api-tokens',
-    title: 'API Tokens',
-    description:
-      'Manage scoped Bearer tokens for programmatic auth. admin grants the full panel API; monitor is read-only for status and metrics; node-sync manages node configuration without panel updates; node-admin adds panel self-update to node-sync. Tokens may expire and are stored as SHA-256 hashes. The plaintext is returned only once at creation.',
-    endpoints: [
       {
         method: 'GET',
-        path: '/panel/api/setting/apiTokens',
-        summary:
-          'List every API token, enabled or not. The token value is never returned — only metadata.',
-        response:
-          '{\n  "success": true,\n  "obj": [\n    {\n      "id": 1,\n      "name": "central-panel-a",\n      "enabled": true,\n      "createdAt": 1736000000,\n      "scope": "node-admin",\n      "expiresAt": 0\n    }\n  ]\n}',
+        path: '/panel/api/setting/oidcConfig',
+        summary: 'Return the OIDC login configuration with the client secret redacted.',
       },
       {
         method: 'POST',
-        path: '/panel/api/setting/apiTokens/create',
+        path: '/panel/api/setting/oidcConfig',
+        summary: 'Save the OIDC login configuration and return the stored (redacted) value.',
+      },
+      {
+        method: 'GET',
+        path: '/panel/api/setting/oidcUsers',
         summary:
-          'Mint a scoped API token. The server-generated plaintext is returned only once and stored as a hash.',
+          'List the known OIDC users and their admin flag. This is not an access list: who may sign in is set by the allow lists in oidcConfig.',
+      },
+      {
+        method: 'POST',
+        path: '/panel/api/setting/oidcUsers/add',
+        summary:
+          'Pre-create an OIDC user, for example to grant admin before the first sign-in. It does not grant access; see oidcConfig.',
         params: [
+          { name: 'email', in: 'body', type: 'string', desc: 'Email address of the user.' },
           {
-            name: 'name',
+            name: 'displayName',
             in: 'body',
             type: 'string',
-            desc: 'Human-readable label, e.g. "central-panel-a".',
-          },
-          {
-            name: 'scope',
-            in: 'body',
-            type: 'string',
-            desc: 'admin (default), monitor, node-sync, or node-admin. node-admin inherits node-sync and may also start a panel update.',
-            enum: ['admin', 'monitor', 'node-sync', 'node-admin'],
+            desc: 'Label shown in the user list.',
             optional: true,
           },
           {
-            name: 'expiresAt',
+            name: 'isAdmin',
             in: 'body',
-            type: 'number',
-            desc: 'Future Unix milliseconds, or 0 for no expiry.',
+            type: 'boolean',
+            desc: 'Grant panel admin access.',
             optional: true,
           },
         ],
-        body: '{\n  "name": "central-panel-a",\n  "scope": "node-admin",\n  "expiresAt": 1798761600000\n}',
-        responseSchema: 'ApiTokenView',
-        errorResponse:
-          '{\n  "success": false,\n  "msg": "a token with that name already exists"\n}',
+        body: '{\n  "email": "user@example.com",\n  "displayName": "User",\n  "isAdmin": false\n}',
       },
       {
         method: 'POST',
-        path: '/panel/api/setting/apiTokens/delete/:id',
-        summary:
-          'Permanently delete a token. Any caller using it stops authenticating immediately.',
+        path: '/panel/api/setting/oidcUsers/setAdmin/:id',
+        summary: 'Grant or revoke panel admin access for an OIDC user.',
         params: [
-          { name: 'id', in: 'path', type: 'number', desc: 'Token row ID.' },
-          {
-            name: 'expectedScope',
-            in: 'body',
-            type: 'string',
-            desc: 'Stored scope expected by the operator.',
-          },
+          { name: 'id', in: 'path', type: 'number', desc: 'OIDC user row ID.' },
+          { name: 'isAdmin', in: 'body', type: 'boolean', desc: 'New admin state.' },
         ],
-        body: '{\n  "expectedScope": "node-sync"\n}',
-        response: '{\n  "success": true\n}',
+        body: '{\n  "isAdmin": true\n}',
       },
       {
         method: 'POST',
-        path: '/panel/api/setting/apiTokens/setEnabled/:id',
+        path: '/panel/api/setting/oidcUsers/delete/:id',
         summary:
-          'Toggle a token enabled/disabled without deleting it. Disabled tokens are rejected by checkAPIAuth on the next request.',
-        params: [
-          { name: 'id', in: 'path', type: 'number', desc: 'Token row ID.' },
-          { name: 'enabled', in: 'body', type: 'boolean', desc: 'New enabled state.' },
-          {
-            name: 'expectedScope',
-            in: 'body',
-            type: 'string',
-            desc: 'Stored scope expected by the operator.',
-          },
-        ],
-        body: '{\n  "enabled": false,\n  "expectedScope": "node-sync"\n}',
-        response: '{\n  "success": true\n}',
+          'Forget an OIDC user and its admin flag. It does not revoke access; change the allow lists in oidcConfig for that. Refused for a configured admin email.',
+        params: [{ name: 'id', in: 'path', type: 'number', desc: 'OIDC user row ID.' }],
       },
     ],
   },
@@ -2134,27 +1409,21 @@ export const sections: readonly Section[] = [
     id: 'xray-settings',
     title: 'Xray Settings',
     description:
-      'Xray configuration template, outbound management, Warp/Nord/PIA integration, and config testing. All endpoints under /panel/api/xray.',
+      'Xray configuration template, geodata browsing, and route testing. All endpoints under /panel/api/xray.',
     endpoints: [
       {
         method: 'POST',
         path: '/panel/api/xray/',
         summary:
-          'Return the Xray config template (JSON string), available inbound tags, client reverse tags, and the configured outbound test URL in one response.',
+          'Return the Xray config template (JSON string), available inbound tags and client reverse tags in one response.',
         response:
-          '{\n  "success": true,\n  "obj": {\n    "xraySetting": "{...raw xray config...}",\n    "inboundTags": "[\\"in-443-tcp\\"]",\n    "clientReverseTags": "[]",\n    "outboundTestUrl": "https://www.google.com/generate_204"\n  }\n}',
+          '{\n  "success": true,\n  "obj": {\n    "xraySetting": "{...raw xray config...}",\n    "inboundTags": "[\\"in-443-tcp\\"]",\n    "clientReverseTags": "[]"\n  }\n}',
       },
       {
         method: 'GET',
         path: '/panel/api/xray/getDefaultJsonConfig',
         summary:
           'Return the built-in default Xray config shipped with the panel (identical to /panel/api/setting/getDefaultJsonConfig).',
-      },
-      {
-        method: 'GET',
-        path: '/panel/api/xray/getOutboundsTraffic',
-        summary:
-          'Return traffic statistics for every outbound. Each outbound shows up/down/total counters.',
       },
       {
         method: 'GET',
@@ -2165,8 +1434,7 @@ export const sections: readonly Section[] = [
       {
         method: 'POST',
         path: '/panel/api/xray/update',
-        summary:
-          'Save the Xray JSON config template and optionally the outbound test URL. Both are sent as form fields.',
+        summary: 'Save the Xray JSON config template. Sent as a form field.',
         params: [
           {
             name: 'xraySetting',
@@ -2174,234 +1442,7 @@ export const sections: readonly Section[] = [
             type: 'string',
             desc: 'Full Xray JSON config template.',
           },
-          {
-            name: 'outboundTestUrl',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'URL used for outbound reachability tests. Defaults to https://www.google.com/generate_204.',
-            optional: true,
-          },
         ],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/warp/:action',
-        summary: 'Manage Cloudflare Warp integration. The action parameter selects the operation.',
-        params: [
-          {
-            name: 'action',
-            in: 'path',
-            type: 'string',
-            desc: 'data — return Warp stats. del — delete Warp data. config — return current config. reg — register (sends keys). regMasque — register a separate device enrolled for MASQUE and return its warp key pair, addresses and endpoint. changeIp — rotate the endpoint. license — set a Warp+ key. interval — set automatic rotation in hours.',
-          },
-          {
-            name: 'privateKey',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=reg.',
-            optional: true,
-          },
-          {
-            name: 'publicKey',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=reg.',
-            optional: true,
-          },
-          {
-            name: 'license',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=license.',
-            optional: true,
-          },
-          {
-            name: 'interval',
-            in: 'body (form)',
-            type: 'integer',
-            desc: 'Non-negative hours between automatic rotations. Required when action=interval; 0 disables rotation.',
-            optional: true,
-          },
-        ],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/nord/:action',
-        summary: 'Manage NordVPN integration. The action parameter selects the operation.',
-        params: [
-          {
-            name: 'action',
-            in: 'path',
-            type: 'string',
-            desc: 'countries — list available countries. servers — list servers in a country (sends countryId). reg — get NordVPN credentials (sends token). setKey — store NordVPN API key (sends key). data — return current NordVPN connection data. del — delete NordVPN data.',
-          },
-          {
-            name: 'countryId',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=servers.',
-            optional: true,
-          },
-          {
-            name: 'token',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=reg.',
-            optional: true,
-          },
-          {
-            name: 'key',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=setKey.',
-            optional: true,
-          },
-        ],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/pia/:action',
-        summary: 'Manage PIA WireGuard integration. The action parameter selects the operation.',
-        params: [
-          {
-            name: 'action',
-            in: 'path',
-            type: 'string',
-            desc: 'countries — list available countries from the signed PIA server list. servers — list regions and WireGuard servers in a country (sends countryCode). reg — sign in with a PIA username and password (sends username, password). data — return the signed-in account hint. del — delete stored PIA credentials. addKey — register a WireGuard key with the selected server (sends hostname) and return fields to build the outbound.',
-          },
-          {
-            name: 'username',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=reg.',
-            optional: true,
-          },
-          {
-            name: 'password',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=reg.',
-            optional: true,
-          },
-          {
-            name: 'countryCode',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=servers.',
-            optional: true,
-          },
-          {
-            name: 'hostname',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Required when action=addKey.',
-            optional: true,
-          },
-        ],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/resetOutboundsTraffic',
-        summary: 'Reset traffic counters for a specific outbound by tag.',
-        params: [
-          {
-            name: 'tag',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Outbound tag to reset (e.g. "proxy", "direct").',
-          },
-        ],
-        body: 'tag=proxy',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/testOutbound',
-        summary:
-          'Test an outbound configuration. Sends the outbound JSON (required), optionally all outbounds (to resolve sockopt.dialerProxy dependencies), and a mode flag.',
-        params: [
-          {
-            name: 'outbound',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'JSON-encoded single outbound to test (required).',
-          },
-          {
-            name: 'allOutbounds',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'JSON array of all outbounds — used to resolve dialerProxy chains.',
-            optional: true,
-          },
-          {
-            name: 'mode',
-            in: 'body (form)',
-            type: 'string',
-            desc: '"tcp" for a fast dial-only probe (parallel-safe), "real" for a real-delay probe whose delay is the full request time including tunnel establishment. Default/empty uses a full HTTP probe reporting the warm per-request round-trip. Both HTTP variants run through a temp xray instance.',
-            optional: true,
-          },
-        ],
-        body: 'outbound={"protocol":"freedom","settings":{}}&mode=tcp',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/testOutbounds',
-        summary:
-          'Test a batch of outbounds (max 50) through one shared temp xray instance. Returns an array of results in input order, each with the outbound tag, delay, HTTP status and a connect/TLS/TTFB timing breakdown.',
-        params: [
-          {
-            name: 'outbounds',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'JSON array of outbound configs to test (required).',
-          },
-          {
-            name: 'allOutbounds',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'JSON array of all outbounds — used to resolve dialerProxy chains.',
-            optional: true,
-          },
-          {
-            name: 'mode',
-            in: 'body (form)',
-            type: 'string',
-            desc: '"tcp" for fast dial-only probes (UDP-transport outbounds are still probed over HTTP), "real" for real-delay probes whose delay is the full request time including tunnel establishment. Default/empty routes an HTTP request through each outbound and reports the warm per-request round-trip.',
-            optional: true,
-          },
-        ],
-        body: 'outbounds=[{"tag":"direct","protocol":"freedom","settings":{}}]&mode=http',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/balancerStatus',
-        summary:
-          'Live state of routing balancers in the running core (RoutingService.GetBalancerInfo): current override and the targets the strategy prefers. Returns a map keyed by balancer tag.',
-        params: [
-          {
-            name: 'tags',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Comma-separated balancer tags to query (e.g. "b1,b2").',
-          },
-        ],
-        body: 'tags=b1,b2',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/balancerOverride',
-        summary:
-          'Force a balancer in the running core to always pick one outbound (RoutingService.OverrideBalancerTarget). Applied live without a restart and kept across config saves; cleared when Xray restarts or the target outbound is removed.',
-        params: [
-          { name: 'tag', in: 'body (form)', type: 'string', desc: 'Balancer tag (required).' },
-          {
-            name: 'target',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Outbound tag to force; it must exist in the running config. Empty clears the override and returns control to the strategy.',
-            optional: true,
-          },
-        ],
-        body: 'tag=b1&target=proxy',
       },
       {
         method: 'POST',
@@ -2568,264 +1609,6 @@ export const sections: readonly Section[] = [
         ],
         body: 'kind=domain&tokens=geosite:google,geosite:blabla',
       },
-      {
-        method: 'GET',
-        path: '/panel/api/xray/outbound-subs',
-        summary:
-          'List all outbound subscriptions (remote URLs that supply additional outbounds), newest first.',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/outbound-subs',
-        summary:
-          'Create an outbound subscription. The URL is fetched, parsed into outbounds with stable tags, and merged additively into the running Xray config.',
-        params: outboundSubscriptionBodyParams,
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/outbound-subs/:id',
-        summary:
-          'Update an existing outbound subscription by id. Accepts the same form fields as create.',
-        params: [
-          { name: 'id', in: 'path', type: 'integer', desc: 'Subscription id.' },
-          ...outboundSubscriptionBodyParams,
-        ],
-      },
-      {
-        method: 'DELETE',
-        path: '/panel/api/xray/outbound-subs/:id',
-        summary: 'Delete an outbound subscription by id.',
-        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Subscription id.' }],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/outbound-subs/:id/del',
-        summary:
-          'Delete an outbound subscription by id (POST alias of DELETE for clients that cannot send DELETE).',
-        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Subscription id.' }],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/outbound-subs/:id/refresh',
-        summary:
-          'Force an immediate re-fetch of the subscription and return the parsed outbounds. Signals Xray to reload.',
-        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Subscription id.' }],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/outbound-subs/:id/move',
-        summary:
-          'Reorder a subscription one step up or down in priority (controls its position in the merged outbounds).',
-        params: [
-          { name: 'id', in: 'path', type: 'integer', desc: 'Subscription id.' },
-          {
-            name: 'dir',
-            in: 'body (form)',
-            type: 'string',
-            desc: '"up" to raise priority, anything else to lower it.',
-            optional: true,
-          },
-        ],
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/xray/outbound-subs/parse',
-        summary:
-          'Preview a subscription URL: fetch and parse it into outbounds without persisting anything.',
-        params: [
-          {
-            name: 'url',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Subscription URL to preview (required).',
-          },
-          {
-            name: 'userAgent',
-            in: 'body (form)',
-            type: 'string',
-            desc: 'Custom User-Agent sent while fetching the preview.',
-            optional: true,
-          },
-          {
-            name: 'allowPrivate',
-            in: 'body (form)',
-            type: 'boolean',
-            desc: 'Allow a private/internal/loopback URL. Default false.',
-            optional: true,
-          },
-          {
-            name: 'allowInsecure',
-            in: 'body (form)',
-            type: 'boolean',
-            desc: 'Skip TLS certificate verification. Default false.',
-            optional: true,
-          },
-        ],
-      },
-    ],
-  },
-
-  {
-    id: 'sub-balancers',
-    title: 'Subscription Balancers',
-    description:
-      'Client-side balancers for the JSON subscription: each enabled balancer is emitted as one extra config document whose members are the proxy outbounds of the selected inbounds (routing.balancers + burstObservatory). Managed in Settings → Sub Balancers.',
-    endpoints: [
-      {
-        method: 'GET',
-        path: '/panel/api/sub-balancers',
-        summary: 'List all subscription balancers in sort order (sort_order asc, id asc).',
-        responseSchema: 'SubBalancer',
-        responseSchemaArray: true,
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/sub-balancers',
-        summary:
-          'Create a subscription balancer. It appears in the JSON subscription of every client that sits on at least one selected inbound.',
-        params: subBalancerBodyParams,
-        responseSchema: 'SubBalancer',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/sub-balancers/:id',
-        summary:
-          'Update a balancer by id. Accepts the same form fields as create (full-row update); omitting memberWeights clears stored weights, while omitting enabled keeps its current value.',
-        params: [
-          { name: 'id', in: 'path', type: 'integer', desc: 'Balancer id.' },
-          ...subBalancerBodyParams,
-        ],
-        responseSchema: 'SubBalancer',
-      },
-      {
-        method: 'DELETE',
-        path: '/panel/api/sub-balancers/:id',
-        summary: 'Delete a balancer by id.',
-        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Balancer id.' }],
-        responseSchema: 'SubBalancer',
-      },
-      {
-        method: 'POST',
-        path: '/panel/api/sub-balancers/:id/del',
-        summary:
-          'Delete a balancer by id (POST alias of DELETE for clients that cannot send DELETE).',
-        params: [{ name: 'id', in: 'path', type: 'integer', desc: 'Balancer id.' }],
-        responseSchema: 'SubBalancer',
-      },
-    ],
-  },
-
-  {
-    id: 'subscription',
-    title: 'Subscription Server',
-    description:
-      'A separate HTTP/HTTPS server that serves proxy subscription links (standard, JSON, and Clash) to clients. The server listens on its own port (default 2096) and is configured in Settings → Subscription. Fresh panels generate random path prefixes for each format; all paths remain configurable. Every subscription endpoint sets response headers for client apps to read traffic/expiry info.',
-    subHeader: [
-      {
-        name: 'Subscription-Userinfo',
-        desc: 'Traffic and expiry: <code>upload=N; download=N; total=N; expire=TS</code>',
-      },
-      { name: 'Profile-Title', desc: 'Base64-encoded subscription display name' },
-      { name: 'Profile-Web-Page-Url', desc: 'Link to the subscription info page' },
-      { name: 'Support-Url', desc: 'Support contact URL configured in settings' },
-      {
-        name: 'Profile-Update-Interval',
-        desc: 'Suggested polling interval in minutes (e.g. <code>10</code>)',
-      },
-      { name: 'Announce', desc: 'Base64-encoded announcement string' },
-      {
-        name: 'Routing-Enable',
-        desc: '<code>true</code> or <code>false</code> — whether routing rules are included',
-      },
-      {
-        name: 'Routing',
-        desc: 'Global routing rules for client apps that support them (e.g. Happ)',
-      },
-    ],
-    endpoints: [
-      {
-        method: 'GET',
-        path: '/{subPath}:subid',
-        summary:
-          'Return base64-encoded subscription links for all enabled clients matching the subscription ID. When the request has an Accept: text/html header or ?html=1, renders a styled info page instead. With ?format=info, returns the page view-model as JSON (traffic, expiry, online status; no links) for live polling. The path prefix is configured by subPath.',
-        params: [
-          { name: 'subid', in: 'path', type: 'string', desc: 'Client subscription ID.' },
-          {
-            name: 'format',
-            in: 'query',
-            type: 'string',
-            optional: true,
-            desc: 'Set to "info" to get the subscription status view-model as JSON instead of the links.',
-          },
-        ],
-      },
-      {
-        method: 'HEAD',
-        path: '/{subPath}:subid',
-        summary:
-          'Return the same status and subscription metadata headers as GET without a response body.',
-        params: [{ name: 'subid', in: 'path', type: 'string', desc: 'Client subscription ID.' }],
-        responses: subscriptionHeadResponses,
-      },
-      {
-        method: 'GET',
-        path: '/{subPath}:subid/hwid-status',
-        summary:
-          'Return aggregate HWID device-slot usage for the subscription: whether an HWID limit is active, the limit, how many devices are registered and how many slots remain. Read-only — it never registers a device, so asking does not consume a slot. Counters only: no HWID value, email or device metadata. The path prefix is configured by subPath.',
-        description:
-          'Responds with the bare HwidSlotStatus object, not the <code>{success,msg,obj}</code> panel envelope, like the other subscription-server routes. With no HWID limit configured, <code>active</code> is false and every counter is 0.',
-        params: [{ name: 'subid', in: 'path', type: 'string', desc: 'Client subscription ID.' }],
-        responses: {
-          '200': {
-            description: 'Device-slot counters for the subscription.',
-            content: {
-              'application/json': { schema: { $ref: '#/components/schemas/HwidSlotStatus' } },
-            },
-          },
-          ...hwidStatusErrorResponses,
-        },
-      },
-      {
-        method: 'HEAD',
-        path: '/{subPath}:subid/hwid-status',
-        summary:
-          'Return the HWID device-slot status code and headers as GET without a response body.',
-        params: [{ name: 'subid', in: 'path', type: 'string', desc: 'Client subscription ID.' }],
-        responses: {
-          '200': { description: 'Headers match GET; no response body.' },
-          ...hwidStatusErrorResponses,
-        },
-      },
-      {
-        method: 'GET',
-        path: '/{jsonPath}:subid',
-        summary:
-          'Return subscription as a JSON array of proxy configs (one per enabled client). Only when JSON subscription is enabled in settings. The path prefix is configured by subJsonPath.',
-        params: [{ name: 'subid', in: 'path', type: 'string', desc: 'Client subscription ID.' }],
-      },
-      {
-        method: 'HEAD',
-        path: '/{jsonPath}:subid',
-        summary:
-          'Return the JSON subscription status and metadata headers without a body. Registered only when JSON subscriptions are enabled.',
-        params: [{ name: 'subid', in: 'path', type: 'string', desc: 'Client subscription ID.' }],
-        responses: subscriptionHeadResponses,
-      },
-      {
-        method: 'GET',
-        path: '/{clashPath}:subid',
-        summary:
-          'Return subscription as a Clash/Mihomo-compatible YAML config, including configured global Clash routing rules. Only when Clash subscription is enabled in settings. The path prefix is configured by subClashPath.',
-        params: [{ name: 'subid', in: 'path', type: 'string', desc: 'Client subscription ID.' }],
-      },
-      {
-        method: 'HEAD',
-        path: '/{clashPath}:subid',
-        summary:
-          'Return the Clash subscription status and metadata headers without a body. Registered only when Clash subscriptions are enabled.',
-        params: [{ name: 'subid', in: 'path', type: 'string', desc: 'Client subscription ID.' }],
-        responses: subscriptionHeadResponses,
-      },
     ],
   },
 
@@ -2833,13 +1616,13 @@ export const sections: readonly Section[] = [
     id: 'websocket',
     title: 'WebSocket',
     description:
-      'Real-time status updates via WebSocket. Connect once at <code>ws://<panel>/ws</code> to receive a stream of JSON messages without polling. Requires an authenticated session cookie (Bearer token auth is not supported). Each message has a <code>type</code> field that identifies the payload shape.',
+      'Real-time status updates via WebSocket. Connect once at <code>ws://<panel>/ws</code> to receive a stream of JSON messages without polling. Requires an authenticated session cookie. Each message has a <code>type</code> field that identifies the payload shape.',
     endpoints: [
       {
         method: 'GET',
         path: '/ws',
         summary:
-          'Upgrade an HTTP connection to a WebSocket. Requires an authenticated session cookie (Bearer token auth is not supported here). Returns 101 Switching Protocols on success. The server then pushes JSON messages described below.',
+          'Upgrade an HTTP connection to a WebSocket. Requires an authenticated session cookie. Returns 101 Switching Protocols on success. The server then pushes JSON messages described below.',
         responses: {
           '101': { description: 'Switching Protocols. WebSocket messages use WebSocketEnvelope.' },
           '401': { description: 'No authenticated panel session cookie.' },

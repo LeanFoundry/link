@@ -44,11 +44,6 @@ export interface NetTraffic {
   recv: number;
 }
 
-export interface PublicIP {
-  ipv4: string | number;
-  ipv6: string | number;
-}
-
 export interface AppStats {
   threads: number;
   mem: number;
@@ -62,11 +57,6 @@ export interface XrayInfo {
   color: string;
 }
 
-export interface AmneziaWGInfo {
-  configured: boolean;
-  running: boolean;
-}
-
 interface StatusInput extends Pick<ParsedStatusInput, 'resourceScope' | 'unavailableMetrics'> {
   cpu?: number;
   cpuCores?: number;
@@ -77,15 +67,12 @@ interface StatusInput extends Pick<ParsedStatusInput, 'resourceScope' | 'unavail
   mem?: { current?: number; total?: number };
   netIO?: NetIO;
   netTraffic?: NetTraffic;
-  publicIP?: PublicIP;
-  swap?: { current?: number; total?: number };
   tcpCount?: number;
   udpCount?: number;
   uptime?: number;
   appUptime?: number;
   appStats?: AppStats;
   xray?: Partial<XrayInfo>;
-  amneziawg?: Partial<AmneziaWGInfo>;
 }
 
 export class Status {
@@ -105,15 +92,12 @@ export class Status {
   mem: CurTotal = new CurTotal(0, 0);
   netIO: NetIO = { up: 0, down: 0 };
   netTraffic: NetTraffic = { sent: 0, recv: 0 };
-  publicIP: PublicIP = { ipv4: 0, ipv6: 0 };
-  swap: CurTotal = new CurTotal(0, 0);
   tcpCount = 0;
   udpCount = 0;
   uptime = 0;
   appUptime = 0;
   appStats: AppStats = { threads: 0, mem: 0, uptime: 0 };
   xray: XrayInfo = { state: 'stop', errorMsg: '', version: '', color: '' };
-  amneziawg: AmneziaWGInfo = { configured: false, running: false };
 
   constructor(data?: StatusInput | null) {
     if (data == null) return;
@@ -129,8 +113,6 @@ export class Status {
     this.mem = new CurTotal(data.mem?.current ?? 0, data.mem?.total ?? 0);
     this.netIO = data.netIO ?? this.netIO;
     this.netTraffic = data.netTraffic ?? this.netTraffic;
-    this.publicIP = data.publicIP ?? this.publicIP;
-    this.swap = new CurTotal(data.swap?.current ?? 0, data.swap?.total ?? 0);
     this.tcpCount = data.tcpCount ?? 0;
     this.udpCount = data.udpCount ?? 0;
     this.uptime = data.uptime ?? 0;
@@ -138,6 +120,5 @@ export class Status {
     this.appStats = data.appStats ?? this.appStats;
     this.xray = { ...this.xray, ...(data.xray || {}) };
     this.xray.color = XRAY_STATE_COLORS[this.xray.state] ?? 'gray';
-    this.amneziawg = { ...this.amneziawg, ...(data.amneziawg || {}) };
   }
 }

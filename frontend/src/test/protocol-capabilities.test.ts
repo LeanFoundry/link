@@ -7,7 +7,6 @@ import {
   canEnableTlsFlow,
   canEnableStream,
   canEnableVisionSeed,
-  isSS2022,
 } from '@/lib/xray/protocol-capabilities';
 
 // Pure-function tests for the capability predicates. Each fixture × stream
@@ -65,7 +64,6 @@ describe('protocol capability predicates', () => {
           canEnableTlsFlow: canEnableTlsFlow(values),
           canEnableStream: canEnableStream(values),
           canEnableVisionSeed: canEnableVisionSeed(values),
-          isSS2022: isSS2022(values),
         };
         expect(result).toMatchSnapshot();
       });

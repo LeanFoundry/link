@@ -40,10 +40,10 @@ func settingsClientEmails(t *testing.T, inboundId int) []string {
 // raced adds duplicate the same email inside one settings array (#5770).
 func TestAddInboundClient_SkipsClientsAlreadyOnInbound(t *testing.T) {
 	setupBulkDB(t)
-	nodeID, _ := setupNodeRuntime(t)
+	setupLocalRuntime(t)
 
 	alice := model.Client{ID: uuid.NewString(), Email: "alice@dup", SubID: "alice-sub-1234567", Enable: true}
-	ib := nodeInbound(t, nodeID, 33001, []model.Client{alice})
+	ib := localInbound(t, 33001, []model.Client{alice})
 
 	svc := &ClientService{}
 	inboundSvc := &InboundService{}

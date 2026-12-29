@@ -80,7 +80,7 @@ func TestCSRFMiddlewareRejectsMissingTokenAndAcceptsValidToken(t *testing.T) {
 func TestSecurityHeadersMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(SecurityHeadersMiddleware(true))
+	router.Use(SecurityHeadersMiddleware())
 	var capturedNonce string
 	router.GET("/", func(c *gin.Context) {
 		capturedNonce = c.GetString("csp_nonce")
@@ -101,10 +101,6 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	if got := headers.Get("Referrer-Policy"); got != "no-referrer" {
 		t.Fatalf("Referrer-Policy = %q", got)
 	}
-	if got := headers.Get("Strict-Transport-Security"); got == "" {
-		t.Fatal("Strict-Transport-Security should be set for direct HTTPS")
-	}
-
 	// CSP is the highest-value header here: assert it stays nonce-bound with its hardening
 	// directives, so weakening it (unsafe-inline, dropped frame-ancestors, broken nonce) fails.
 	csp := headers.Get("Content-Security-Policy")
@@ -130,22 +126,5 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	}
 	if strings.Contains(scriptDir, "unsafe-inline") {
 		t.Errorf("CSP script-src must not allow 'unsafe-inline': %q", scriptDir)
-	}
-}
-
-func TestSecurityHeadersMiddlewareSkipsHSTSWithoutDirectHTTPS(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	router := gin.New()
-	router.Use(SecurityHeadersMiddleware(false))
-	router.GET("/", func(c *gin.Context) {
-		c.String(http.StatusOK, "ok")
-	})
-
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	router.ServeHTTP(rec, req)
-
-	if got := rec.Result().Header.Get("Strict-Transport-Security"); got != "" {
-		t.Fatalf("Strict-Transport-Security = %q, want empty", got)
 	}
 }

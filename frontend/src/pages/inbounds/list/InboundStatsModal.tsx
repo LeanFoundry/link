@@ -4,24 +4,14 @@ import { Modal, Tag } from 'antd';
 
 import { SizeFormatter, IntlUtil, ColorUtils } from '@/utils';
 import { InfinityIcon } from '@/components/ui';
-import type { NodeRecord } from '@/api/queries/useNodesQuery';
 
-import {
-  readStreamHints,
-  networkLabel,
-  networkL4,
-  shadowsocksNetworkLabel,
-  tunnelNetworkLabel,
-  mixedNetworkLabel,
-} from './helpers';
+import { readStreamHints, networkLabel, networkL4 } from './helpers';
 import { InboundSpeedTag, isActiveSpeed } from './InboundSpeedTag';
 import type { ClientCountEntry, DBInboundRecord, InboundSpeedEntry } from './types';
 
 interface InboundStatsModalProps {
   open: boolean;
   record: DBInboundRecord | null;
-  hasActiveNode: boolean;
-  nodesById: Map<number, NodeRecord>;
   clientCount: Record<number, ClientCountEntry>;
   inboundSpeed: Record<number, InboundSpeedEntry>;
   trafficDiff: number;
@@ -32,8 +22,6 @@ interface InboundStatsModalProps {
 export default function InboundStatsModal({
   open,
   record,
-  hasActiveNode,
-  nodesById,
   clientCount,
   inboundSpeed,
   trafficDiff,
@@ -65,20 +53,7 @@ export default function InboundStatsModal({
           <div className="stat-row">
             <span className="stat-label">{t('pages.inbounds.protocol')}</span>
             <Tag color="purple">{record.protocol}</Tag>
-            {(record.isWireguard || record.isHysteria) && <Tag color="green">UDP</Tag>}
-            {record.isSS &&
-              (() => {
-                const stream = readStreamHints(record.streamSettings);
-                return (
-                  <>
-                    <Tag color="green">{shadowsocksNetworkLabel(record.settings)}</Tag>
-                    {stream.isTls && <Tag color="blue">TLS</Tag>}
-                  </>
-                );
-              })()}
-            {record.isTunnel && <Tag color="green">{tunnelNetworkLabel(record.settings)}</Tag>}
-            {record.isMixed && <Tag color="green">{mixedNetworkLabel(record.settings)}</Tag>}
-            {(record.isVMess || record.isVLess || record.isTrojan) &&
+            {record.isVLess &&
               (() => {
                 const stream = readStreamHints(record.streamSettings);
                 const l4 = networkL4(stream.network);
@@ -96,20 +71,6 @@ export default function InboundStatsModal({
             <span className="stat-label">{t('pages.inbounds.port')}</span>
             <Tag>{record.port}</Tag>
           </div>
-          {hasActiveNode && (
-            <div className="stat-row">
-              <span className="stat-label">{t('pages.inbounds.node')}</span>
-              {record.nodeId == null ? (
-                <Tag color="default">{t('pages.inbounds.localPanel')}</Tag>
-              ) : nodesById.get(record.nodeId) ? (
-                <Tag color={nodesById.get(record.nodeId)!.status === 'online' ? 'blue' : 'red'}>
-                  {nodesById.get(record.nodeId)!.name}
-                </Tag>
-              ) : (
-                <Tag color="orange">#{record.nodeId}</Tag>
-              )}
-            </div>
-          )}
           <div className="stat-row">
             <span className="stat-label">{t('pages.inbounds.traffic')}</span>
             <Tag color={ColorUtils.usageColor(record.up + record.down, trafficDiff, record.total)}>

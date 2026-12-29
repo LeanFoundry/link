@@ -24,7 +24,6 @@ func TestClientWithInboundFlow_GatesByInboundCapability(t *testing.T) {
 		{"vless ws tls clears flow", model.VLESS, `{"network":"ws","security":"tls"}`, "", ""},
 		{"vless grpc tls clears flow", model.VLESS, `{"network":"grpc","security":"tls"}`, "", ""},
 		{"vless tcp none clears flow", model.VLESS, `{"network":"tcp","security":"none"}`, "", ""},
-		{"vmess tcp tls clears flow", model.VMESS, `{"network":"tcp","security":"tls"}`, "", ""},
 		{"empty stream clears flow", model.VLESS, "", "", ""},
 		// vlessenc (ML-KEM) carries Vision without transport TLS on any transport.
 		{"vless tcp vlessenc keeps flow", model.VLESS, `{"network":"tcp","security":"none"}`, enc, vision},
@@ -99,7 +98,7 @@ func TestEffectiveFlow_NonFlowInboundSyncedLastDoesNotHideVision(t *testing.T) {
 	if err := db.Create(reality).Error; err != nil {
 		t.Fatalf("create reality inbound: %v", err)
 	}
-	hysteria := &model.Inbound{Tag: "hysteria", Enable: true, Port: 40002, Protocol: model.Hysteria, StreamSettings: `{"security":"tls"}`}
+	hysteria := &model.Inbound{Tag: "hysteria", Enable: true, Port: 40002, Protocol: model.VLESS, StreamSettings: `{"network":"ws","security":"tls"}`}
 	if err := db.Create(hysteria).Error; err != nil {
 		t.Fatalf("create hysteria inbound: %v", err)
 	}
@@ -109,7 +108,7 @@ func TestEffectiveFlow_NonFlowInboundSyncedLastDoesNotHideVision(t *testing.T) {
 	const uid = "ce8d33df-3a64-4f10-8f9b-91c3a8e0c099"
 	const vision = "xtls-rprx-vision"
 
-	source := model.Client{Email: email, ID: uid, Auth: uid, Enable: true, Flow: vision}
+	source := model.Client{Email: email, ID: uid, Enable: true, Flow: vision}
 	// Reproduce #4792 ordering: the flow-capable inbound (Reality) syncs first,
 	// the non-flow inbound (Hysteria) syncs last and wipes clients.Flow to "".
 	for _, ib := range []*model.Inbound{reality, hysteria} {
@@ -146,7 +145,7 @@ func TestEffectiveFlow_ClearedFlowStaysCleared(t *testing.T) {
 	if err := db.Create(reality).Error; err != nil {
 		t.Fatalf("create reality inbound: %v", err)
 	}
-	hysteria := &model.Inbound{Tag: "hysteria", Enable: true, Port: 41002, Protocol: model.Hysteria, StreamSettings: `{"security":"tls"}`}
+	hysteria := &model.Inbound{Tag: "hysteria", Enable: true, Port: 41002, Protocol: model.VLESS, StreamSettings: `{"network":"ws","security":"tls"}`}
 	if err := db.Create(hysteria).Error; err != nil {
 		t.Fatalf("create hysteria inbound: %v", err)
 	}
@@ -158,7 +157,7 @@ func TestEffectiveFlow_ClearedFlowStaysCleared(t *testing.T) {
 	// User chose no flow: every inbound carries "". A non-empty guard in
 	// SyncInbound would make this impossible to express; EffectiveFlow must
 	// still report "".
-	source := model.Client{Email: email, ID: uid, Auth: uid, Enable: true, Flow: ""}
+	source := model.Client{Email: email, ID: uid, Enable: true, Flow: ""}
 	for _, ib := range []*model.Inbound{reality, hysteria} {
 		gated := clientWithInboundFlow(source, ib)
 		if err := svc.SyncInbound(nil, ib.Id, []model.Client{gated}); err != nil {

@@ -45,7 +45,6 @@ function renderTls(defaultValues?: Record<string, unknown>) {
     <FormHarness defaultValues={defaultValues}>
       <TlsForm
         saving={false}
-        setCertFromPanel={noop}
         clearCertFiles={noop}
         pinFromCert={noop}
         pinFromRemote={noop}

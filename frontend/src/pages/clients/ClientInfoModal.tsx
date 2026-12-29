@@ -1,111 +1,46 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Divider, Modal, Popover, Tag, Tooltip, message } from 'antd';
-import {
-  CopyOutlined,
-  DownloadOutlined,
-  EyeOutlined,
-  QrcodeOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import { CopyOutlined, EyeOutlined, QrcodeOutlined, ReloadOutlined } from '@ant-design/icons';
 
-import { ClipboardManager, FileManager, HttpUtil, IntlUtil, SizeFormatter } from '@/utils';
-import { formatInboundLabel, formatTunnelConfigMeta } from '@/lib/inbounds/label';
+import { ClipboardManager, HttpUtil, IntlUtil, SizeFormatter } from '@/utils';
+import { formatInboundLabel } from '@/lib/inbounds/label';
 import { normalizeClientIps, type ClientIpInfo } from '@/lib/clients/ip-log';
-import { useDatepicker } from '@/hooks/useDatepicker';
-import { useClientHwids } from '@/hooks/useClientHwids';
 import type { ClientRecord, InboundOption } from '@/hooks/useClients';
 import { isPostQuantumLink } from '@/lib/xray/inbound-link';
 import { LinkTags, linkMetaText, parseLinkParts } from '@/lib/xray/link-label';
 import { QrPanel } from '@/pages/inbounds/qr';
-import ClientHwidListModal from '@/components/clients/ClientHwidList';
-import ConfigBlock from '@/components/clients/ConfigBlock';
-import {
-  buildWireguardClientConfig,
-  findWireguardInbounds,
-  isWireguardClient,
-} from './wireguardConfig';
-import {
-  buildAmneziaWGClientConfig,
-  findAmneziaWGInbounds,
-  isAmneziaWGClient,
-} from './amneziawgConfig';
-import { tunnelConfigEndpoints, tunnelEndpointLabel } from './tunnelEndpoints';
-import type { HostRecord } from '@/schemas/api/host';
+import type { ClientProfile } from '@/generated/types';
 import './ClientInfoModal.css';
 
 const INBOUND_PROTOCOL_COLORS: Record<string, string> = {
   vless: 'blue',
-  vmess: 'geekblue',
-  trojan: 'volcano',
-  shadowsocks: 'magenta',
-  hysteria: 'cyan',
-  hysteria2: 'green',
-  wireguard: 'gold',
-  amneziawg: 'yellow',
-  http: 'purple',
-  mixed: 'lime',
-  tunnel: 'orange',
-  tuic: 'orange',
 };
 
 const INBOUND_CHIP_LIMIT = 1;
-
-interface SubSettings {
-  enable: boolean;
-  subURI: string;
-  subJsonURI: string;
-  subJsonEnable: boolean;
-  subClashURI: string;
-  subClashEnable: boolean;
-  publicHost?: string;
-}
 
 interface ClientInfoModalProps {
   open: boolean;
   client: ClientRecord | null;
   inboundsById: Record<number, InboundOption>;
-  tunnelAllowedIPs?: Record<number, string>;
   isOnline: boolean;
-  subSettings?: SubSettings;
-  hosts?: HostRecord[];
   onOpenChange: (open: boolean) => void;
 }
 
-const NO_HOSTS: HostRecord[] = [];
+const PROFILE_MODES = ['split', 'full'] as const;
 
 interface ApiMsg<T = unknown> {
   success?: boolean;
   obj?: T;
 }
 
-const DEFAULT_SUB: SubSettings = {
-  enable: false,
-  subURI: '',
-  subJsonURI: '',
-  subJsonEnable: false,
-  subClashURI: '',
-  subClashEnable: false,
-  publicHost: '',
-};
-
-const SUBSCRIPTION_DOWNLOAD_NAMES = {
-  standard: 'subscription-standard.txt',
-  json: 'subscription-json.json',
-  clash: 'subscription-clash.yaml',
-} as const;
-
 export default function ClientInfoModal({
   open,
   client,
   inboundsById,
-  tunnelAllowedIPs,
   isOnline,
-  subSettings = DEFAULT_SUB,
-  hosts = NO_HOSTS,
   onOpenChange,
 }: ClientInfoModalProps) {
-  const { datepicker } = useDatepicker();
   const { t } = useTranslation();
   const expiryLabel = (ts?: number) => {
     if (!ts) return '∞';
@@ -113,30 +48,16 @@ export default function ClientInfoModal({
       const days = Math.round(ts / -86400000);
       return `${t('pages.clients.delayedStart')}: ${days}d`;
     }
-    return IntlUtil.formatDate(ts, datepicker);
+    return IntlUtil.formatDate(ts);
   };
-  const dateLabel = (ts?: number) => (!ts || ts <= 0 ? '-' : IntlUtil.formatDate(ts, datepicker));
+  const dateLabel = (ts?: number) => (!ts || ts <= 0 ? '-' : IntlUtil.formatDate(ts));
   const [messageApi, messageContextHolder] = message.useMessage();
   const [links, setLinks] = useState<string[]>([]);
+  const [profiles, setProfiles] = useState<ClientProfile[]>([]);
   const [clientIps, setClientIps] = useState<ClientIpInfo[]>([]);
   const [ipsLoading, setIpsLoading] = useState(false);
   const [ipsClearing, setIpsClearing] = useState(false);
   const [ipsModalOpen, setIpsModalOpen] = useState(false);
-  const {
-    clientHwids,
-    hwidsLoading,
-    hwidsClearing,
-    deletingHwidId,
-    loadHwids,
-    clearHwids,
-    deleteHwid,
-    resetHwids,
-  } = useClientHwids(client?.email);
-  const [hwidsModalOpen, setHwidsModalOpen] = useState(false);
-  const [downloadingFormat, setDownloadingFormat] = useState<
-    keyof typeof SUBSCRIPTION_DOWNLOAD_NAMES | null
-  >(null);
-
   // Clearing on close happens during render; the effect owns only the fetch.
   const openSubId = open ? (client?.subId ?? '') : null;
   const [syncedSubId, setSyncedSubId] = useState(openSubId);
@@ -144,10 +65,9 @@ export default function ClientInfoModal({
     setSyncedSubId(openSubId);
     if (openSubId === null) {
       setLinks([]);
+      setProfiles([]);
       setClientIps([]);
       setIpsModalOpen(false);
-      resetHwids();
-      setHwidsModalOpen(false);
     }
   }
 
@@ -166,6 +86,21 @@ export default function ClientInfoModal({
     };
   }, [open, client?.subId]);
 
+  useEffect(() => {
+    if (!open || !client?.email) return;
+    let cancelled = false;
+    (async () => {
+      const msg = (await HttpUtil.get(
+        `/panel/api/clients/profiles/${encodeURIComponent(client.email)}`,
+      )) as ApiMsg<ClientProfile[]>;
+      if (cancelled) return;
+      setProfiles(msg?.success && Array.isArray(msg.obj) ? msg.obj : []);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, client?.email]);
+
   const traffic = client?.traffic || null;
   const totalBytes = client?.totalGB || 0;
   const used = (traffic?.up || 0) + (traffic?.down || 0);
@@ -175,80 +110,10 @@ export default function ClientInfoModal({
     return r > 0 ? r : 0;
   }, [totalBytes, used]);
 
-  const subId = client?.subId;
-  const subLink = subId && subSettings?.subURI ? subSettings.subURI + subId : '';
-  const subJsonLink =
-    subId && subSettings?.subJsonEnable && subSettings?.subJsonURI
-      ? subSettings.subJsonURI + subId
-      : '';
-  const subClashLink =
-    subId && subSettings?.subClashEnable && subSettings?.subClashURI
-      ? subSettings.subClashURI + subId
-      : '';
-
-  const showSubscription = !!(subSettings?.enable && client?.subId);
-  const wgInbounds = useMemo(
-    () => findWireguardInbounds(client, inboundsById),
-    [client, inboundsById],
-  );
-  const wgConfigs = useMemo(() => {
-    if (!client || !isWireguardClient(client)) return [];
-    const host = window.location.hostname;
-    const publicHost = subSettings?.publicHost ?? '';
-    return wgInbounds
-      .flatMap((ib) => {
-        const address = tunnelAllowedIPs?.[ib.id] ?? '';
-        return tunnelConfigEndpoints(ib, hosts, host, publicHost).map((ep) => ({
-          inbound: ib,
-          endpoint: tunnelEndpointLabel(ep),
-          text: buildWireguardClientConfig(client, ib, host, publicHost, address, ep),
-        }));
-      })
-      .filter((c) => !!c.text);
-  }, [client, wgInbounds, tunnelAllowedIPs, subSettings?.publicHost, hosts]);
-
-  const awgInbounds = useMemo(
-    () => findAmneziaWGInbounds(client, inboundsById),
-    [client, inboundsById],
-  );
-  const awgConfigs = useMemo(() => {
-    if (!client || !isAmneziaWGClient(client)) return [];
-    const host = window.location.hostname;
-    const publicHost = subSettings?.publicHost ?? '';
-    return awgInbounds
-      .flatMap((ib) => {
-        const address = tunnelAllowedIPs?.[ib.id] ?? '';
-        return tunnelConfigEndpoints(ib, hosts, host, publicHost).map((ep) => ({
-          inbound: ib,
-          endpoint: tunnelEndpointLabel(ep),
-          text: buildAmneziaWGClientConfig(client, ib, host, publicHost, address, ep),
-        }));
-      })
-      .filter((c) => !!c.text);
-  }, [client, awgInbounds, tunnelAllowedIPs, subSettings?.publicHost, hosts]);
-
   async function copyValue(text: string) {
     if (!text) return;
     const ok = await ClipboardManager.copyText(String(text));
     if (ok) messageApi.success(t('copied'));
-  }
-
-  async function downloadSubscription(
-    url: string,
-    format: keyof typeof SUBSCRIPTION_DOWNLOAD_NAMES,
-  ) {
-    if (!url || downloadingFormat) return;
-    setDownloadingFormat(format);
-    try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error('Subscription download failed');
-      const content = await response.text();
-      FileManager.downloadTextFile(content, SUBSCRIPTION_DOWNLOAD_NAMES[format]);
-    } catch (_) {
-      messageApi.error(t('somethingWentWrong'));
-    } finally {
-      setDownloadingFormat(null);
-    }
   }
 
   async function loadIps() {
@@ -286,11 +151,6 @@ export default function ClientInfoModal({
     if (clientIps.length === 0) void loadIps();
   }
 
-  function openHwidsModal() {
-    setHwidsModalOpen(true);
-    if (clientHwids.length === 0) void loadHwids();
-  }
-
   return (
     <>
       {messageContextHolder}
@@ -319,8 +179,6 @@ export default function ClientInfoModal({
                     )}
                     <span className="hint">
                       {t('lastOnline')}: {dateLabel(traffic?.lastOnline)}
-                      {' · '}
-                      {t('lastSubFetch')}: {dateLabel(traffic?.lastSubFetch)}
                     </span>
                   </td>
                 </tr>
@@ -368,36 +226,6 @@ export default function ClientInfoModal({
                         icon={<CopyOutlined aria-hidden />}
                         aria-label={t('copy')}
                         onClick={() => copyValue(client.uuid!)}
-                      />
-                    </td>
-                  </tr>
-                )}
-                {client.password && (
-                  <tr>
-                    <td>{t('password')}</td>
-                    <td>
-                      <Tag className="info-large-tag">{client.password}</Tag>
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<CopyOutlined aria-hidden />}
-                        aria-label={t('copy')}
-                        onClick={() => copyValue(client.password!)}
-                      />
-                    </td>
-                  </tr>
-                )}
-                {client.auth && (
-                  <tr>
-                    <td>{t('pages.clients.auth')}</td>
-                    <td>
-                      <Tag className="info-large-tag">{client.auth}</Tag>
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<CopyOutlined aria-hidden />}
-                        aria-label={t('copy')}
-                        onClick={() => copyValue(client.auth!)}
                       />
                     </td>
                   </tr>
@@ -481,24 +309,6 @@ export default function ClientInfoModal({
                   </tr>
                 )}
                 <tr>
-                  <td>{t('pages.clients.limitHwid')}</td>
-                  <td>{!client.limitHwid ? <Tag>∞</Tag> : <Tag>{client.limitHwid}</Tag>}</td>
-                </tr>
-                <tr>
-                  <td>{t('pages.clients.hwidLog')}</td>
-                  <td>
-                    <Button
-                      size="small"
-                      icon={<EyeOutlined aria-hidden />}
-                      aria-label={t('pages.clients.hwidLog')}
-                      loading={hwidsLoading}
-                      onClick={openHwidsModal}
-                    >
-                      {clientHwids.length > 0 ? clientHwids.length : ''}
-                    </Button>
-                  </td>
-                </tr>
-                <tr>
                   <td>{t('pages.inbounds.createdAt')}</td>
                   <td>
                     <Tag>{dateLabel(client.createdAt)}</Tag>
@@ -510,14 +320,6 @@ export default function ClientInfoModal({
                     <Tag>{dateLabel(client.updatedAt)}</Tag>
                   </td>
                 </tr>
-                {client.group && (
-                  <tr>
-                    <td>{t('pages.clients.group')}</td>
-                    <td>
-                      <Tag color="geekblue">{client.group}</Tag>
-                    </td>
-                  </tr>
-                )}
                 {client.comment && (
                   <tr>
                     <td>{t('pages.clients.comment')}</td>
@@ -571,177 +373,46 @@ export default function ClientInfoModal({
               </tbody>
             </table>
 
-            {showSubscription && subLink && (
+            {profiles.length > 0 && (
               <>
-                <Divider>{t('subscription.title')}</Divider>
-                <div className="link-row">
-                  <Tag color="green" className="link-row-tag">
-                    SUB
-                  </Tag>
-                  <a
-                    href={subLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="link-row-title link-row-title-anchor"
-                    title={subLink}
-                  >
-                    {client.subId}
-                  </a>
-                  <div className="link-row-actions">
-                    <Tooltip title={t('copy')}>
-                      <Button
-                        size="small"
-                        icon={<CopyOutlined aria-hidden />}
-                        aria-label={t('copy')}
-                        onClick={() => copyValue(subLink)}
-                      />
-                    </Tooltip>
-                    <Tooltip title={t('download')}>
-                      <Button
-                        size="small"
-                        icon={<DownloadOutlined aria-hidden />}
-                        aria-label={t('download')}
-                        loading={downloadingFormat === 'standard'}
-                        disabled={downloadingFormat !== null}
-                        onClick={() => void downloadSubscription(subLink, 'standard')}
-                      />
-                    </Tooltip>
-                    <Popover
-                      trigger="click"
-                      placement="left"
-                      destroyOnHidden
-                      content={
-                        <QrPanel
-                          value={subLink}
-                          remark={`${client.email} — ${t('subscription.title')}`}
-                          size={220}
-                        />
-                      }
-                    >
-                      <Tooltip title={t('pages.clients.qrCode')}>
-                        <Button
-                          size="small"
-                          icon={<QrcodeOutlined aria-hidden />}
-                          aria-label={t('pages.clients.qrCode')}
-                        />
-                      </Tooltip>
-                    </Popover>
-                  </div>
-                </div>
-                {subJsonLink && (
-                  <div className="link-row">
-                    <Tag color="purple" className="link-row-tag">
-                      JSON
-                    </Tag>
-                    <a
-                      href={subJsonLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="link-row-title link-row-title-anchor"
-                      title={subJsonLink}
-                    >
-                      {client.subId}
-                    </a>
-                    <div className="link-row-actions">
-                      <Tooltip title={t('copy')}>
-                        <Button
-                          size="small"
-                          icon={<CopyOutlined aria-hidden />}
-                          aria-label={t('copy')}
-                          onClick={() => copyValue(subJsonLink)}
-                        />
-                      </Tooltip>
-                      <Tooltip title={t('download')}>
-                        <Button
-                          size="small"
-                          icon={<DownloadOutlined aria-hidden />}
-                          aria-label={t('download')}
-                          loading={downloadingFormat === 'json'}
-                          disabled={downloadingFormat !== null}
-                          onClick={() => void downloadSubscription(subJsonLink, 'json')}
-                        />
-                      </Tooltip>
-                      <Popover
-                        trigger="click"
-                        placement="left"
-                        destroyOnHidden
-                        content={
-                          <QrPanel
-                            value={subJsonLink}
-                            remark={`${client.email} — JSON`}
-                            size={220}
-                          />
-                        }
-                      >
-                        <Tooltip title={t('pages.clients.qrCode')}>
-                          <Button
-                            size="small"
-                            icon={<QrcodeOutlined aria-hidden />}
-                            aria-label={t('pages.clients.qrCode')}
-                          />
-                        </Tooltip>
-                      </Popover>
-                    </div>
-                  </div>
+                <Divider>sing-box</Divider>
+                {profiles.flatMap((profile) =>
+                  PROFILE_MODES.map((mode) => {
+                    const title = `${profile.name}, ${t(`pages.myVpn.${mode}`)}`;
+                    return (
+                      <div key={`${profile.slug}/${mode}`} className="link-row">
+                        <span className="link-row-title">{title}</span>
+                        <div className="link-row-actions">
+                          <Tooltip title={t('pages.myVpn.copyUrl')}>
+                            <Button
+                              size="small"
+                              icon={<CopyOutlined aria-hidden />}
+                              aria-label={`${t('pages.myVpn.copyUrl')}: ${title}`}
+                              onClick={() => copyValue(profile[mode].url)}
+                            />
+                          </Tooltip>
+                          <Popover
+                            trigger="click"
+                            placement="left"
+                            destroyOnHidden
+                            content={
+                              <QrPanel value={profile[mode].importUrl} remark={title} size={220} />
+                            }
+                          >
+                            <Tooltip title={t('pages.clients.qrCode')}>
+                              <Button
+                                size="small"
+                                icon={<QrcodeOutlined aria-hidden />}
+                                aria-label={`${t('pages.clients.qrCode')}: ${title}`}
+                              />
+                            </Tooltip>
+                          </Popover>
+                        </div>
+                      </div>
+                    );
+                  }),
                 )}
-                {subClashLink && (
-                  <div className="link-row">
-                    <Tooltip title="Clash / Mihomo">
-                      <Tag color="gold" className="link-row-tag">
-                        CLASH
-                      </Tag>
-                    </Tooltip>
-                    <a
-                      href={subClashLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="link-row-title link-row-title-anchor"
-                      title={subClashLink}
-                    >
-                      {client.subId}
-                    </a>
-                    <div className="link-row-actions">
-                      <Tooltip title={t('copy')}>
-                        <Button
-                          size="small"
-                          icon={<CopyOutlined aria-hidden />}
-                          aria-label={t('copy')}
-                          onClick={() => copyValue(subClashLink)}
-                        />
-                      </Tooltip>
-                      <Tooltip title={t('download')}>
-                        <Button
-                          size="small"
-                          icon={<DownloadOutlined aria-hidden />}
-                          aria-label={t('download')}
-                          loading={downloadingFormat === 'clash'}
-                          disabled={downloadingFormat !== null}
-                          onClick={() => void downloadSubscription(subClashLink, 'clash')}
-                        />
-                      </Tooltip>
-                      <Popover
-                        trigger="click"
-                        placement="left"
-                        destroyOnHidden
-                        content={
-                          <QrPanel
-                            value={subClashLink}
-                            remark={`${client.email} — Clash / Mihomo`}
-                            size={220}
-                          />
-                        }
-                      >
-                        <Tooltip title={t('pages.clients.qrCode')}>
-                          <Button
-                            size="small"
-                            icon={<QrcodeOutlined aria-hidden />}
-                            aria-label={t('pages.clients.qrCode')}
-                          />
-                        </Tooltip>
-                      </Popover>
-                    </div>
-                  </div>
-                )}
+                <p className="hint">{t('pages.myVpn.secret')}</p>
               </>
             )}
 
@@ -795,54 +466,6 @@ export default function ClientInfoModal({
                 })}
               </>
             )}
-
-            {wgConfigs.length > 0 && client && (
-              <>
-                <Divider>{t('pages.clients.wireguardConfig')}</Divider>
-                {wgConfigs.map(({ inbound, endpoint, text }) => {
-                  const meta = formatTunnelConfigMeta(
-                    inbound,
-                    client.email,
-                    wgConfigs.length,
-                    endpoint,
-                  );
-                  return (
-                    <ConfigBlock
-                      key={`wg-${inbound.id}-${endpoint}`}
-                      label={meta.label || t('pages.clients.config')}
-                      text={text}
-                      fileName={meta.fileName}
-                      qrRemark={meta.qrRemark}
-                      tagColor="cyan"
-                    />
-                  );
-                })}
-              </>
-            )}
-
-            {awgConfigs.length > 0 && client && (
-              <>
-                <Divider>{t('pages.clients.amneziaWgConfig')}</Divider>
-                {awgConfigs.map(({ inbound, endpoint, text }) => {
-                  const meta = formatTunnelConfigMeta(
-                    inbound,
-                    client.email,
-                    awgConfigs.length,
-                    endpoint,
-                  );
-                  return (
-                    <ConfigBlock
-                      key={`awg-${inbound.id}-${endpoint}`}
-                      label={meta.label || t('pages.clients.config')}
-                      text={text}
-                      fileName={meta.fileName}
-                      qrRemark={meta.qrRemark}
-                      tagColor="purple"
-                    />
-                  );
-                })}
-              </>
-            )}
           </>
         )}
       </Modal>
@@ -892,11 +515,6 @@ export default function ClientInfoModal({
               >
                 {entry.ip}
                 {entry.time ? ` (${entry.time})` : ''}
-                {entry.node ? (
-                  <span style={{ marginInlineStart: 6, opacity: 0.85, fontWeight: 600 }}>
-                    @ {entry.node}
-                  </span>
-                ) : null}
               </Tag>
             ))}
           </div>
@@ -904,20 +522,6 @@ export default function ClientInfoModal({
           <Tag>{t('tgbot.noIpRecord')}</Tag>
         )}
       </Modal>
-
-      <ClientHwidListModal
-        open={hwidsModalOpen}
-        email={client?.email}
-        hwids={clientHwids}
-        loading={hwidsLoading}
-        clearing={hwidsClearing}
-        deletingId={deletingHwidId}
-        formatDate={dateLabel}
-        onRefresh={loadHwids}
-        onClearAll={clearHwids}
-        onDelete={deleteHwid}
-        onClose={() => setHwidsModalOpen(false)}
-      />
     </>
   );
 }

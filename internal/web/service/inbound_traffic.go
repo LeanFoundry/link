@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -13,7 +14,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
-	"github.com/mhsanaei/3x-ui/v3/internal/web/runtime"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 
 	"gorm.io/gorm"
@@ -25,27 +25,15 @@ import (
 const depletedClientsClause = "reset = 0 and reset_day = 0 and reset_weekday = 0 and ((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?))"
 
 func (s *InboundService) AddTraffic(inboundTraffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (needRestart bool, clientsDisabled bool, err error) {
-	var disabledNodeIDs []int
-	var remotePlans []trafficInboundUpdatePlan
-	var renewed []string
 	err = submitTrafficWrite(func() error {
 		var inner error
-		needRestart, clientsDisabled, disabledNodeIDs, remotePlans, renewed, inner = s.addTrafficLocked(inboundTraffics, clientTraffics)
+		needRestart, clientsDisabled, inner = s.addTrafficLocked(inboundTraffics, clientTraffics)
 		return inner
 	})
-	if err != nil {
-		return
-	}
-	s.resetMtprotoClientQuotas(renewed)
-	// Off the serial writer: a hanging node must not stall traffic accounting.
-	needRestart = s.applyTrafficRemotePlans(remotePlans) || needRestart
-	if len(disabledNodeIDs) > 0 {
-		s.restartRemoteNodesOnDisable(disabledNodeIDs)
-	}
 	return
 }
 
-func (s *InboundService) addTrafficLocked(inboundTraffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (bool, bool, []int, []trafficInboundUpdatePlan, []string, error) {
+func (s *InboundService) addTrafficLocked(inboundTraffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (bool, bool, error) {
 	db := database.GetDB()
 	// Commit durable traffic before best-effort lifecycle maintenance so helper
 	// failures cannot discard usage already reported by Xray.
@@ -55,15 +43,25 @@ func (s *InboundService) addTrafficLocked(inboundTraffics []*xray.Traffic, clien
 		}
 		return s.addClientTraffic(tx, clientTraffics)
 	}); err != nil {
-		return false, false, nil, nil, nil, err
+		return false, false, err
 	}
+	needRestart, clientsDisabled := s.maintainAfterTraffic(db)
+	return needRestart, clientsDisabled, nil
+}
 
-	var (
-		needRestart          bool
-		clientsDisabled      bool
-		disabledNodeIDs      []int
-		disabledClientsCount int64
-	)
+// maintainAfterTraffic renews and disables clients after the bytes are committed, so
+// it must never fail its caller: a reported error makes the collector count them again.
+func (s *InboundService) maintainAfterTraffic(db *gorm.DB) (needRestart, clientsDisabled bool) {
+	committed := false
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Errorf("traffic lifecycle maintenance panicked after traffic commit: %v\n%s", r, debug.Stack())
+			// Committed changes that did not reach the core need a restart.
+			needRestart, clientsDisabled = committed, committed && clientsDisabled
+		}
+	}()
+
+	var disabledClientsCount int64
 	batch := newTrafficMutationBatch()
 	err := db.Transaction(func(tx *gorm.DB) error {
 		needRestart0, count, err := s.autoRenewClients(tx, batch)
@@ -74,7 +72,7 @@ func (s *InboundService) addTrafficLocked(inboundTraffics []*xray.Traffic, clien
 			logger.Debugf("%v clients renewed", count)
 		}
 
-		needRestart1, count, nodeIDs, err := s.disableInvalidClients(tx, batch)
+		needRestart1, count, err := s.disableInvalidClients(tx, batch)
 		if err != nil {
 			return fmt.Errorf("disable invalid clients: %w", err)
 		}
@@ -90,20 +88,17 @@ func (s *InboundService) addTrafficLocked(inboundTraffics []*xray.Traffic, clien
 		if count > 0 {
 			logger.Debugf("%v inbounds disabled", count)
 		}
-		if err := batch.markNodesTx(tx); err != nil {
-			return err
-		}
 		needRestart = needRestart0 || needRestart1 || needRestart2
 		clientsDisabled = disabledClientsCount > 0
-		disabledNodeIDs = nodeIDs
 		return nil
 	})
 	if err != nil {
 		logger.Warning("traffic lifecycle maintenance failed after traffic commit:", err)
-		return false, false, nil, nil, nil, nil
+		return false, false
 	}
+	committed = true
 	needRestart = needRestart || s.applyTrafficMutationBatch(batch)
-	return needRestart, clientsDisabled, disabledNodeIDs, batch.remotePlans, batch.renewedEmails, nil
+	return needRestart, clientsDisabled
 }
 
 func (s *InboundService) addInboundTraffic(tx *gorm.DB, traffics []*xray.Traffic) error {
@@ -132,11 +127,6 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 	if len(traffics) == 0 {
 		return nil
 	}
-	traffics, err = canonicalizeClientTraffic(tx, traffics)
-	if err != nil {
-		return fmt.Errorf("resolve client traffic identities: %w", err)
-	}
-
 	emails := make([]string, 0, len(traffics))
 	for _, traffic := range traffics {
 		emails = append(emails, traffic.Email)
@@ -164,11 +154,6 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 		return nil
 	}
 
-	dbClientTraffics, convertedExpiryByEmail, err := s.adjustTraffics(tx, dbClientTraffics)
-	if err != nil {
-		return err
-	}
-
 	// Index by email for O(N) merge.
 	trafficByEmail := make(map[string]*xray.ClientTraffic, len(traffics))
 	for i := range traffics {
@@ -176,6 +161,12 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 			trafficByEmail[traffics[i].Email] = traffics[i]
 		}
 	}
+
+	dbClientTraffics, convertedExpiryByEmail, err := s.adjustTraffics(tx, dbClientTraffics, trafficByEmail)
+	if err != nil {
+		return err
+	}
+
 	now := time.Now().UnixMilli()
 	// Use atomic per-row UPDATE instead of read-modify-write Save. tx.Save
 	// issues UPDATEs in slice order, which varies between concurrent callers;
@@ -217,54 +208,18 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 	return nil
 }
 
-func canonicalizeClientTraffic(tx *gorm.DB, traffics []*xray.ClientTraffic) ([]*xray.ClientTraffic, error) {
-	byEmail := make(map[string]*xray.ClientTraffic, len(traffics))
-	for _, traffic := range traffics {
-		if traffic == nil {
-			continue
-		}
-		email := traffic.Email
-		if traffic.TuicTrafficID > 0 {
-			var owner xray.ClientTraffic
-			err := tx.Select("email").Where("id = ?", traffic.TuicTrafficID).Take(&owner).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			email = owner.Email
-		}
-		current := byEmail[email]
-		if current == nil {
-			copy := *traffic
-			copy.Email = email
-			copy.TuicUUID = ""
-			copy.TuicInboundId = 0
-			byEmail[email] = &copy
-			continue
-		}
-		current.Up += traffic.Up
-		current.Down += traffic.Down
-		current.Enable = current.Enable || traffic.Enable
-	}
-	result := make([]*xray.ClientTraffic, 0, len(byEmail))
-	for _, traffic := range byEmail {
-		result = append(result, traffic)
-	}
-	return result, nil
-}
-
-func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.ClientTraffic) ([]*xray.ClientTraffic, map[string]int64, error) {
+func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.ClientTraffic, polled map[string]*xray.ClientTraffic) ([]*xray.ClientTraffic, map[string]int64, error) {
 	now := time.Now().UnixMilli()
 
 	// "Start After First Use" stores a negative expiry (the duration). On the
-	// first traffic tick it becomes an absolute deadline of now+duration. Compute
+	// first poll with traffic it becomes an absolute deadline of now+duration. Compute
 	// it once per email so every inbound the client is attached to lands on the
 	// same value (recomputing per inbound would skip all but the first one).
 	newExpiryByEmail := make(map[string]int64, len(dbClientTraffics))
 	for traffic_index := range dbClientTraffics {
-		if dbClientTraffics[traffic_index].ExpiryTime < 0 {
+		t, ok := polled[dbClientTraffics[traffic_index].Email]
+		used := ok && (t.Up > 0 || t.Down > 0)
+		if used && dbClientTraffics[traffic_index].ExpiryTime < 0 {
 			newExpiryByEmail[dbClientTraffics[traffic_index].Email] = now - dbClientTraffics[traffic_index].ExpiryTime
 		}
 	}
@@ -303,6 +258,7 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 		_ = json.Unmarshal([]byte(inbounds[inbound_index].Settings), &settings)
 		clients, ok := settings["clients"].([]any)
 		if ok {
+			clients = clientObjects(inbounds[inbound_index].Id, clients)
 			var newClients []any
 			for client_index := range clients {
 				c := clients[client_index].(map[string]any)
@@ -361,16 +317,11 @@ func (s *InboundService) adjustTraffics(tx *gorm.DB, dbClientTraffics []*xray.Cl
 // apiUserFromClient prepares a stored client object for the runtime AddUser
 // call. The copy matters twice over: the stored object keeps being mutated and
 // marshalled back into the inbound's settings, which must not gain an API-only
-// key, and shadowsocks clients carry no cipher of their own — it lives on the
-// inbound, and without it the API cannot tell which of xray's two shadowsocks
-// account types the running inbound expects.
-func apiUserFromClient(client map[string]any, cipher string) map[string]any {
+// key.
+func apiUserFromClient(client map[string]any) map[string]any {
 	user := maps.Clone(client)
 	if user == nil {
 		user = map[string]any{}
-	}
-	if cipher != "" {
-		user["cipher"] = cipher
 	}
 	return user
 }
@@ -407,13 +358,7 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB, mutationBatch *trafficMut
 		return false, 0, nil
 	}
 
-	renewLocation, locErr := (&SettingService{}).GetTimeLocation()
-	if locErr != nil || renewLocation == nil {
-		// Falling back to UTC keeps renewals happening; the alternative is
-		// skipping them entirely because a setting could not be read.
-		logger.Warning("autoRenewClients: could not read the panel time zone, using UTC:", locErr)
-		renewLocation = time.UTC
-	}
+	renewLocation := time.Local
 
 	var inbound_ids []int
 	var inbounds []*model.Inbound
@@ -470,17 +415,18 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB, mutationBatch *trafficMut
 		trafficByEmail[traffics[i].Email] = traffics[i]
 		trafficWasEnabled[traffics[i].Email] = traffics[i].Enable
 	}
+	operatorDisabled, err := operatorDisabledEmails(tx, renewEmails)
+	if err != nil {
+		return false, 0, err
+	}
 	renewedEmails := make([]string, 0, len(traffics))
 	for inbound_index := range inbounds {
 		settings := map[string]any{}
 		_ = json.Unmarshal([]byte(inbounds[inbound_index].Settings), &settings)
 		clients, _ := settings["clients"].([]any)
+		clients = clientObjects(inbounds[inbound_index].Id, clients)
 		if len(clients) == 0 {
 			continue
-		}
-		cipher := ""
-		if inbounds[inbound_index].Protocol == model.Shadowsocks {
-			cipher, _ = settings["method"].(string)
 		}
 		for client_index := range clients {
 			c := clients[client_index].(map[string]any)
@@ -508,7 +454,7 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB, mutationBatch *trafficMut
 				traffic.Up = 0
 				renewedEmails = append(renewedEmails, email)
 			}
-			if !trafficWasEnabled[email] {
+			if !trafficWasEnabled[email] && !operatorDisabled[email] {
 				traffic.Enable = true
 				c["enable"] = true
 				key := inboundClientKey{inboundID: inbounds[inbound_index].Id, email: email}
@@ -520,7 +466,7 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB, mutationBatch *trafficMut
 							client  map[string]any
 						}{
 							inbound: *inbounds[inbound_index],
-							client:  apiUserFromClient(c, cipher),
+							client:  apiUserFromClient(c),
 						})
 				}
 			}
@@ -554,17 +500,7 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB, mutationBatch *trafficMut
 	if err != nil {
 		return false, 0, err
 	}
-	// A renewed client starts a fresh quota window: drop the cross-panel rows
-	// too, or the stale pushed totals would re-deplete it immediately.
-	if err = clearGlobalTraffic(tx, renewedEmails...); err != nil {
-		return false, 0, err
-	}
-	mutationBatch.renewedEmails = append(mutationBatch.renewedEmails, renewedEmails...)
 	for _, clientToAdd := range clientsToAdd {
-		if clientToAdd.inbound.NodeID != nil {
-			mutationBatch.addNode(*clientToAdd.inbound.NodeID)
-			continue
-		}
 		mutationBatch.localPlans = append(mutationBatch.localPlans, trafficLocalApplyPlan{
 			action: trafficAddUser, inbound: clientToAdd.inbound, client: clientToAdd.client,
 		})
@@ -636,33 +572,15 @@ func (s *InboundService) UpdateClientStat(tx *gorm.DB, email string, client *mod
 }
 
 func (s *InboundService) DelClientStat(tx *gorm.DB, email string) error {
-	if err := adjustGroupBaselinesForRemovedTraffic(tx, []string{email}); err != nil {
-		return err
-	}
-	if err := tx.Where("email = ?", email).Delete(xray.ClientTraffic{}).Error; err != nil {
-		return err
-	}
-	if err := clearGlobalTraffic(tx, email); err != nil {
-		return err
-	}
-	return tx.Where("email = ?", email).Delete(&model.NodeClientTraffic{}).Error
+	return tx.Where("email = ?", email).Delete(xray.ClientTraffic{}).Error
 }
 
 func (s *InboundService) delClientStatsByEmails(tx *gorm.DB, emails []string) error {
-	if err := adjustGroupBaselinesForRemovedTraffic(tx, emails); err != nil {
-		return err
-	}
 	const chunk = 400
 	for start := 0; start < len(emails); start += chunk {
 		end := min(start+chunk, len(emails))
 		batch := emails[start:end]
 		if err := tx.Where("email IN ?", batch).Delete(xray.ClientTraffic{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("email IN ?", batch).Delete(&model.ClientGlobalTraffic{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("email IN ?", batch).Delete(&model.NodeClientTraffic{}).Error; err != nil {
 			return err
 		}
 	}
@@ -672,88 +590,50 @@ func (s *InboundService) delClientStatsByEmails(tx *gorm.DB, emails []string) er
 func (s *InboundService) ResetClientTrafficByEmail(clientEmail string) error {
 	err := submitTrafficWrite(func() error {
 		return database.GetDB().Transaction(func(tx *gorm.DB) error {
-			if err := adjustGroupBaselinesForRemovedTraffic(tx, []string{clientEmail}); err != nil {
-				return err
-			}
-			if err := clearGlobalTraffic(tx, clientEmail); err != nil {
-				return err
-			}
-			if err := tx.Model(xray.ClientTraffic{}).
+			return tx.Model(xray.ClientTraffic{}).
 				Where("email = ?", clientEmail).
-				Updates(map[string]any{"enable": true, "up": 0, "down": 0}).Error; err != nil {
-				return err
-			}
-			return tx.Where("email = ?", clientEmail).Delete(&model.NodeClientTraffic{}).Error
+				Updates(map[string]any{"enable": true, "up": 0, "down": 0}).Error
 		})
 	})
-	if err == nil {
-		s.resetMtprotoClientQuota(clientEmail)
-	}
 	return err
 }
 
 func (s *InboundService) ResetClientTraffic(id int, clientEmail string) (needRestart bool, err error) {
-	var ownNode *int
 	err = submitTrafficWrite(func() error {
 		var inner error
-		needRestart, ownNode, inner = s.resetClientTrafficLocked(id, clientEmail)
+		needRestart, inner = s.resetClientTrafficLocked(id, clientEmail)
 		return inner
 	})
-	if err == nil {
-		s.resetMtprotoClientQuota(clientEmail)
-		// Siblings on other nodes are delivered by their own inbound's reset.
-		if ownNode != nil {
-			s.deliverNodeResetsNow([]int{*ownNode})
-		}
-	}
 	return
 }
 
-func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (bool, *int, error) {
+func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (bool, error) {
 	needRestart := false
 	var reenablePlan *trafficLocalApplyPlan
-	var reenableNodeID *int
 
 	traffic, err := s.GetClientTrafficByEmail(clientEmail)
 	if err != nil {
-		return false, nil, err
+		return false, err
 	}
 
 	if !traffic.Enable {
 		inbound, err := s.GetInbound(id)
 		if err != nil {
-			return false, nil, err
+			return false, err
 		}
 		clients, err := s.GetClients(inbound)
 		if err != nil {
-			return false, nil, err
+			return false, err
 		}
 		for _, client := range clients {
 			if client.Email == clientEmail && client.Enable {
-				cipher := ""
-				if string(inbound.Protocol) == "shadowsocks" {
-					var oldSettings map[string]any
-					err = json.Unmarshal([]byte(inbound.Settings), &oldSettings)
-					if err != nil {
-						return false, nil, err
-					}
-					cipher, _ = oldSettings["method"].(string)
-				}
 				clientMap := map[string]any{
-					"email":    client.Email,
-					"id":       client.ID,
-					"auth":     client.Auth,
-					"security": client.Security,
-					"flow":     client.Flow,
-					"password": client.Password,
-					"cipher":   cipher,
-					"reverse":  client.Reverse,
+					"email":   client.Email,
+					"id":      client.ID,
+					"flow":    client.Flow,
+					"reverse": client.Reverse,
 				}
-				if inbound.NodeID != nil {
-					reenableNodeID = inbound.NodeID
-				} else {
-					reenablePlan = &trafficLocalApplyPlan{action: trafficAddUser, inbound: *inbound, client: clientMap}
-				}
+				reenablePlan = &trafficLocalApplyPlan{action: trafficAddUser, inbound: *inbound, client: clientMap}
 				break
 			}
 		}
@@ -765,24 +645,11 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 
 	db := database.GetDB()
 	now := time.Now().UnixMilli()
-	inbound, err := s.GetInbound(id)
-	if err != nil {
-		return false, nil, err
+	if _, err := s.GetInbound(id); err != nil {
+		return false, err
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := adjustGroupBaselinesForRemovedTraffic(tx, []string{clientEmail}); err != nil {
-			return err
-		}
 		if err := tx.Save(traffic).Error; err != nil {
-			return err
-		}
-		if err := clearGlobalTraffic(tx, clientEmail); err != nil {
-			return err
-		}
-		if err := tx.Where("email = ?", clientEmail).Delete(&model.NodeClientTraffic{}).Error; err != nil {
-			return err
-		}
-		if _, err := queueNodeResets(tx, []string{clientEmail}); err != nil {
 			return err
 		}
 		if err := tx.Model(model.Inbound{}).
@@ -790,19 +657,13 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 			Update("last_traffic_reset_time", now).Error; err != nil {
 			return err
 		}
-		if reenableNodeID != nil {
-			return (&NodeService{}).MarkNodeDirtyTx(tx, *reenableNodeID)
-		}
-		if inbound != nil && inbound.NodeID != nil {
-			return (&NodeService{}).MarkNodeDirtyTx(tx, *inbound.NodeID)
-		}
 		return nil
 	}); err != nil {
-		return false, nil, err
+		return false, err
 	}
 
 	if reenablePlan != nil {
-		rt, err := s.runtimeFor(&reenablePlan.inbound)
+		rt, err := s.localRuntime()
 		if err != nil {
 			needRestart = true
 		} else if err := rt.AddUser(context.Background(), &reenablePlan.inbound, reenablePlan.client); err != nil {
@@ -813,20 +674,13 @@ func (s *InboundService) resetClientTrafficLocked(id int, clientEmail string) (b
 		}
 	}
 
-	if inbound != nil {
-		return needRestart, inbound.NodeID, nil
-	}
-	return needRestart, nil, nil
+	return needRestart, nil
 }
 
 func (s *InboundService) ResetAllTraffics() error {
-	err := submitTrafficWrite(func() error {
+	return submitTrafficWrite(func() error {
 		return s.resetAllTrafficsLocked()
 	})
-	if err == nil {
-		s.propagateResetAllTrafficsToNodes()
-	}
-	return err
 }
 
 func (s *InboundService) resetAllTrafficsLocked() error {
@@ -842,57 +696,17 @@ func (s *InboundService) resetAllTrafficsLocked() error {
 		}).Error
 }
 
-// propagateResetAllTrafficsToNodes tells every node to zero its own counters.
-// Kept OUT of the traffic-writer transaction: each remote call can block up to
-// remoteHTTPTimeout, and holding the single serial writer across N such calls
-// stalls traffic accounting and drops the deltas of every concurrent poll.
-func (s *InboundService) propagateResetAllTrafficsToNodes() {
-	nodes, err := (&NodeService{}).GetAll()
-	if err != nil {
-		return
-	}
-	ids := make([]int, len(nodes))
-	for i, node := range nodes {
-		ids[i] = node.Id
-	}
-	fanoutInboundResults(ids, nodeFanoutConcurrency, func(i int) struct{} {
-		if rt, err := runtime.GetManager().RuntimeFor(&ids[i]); err == nil {
-			if e := rt.ResetAllTraffics(context.Background()); e != nil {
-				logger.Warning("ResetAllTraffics: remote propagation to", rt.Name(), "failed:", e)
-			}
-		}
-		return struct{}{}
-	})
-}
-
 func (s *InboundService) ResetInboundTraffic(id int) error {
-	var inbound *model.Inbound
-	if err := submitTrafficWrite(func() error {
+	return submitTrafficWrite(func() error {
 		db := database.GetDB()
 		if err := db.Model(model.Inbound{}).
 			Where("id = ?", id).
 			Updates(map[string]any{"up": 0, "down": 0}).Error; err != nil {
 			return err
 		}
-		var err error
-		inbound, err = s.GetInbound(id)
-		if err != nil {
-			return err
-		}
-		return nil
-	}); err != nil {
+		_, err := s.GetInbound(id)
 		return err
-	}
-	if inbound != nil && inbound.NodeID != nil {
-		if rt, rterr := s.runtimeFor(inbound); rterr == nil {
-			if e := rt.ResetInboundTraffic(context.Background(), inbound); e != nil {
-				logger.Warning("ResetInboundTraffic: remote propagation to", rt.Name(), "failed:", e)
-			}
-		} else {
-			logger.Warning("ResetInboundTraffic: runtime lookup failed:", rterr)
-		}
-	}
-	return nil
+	})
 }
 
 func (s *InboundService) DelDepletedClients(id int) (err error) {
@@ -959,21 +773,21 @@ func (s *InboundService) DelDepletedClients(id int) (err error) {
 			if removed == 0 {
 				continue
 			}
-			if len(newClients) == 0 {
+			// An emptied inbound goes too, unless a connection would be left pointing at nothing.
+			connections, cErr := connectionsUsing(tx, inbound.Id)
+			if cErr != nil {
+				return cErr
+			}
+			if len(newClients) == 0 && len(connections) == 0 {
 				deletedInbounds = append(deletedInbounds, *inbound)
 				if err := s.clientService.DetachInbound(tx, inbound.Id); err != nil {
-					return err
-				}
-				if _, err := database.DeleteHosts(tx, "inbound_id = ?", inbound.Id); err != nil {
 					return err
 				}
 				if err := tx.Delete(model.Inbound{}, inbound.Id).Error; err != nil {
 					return err
 				}
-				if inbound.NodeID != nil {
-					if err := (&NodeService{}).MarkNodeDirtyTx(tx, *inbound.NodeID); err != nil {
-						return err
-					}
+				if err := database.PruneOrphanedInboundFallbacks(tx); err != nil {
+					return err
 				}
 				continue
 			}
@@ -992,11 +806,6 @@ func (s *InboundService) DelDepletedClients(id int) (err error) {
 			}
 			if err := s.clientService.SyncInbound(tx, inbound.Id, survivingClients); err != nil {
 				return err
-			}
-			if inbound.NodeID != nil {
-				if err := (&NodeService{}).MarkNodeDirtyTx(tx, *inbound.NodeID); err != nil {
-					return err
-				}
 			}
 		}
 
@@ -1042,7 +851,7 @@ func (s *InboundService) DelDepletedClients(id int) (err error) {
 	}
 	for i := range deletedInbounds {
 		inbound := &deletedInbounds[i]
-		if rt, rtErr := s.runtimeFor(inbound); rtErr != nil {
+		if rt, rtErr := s.localRuntime(); rtErr != nil {
 			logger.Warning("DelDepletedClients: runtime lookup failed after commit:", rtErr)
 		} else if rtErr = rt.DelInbound(context.Background(), inbound); rtErr != nil && !xray.IsMissingHandlerErr(rtErr) {
 			logger.Warning("DelDepletedClients: runtime cleanup failed after commit:", rtErr)
@@ -1054,40 +863,6 @@ func (s *InboundService) DelDepletedClients(id int) (err error) {
 		}
 	}
 	return nil
-}
-
-// ClientsTable migrates legacy JSON at startup; normal writes synchronize these
-// records. Never fall back to settings JSON, which can retain stale ownership.
-func (s *InboundService) GetClientTrafficTgBot(tgId int64) ([]*xray.ClientTraffic, error) {
-	if tgId <= 0 {
-		return nil, nil
-	}
-	type row struct {
-		xray.ClientTraffic
-		ClientEnable bool
-		ClientUUID   string
-		ClientSubID  string
-	}
-	var rows []row
-	err := database.GetDB().Table("clients").
-		Select("client_traffics.*, clients.enable AS client_enable, clients.uuid AS client_uuid, clients.sub_id AS client_sub_id").
-		Joins("JOIN client_traffics ON client_traffics.email = clients.email").
-		Where("clients.tg_id = ?", tgId).
-		Where("EXISTS (SELECT 1 FROM client_inbounds JOIN inbounds ON inbounds.id = client_inbounds.inbound_id WHERE client_inbounds.client_id = clients.id)").
-		Order("clients.id ASC").
-		Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	traffics := make([]*xray.ClientTraffic, 0, len(rows))
-	for i := range rows {
-		traffic := &rows[i].ClientTraffic
-		traffic.Enable = rows[i].ClientEnable
-		traffic.UUID = rows[i].ClientUUID
-		traffic.SubId = rows[i].ClientSubID
-		traffics = append(traffics, traffic)
-	}
-	return traffics, nil
 }
 
 // BumpClientsLastOnline sets client_traffics.last_online to now for the given
@@ -1126,7 +901,6 @@ func (s *InboundService) GetActiveClientTraffics(emails []string) ([]*xray.Clien
 		}
 		traffics = append(traffics, page...)
 	}
-	overlayGlobalTraffic(db, traffics)
 	return traffics, nil
 }
 
@@ -1144,7 +918,6 @@ func (s *InboundService) GetAllClientTraffics() ([]*xray.ClientTraffic, error) {
 	if err := db.Model(xray.ClientTraffic{}).Find(&traffics).Error; err != nil {
 		return nil, err
 	}
-	overlayGlobalTraffic(db, traffics)
 	return traffics, nil
 }
 
@@ -1184,7 +957,6 @@ func (s *InboundService) GetClientTrafficByEmail(email string) (traffic *xray.Cl
 	if len(traffics) == 0 {
 		return nil, nil
 	}
-	overlayGlobalTraffic(db, traffics)
 	t := traffics[0]
 
 	if rec, rErr := s.clientService.GetRecordByEmail(db, email); rErr == nil && rec != nil {
@@ -1248,7 +1020,7 @@ func (s *InboundService) SearchClientTraffic(query string) (traffic *xray.Client
 	}
 
 	for _, client := range clients {
-		if (client.ID == query || client.Password == query) && client.Email != "" {
+		if (client.ID == query) && client.Email != "" {
 			traffic.Email = client.Email
 			break
 		}

@@ -3,6 +3,8 @@ package controller
 import (
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -57,12 +59,15 @@ func TestLoginLimiterBlocksAfterConfiguredFailures(t *testing.T) {
 	limiter.now = func() time.Time { return now }
 
 	for i := range 4 {
+		if _, ok := limiter.allow("192.0.2.10", "admin"); !ok {
+			t.Fatalf("attempt %d should be allowed", i+1)
+		}
 		if _, blocked := limiter.registerFailure("192.0.2.10", "Admin"); blocked {
 			t.Fatalf("failure %d should not block yet", i+1)
 		}
-		if _, ok := limiter.allow("192.0.2.10", "admin"); !ok {
-			t.Fatalf("failure %d should still allow login attempts", i+1)
-		}
+	}
+	if _, ok := limiter.allow("192.0.2.10", "admin"); !ok {
+		t.Fatal("the fifth attempt should still be allowed")
 	}
 
 	blockedUntil, blocked := limiter.registerFailure("192.0.2.10", "ADMIN")
@@ -116,5 +121,29 @@ func TestLoginLimiterSeparatesIPAndUsername(t *testing.T) {
 	}
 	if _, ok := limiter.allow("192.0.2.10", "other-admin"); !ok {
 		t.Fatal("different username should not be blocked")
+	}
+}
+
+// Requests that arrive together must not all reach the password check.
+func TestLoginLimiterCountsAttemptsStillInFlight(t *testing.T) {
+	limiter := newLoginLimiter(5, 5*time.Minute, 15*time.Minute)
+
+	var admitted atomic.Int32
+	var wg sync.WaitGroup
+	for range 200 {
+		wg.Go(func() {
+			if _, ok := limiter.allow("192.0.2.10", "admin"); ok {
+				admitted.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got := admitted.Load(); got != 5 {
+		t.Fatalf("admitted %d concurrent attempts, want 5", got)
+	}
+
+	limiter.registerSuccess("192.0.2.10", "admin")
+	if _, ok := limiter.allow("192.0.2.10", "admin"); !ok {
+		t.Fatal("a successful login must release its reservation")
 	}
 }

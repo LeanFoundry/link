@@ -1,5 +1,5 @@
 // Package locale provides internationalization (i18n) support for the 3x-ui web panel,
-// including translation loading, localization, and middleware for web and bot interfaces.
+// including translation loading, localization, and middleware for the web interface.
 package locale
 
 import (
@@ -15,38 +15,23 @@ import (
 	"golang.org/x/text/language"
 )
 
-var (
-	i18nBundle   *i18n.Bundle
-	LocalizerWeb *i18n.Localizer
-	LocalizerBot *i18n.Localizer
-)
+var i18nBundle *i18n.Bundle
 
 // I18nType represents the type of interface for internationalization.
 type I18nType string
 
 const (
-	Bot I18nType = "bot" // Bot interface type
 	Web I18nType = "web" // Web interface type
 )
 
-// SettingService interface defines methods for accessing locale settings.
-type SettingService interface {
-	GetTgLang() (string, error)
-}
-
 // InitLocalizer initializes the internationalization system with embedded translation files.
-func InitLocalizer(i18nFS fs.FS, settingService SettingService) error {
+func InitLocalizer(i18nFS fs.FS) error {
 	// set default bundle to English
 	i18nBundle = i18n.NewBundle(language.MustParse("en-US"))
 	i18nBundle.RegisterUnmarshalFunc("json", json.Unmarshal)
 
 	// parse files
 	if err := parseTranslationFiles(i18nFS, i18nBundle); err != nil {
-		return err
-	}
-
-	// setup bot locale
-	if err := initTGBotLocalizer(settingService); err != nil {
 		return err
 	}
 
@@ -69,32 +54,17 @@ func createTemplateData(params []string, separator ...string) map[string]any {
 	return templateData
 }
 
-// I18n retrieves a localized message for the given key and type.
-// It supports both bot and web contexts, with optional template parameters.
+// localize retrieves a localized message for the given key and type, with template parameters.
 // Returns the localized message or an empty string if localization fails.
-func I18n(i18nType I18nType, key string, params ...string) string {
-	var localizer *i18n.Localizer
-
-	switch i18nType {
-	case "bot":
-		localizer = LocalizerBot
-	case "web":
-		localizer = LocalizerWeb
-	default:
+func localize(localizer *i18n.Localizer, i18nType I18nType, key string, params ...string) string {
+	if i18nType != Web {
 		logger.Errorf("Invalid type for I18n: %s", i18nType)
 		return ""
 	}
 
-	templateData := createTemplateData(params)
-
-	if localizer == nil {
-		// Fallback to key if localizer not ready; prevents nil panic on pages like sub
-		return key
-	}
-
 	msg, err := localizer.Localize(&i18n.LocalizeConfig{
 		MessageID:    key,
-		TemplateData: templateData,
+		TemplateData: createTemplateData(params),
 	})
 	if err != nil {
 		logger.Errorf("Failed to localize message: %v", err)
@@ -129,17 +99,6 @@ func I18nForLang(lang string, key string, params ...string) string {
 	return msg
 }
 
-// initTGBotLocalizer initializes the bot localizer with the configured language.
-func initTGBotLocalizer(settingService SettingService) error {
-	botLang, err := settingService.GetTgLang()
-	if err != nil {
-		return err
-	}
-
-	LocalizerBot = i18n.NewLocalizer(i18nBundle, botLang)
-	return nil
-}
-
 // LocalizerMiddleware returns a Gin middleware that sets up localization for web requests.
 // It determines the user's language from cookies or Accept-Language header,
 // creates a localizer instance, and stores it in the Gin context for use in handlers.
@@ -163,10 +122,12 @@ func LocalizerMiddleware() gin.HandlerFunc {
 			lang = c.GetHeader("Accept-Language")
 		}
 
-		LocalizerWeb = i18n.NewLocalizer(i18nBundle, lang)
+		localizer := i18n.NewLocalizer(i18nBundle, lang)
 
-		c.Set("localizer", LocalizerWeb)
-		c.Set("I18n", I18n)
+		c.Set("localizer", localizer)
+		c.Set("I18n", func(i18nType I18nType, key string, params ...string) string {
+			return localize(localizer, i18nType, key, params...)
+		})
 		c.Next()
 	}
 }

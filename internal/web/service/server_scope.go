@@ -10,7 +10,7 @@ import (
 const containerHistoryPrefix = "lxc-v1/"
 
 func scopedMetric(metric string) bool {
-	return metric == "cpu" || metric == "swap"
+	return metric == "cpu"
 }
 
 func (s *ServerService) systemMetricKey(metric string) string {
@@ -29,15 +29,13 @@ func (s *ServerService) systemMetricKey(metric string) string {
 	return metric
 }
 
-// Scope metadata applies only to CPU, swap and uptime.
+// Scope metadata applies only to CPU and uptime.
 func applyLXCStats(status *Status, sample *sys.LXCStats) {
 	status.ResourceScope = sample.Scope
 	status.UnavailableMetrics = append([]string(nil), sample.Unavailable...)
 	status.Cpu = sample.CPU
 	status.CpuCores = sample.CPUs
 	status.LogicalPro = sample.CPUs
-	status.Swap.Current = sample.SwapUsed
-	status.Swap.Total = sample.SwapTotal
 	status.Uptime = sample.Uptime
 }
 

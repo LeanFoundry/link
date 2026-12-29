@@ -24,17 +24,14 @@ type pagingSeed struct {
 	used       int64
 	subID      string
 	uuid       string
-	password   string
-	auth       string
 	comment    string
-	group      string
 	tgID       int64
 	reset      int
 	lastOnline int64
 	inbounds   []int
 }
 
-// seedPagingClients writes one vless and one trojan inbound plus a fixed client
+// seedPagingClients writes two vless inbounds plus a fixed client
 // set covering every bucket, sort key and search field ListPaged supports.
 // Returns "now" so the expectations can be phrased relative to it.
 func seedPagingClients(t *testing.T) (int64, []pagingSeed) {
@@ -43,8 +40,8 @@ func seedPagingClients(t *testing.T) (int64, []pagingSeed) {
 	now := time.Now().UnixMilli()
 
 	vless := &model.Inbound{UserId: 1, Tag: "in-vless", Enable: true, Port: 40001, Protocol: model.VLESS, Settings: `{"clients":[]}`}
-	trojan := &model.Inbound{UserId: 1, Tag: "in-trojan", Enable: true, Port: 40002, Protocol: model.Trojan, Settings: `{"clients":[]}`}
-	for _, ib := range []*model.Inbound{vless, trojan} {
+	second := &model.Inbound{UserId: 1, Tag: "in-vless-2", Enable: true, Port: 40002, Protocol: model.VLESS, Settings: `{"clients":[]}`}
+	for _, ib := range []*model.Inbound{vless, second} {
 		if err := db.Create(ib).Error; err != nil {
 			t.Fatalf("create inbound %s: %v", ib.Tag, err)
 		}
@@ -52,17 +49,17 @@ func seedPagingClients(t *testing.T) (int64, []pagingSeed) {
 
 	seeds := []pagingSeed{
 		{email: "alpha@x", enable: true, totalGB: 0, expiryTime: 0, used: 5 * pagingGB, subID: "sub-alpha", uuid: "uuid-alpha", inbounds: []int{vless.Id}, lastOnline: now - 10*pagingDay},
-		{email: "bravo@x", enable: true, totalGB: 10 * pagingGB, expiryTime: now + 30*pagingDay, used: pagingGB, password: "pw-bravo", inbounds: []int{vless.Id, trojan.Id}, lastOnline: now - pagingDay},
-		{email: "charlie@x", enable: true, totalGB: 10 * pagingGB, expiryTime: now + 30*pagingDay, used: 10 * pagingGB, auth: "auth-charlie", inbounds: []int{trojan.Id}},
+		{email: "bravo@x", enable: true, totalGB: 10 * pagingGB, expiryTime: now + 30*pagingDay, used: pagingGB, inbounds: []int{vless.Id, second.Id}, lastOnline: now - pagingDay},
+		{email: "charlie@x", enable: true, totalGB: 10 * pagingGB, expiryTime: now + 30*pagingDay, used: 10 * pagingGB, inbounds: []int{second.Id}},
 		{email: "delta@x", enable: true, totalGB: 10 * pagingGB, expiryTime: now - pagingDay, used: pagingGB, inbounds: []int{vless.Id}},
 		{email: "echo@x", enable: false, totalGB: 10 * pagingGB, expiryTime: now + 30*pagingDay, inbounds: []int{vless.Id}},
-		{email: "foxtrot@x", enable: false, totalGB: 10 * pagingGB, expiryTime: now - pagingDay, inbounds: []int{trojan.Id}},
+		{email: "foxtrot@x", enable: false, totalGB: 10 * pagingGB, expiryTime: now - pagingDay, inbounds: []int{second.Id}},
 		{email: "golf@x", enable: true, totalGB: 10 * pagingGB, expiryTime: now + 2*pagingDay, inbounds: []int{vless.Id}},
 		{email: "hotel@x", enable: true, totalGB: 10 * pagingGB, expiryTime: now + 30*pagingDay, used: 10*pagingGB - pagingGB/2, inbounds: []int{vless.Id}},
 		{email: "india@x", enable: true, totalGB: 0, expiryTime: -5 * pagingDay, inbounds: []int{vless.Id}},
-		{email: "juliet@x", enable: true, comment: " vip customer ", group: "VIP", tgID: 555, reset: 7, inbounds: []int{vless.Id}},
-		{email: "kilo_1@x", enable: true, group: "vip", inbounds: nil},
-		{email: "kilo1@x", enable: true, inbounds: []int{trojan.Id}},
+		{email: "juliet@x", enable: true, comment: " vip customer ", tgID: 555, reset: 7, inbounds: []int{vless.Id}},
+		{email: "kilo_1@x", enable: true, inbounds: nil},
+		{email: "kilo1@x", enable: true, inbounds: []int{second.Id}},
 	}
 
 	for i, s := range seeds {
@@ -70,10 +67,7 @@ func seedPagingClients(t *testing.T) (int64, []pagingSeed) {
 			Email:      s.email,
 			SubID:      s.subID,
 			UUID:       s.uuid,
-			Password:   s.password,
-			Auth:       s.auth,
 			Comment:    s.comment,
-			Group:      s.group,
 			TgID:       s.tgID,
 			Reset:      s.reset,
 			Enable:     s.enable,
@@ -183,8 +177,8 @@ func TestListPagedFilters(t *testing.T) {
 		},
 		{
 			name:   "protocol filter follows the attachments",
-			params: ClientPageParams{PageSize: 50, Protocol: "trojan"},
-			want:   []string{"bravo@x", "charlie@x", "foxtrot@x", "kilo1@x"},
+			params: ClientPageParams{PageSize: 50, Protocol: "vless"},
+			want:   []string{"alpha@x", "bravo@x", "charlie@x", "delta@x", "echo@x", "foxtrot@x", "golf@x", "hotel@x", "india@x", "juliet@x", "kilo1@x"},
 		},
 		{
 			name:   "inbound filter follows the attachments",
@@ -212,16 +206,6 @@ func TestListPagedFilters(t *testing.T) {
 			want:   []string{"alpha@x"},
 		},
 		{
-			name:   "search matches the password",
-			params: ClientPageParams{PageSize: 50, Search: "pw-bravo"},
-			want:   []string{"bravo@x"},
-		},
-		{
-			name:   "search matches the auth",
-			params: ClientPageParams{PageSize: 50, Search: "auth-charlie"},
-			want:   []string{"charlie@x"},
-		},
-		{
 			name:   "search matches the comment",
 			params: ClientPageParams{PageSize: 50, Search: "vip customer"},
 			want:   []string{"juliet@x"},
@@ -232,18 +216,8 @@ func TestListPagedFilters(t *testing.T) {
 			want:   []string{"juliet@x"},
 		},
 		{
-			name:   "group filter is case insensitive",
-			params: ClientPageParams{PageSize: 50, Group: "vip"},
-			want:   []string{"juliet@x", "kilo_1@x"},
-		},
-		{
 			name:   "hasComment yes",
 			params: ClientPageParams{PageSize: 50, HasComment: "yes"},
-			want:   []string{"juliet@x"},
-		},
-		{
-			name:   "hasTgId yes",
-			params: ClientPageParams{PageSize: 50, HasTgID: "yes"},
 			want:   []string{"juliet@x"},
 		},
 		{
@@ -263,7 +237,7 @@ func TestListPagedFilters(t *testing.T) {
 		},
 		{
 			name:   "filters combine with AND",
-			params: ClientPageParams{PageSize: 50, Filter: "depleted", Protocol: "trojan"},
+			params: ClientPageParams{PageSize: 50, Filter: "depleted", Inbound: "2"},
 			want:   []string{"charlie@x", "foxtrot@x"},
 		},
 	}
@@ -435,12 +409,6 @@ func TestListPagedRowContents(t *testing.T) {
 			t.Fatalf("used = %d, want %d", got.Up+got.Down, want)
 		}
 	})
-
-	t.Run("groups list every name in use", func(t *testing.T) {
-		if !slices.Equal(resp.Groups, []string{"vip", "VIP"}) && !slices.Equal(resp.Groups, []string{"VIP", "vip"}) {
-			t.Fatalf("groups = %v, want VIP and vip", resp.Groups)
-		}
-	})
 }
 
 func TestListPagedSummary(t *testing.T) {
@@ -528,39 +496,6 @@ func TestListPagedSummaryEmailListsAreCapped(t *testing.T) {
 	}
 }
 
-func TestListPagedGlobalTrafficOverlay(t *testing.T) {
-	svc, inboundSvc, settingSvc := setupPagingServices(t)
-	seedPagingClients(t)
-
-	// bravo has used 1GB of its 10GB locally; a master reporting 10GB of
-	// cross-panel usage has to move it into the depleted bucket.
-	if err := inboundSvc.AcceptGlobalTraffic("master-guid", []*xray.ClientTraffic{
-		{Email: "bravo@x", Up: 4 * pagingGB, Down: 6 * pagingGB},
-	}); err != nil {
-		t.Fatalf("AcceptGlobalTraffic: %v", err)
-	}
-
-	resp, err := svc.ListPaged(inboundSvc, settingSvc, ClientPageParams{PageSize: 50, Filter: "depleted"})
-	if err != nil {
-		t.Fatalf("ListPaged: %v", err)
-	}
-	want := []string{"bravo@x", "charlie@x", "delta@x", "foxtrot@x"}
-	if got := pagedEmails(resp.Items); !slices.Equal(got, want) {
-		t.Fatalf("depleted = %v, want %v", got, want)
-	}
-	if resp.Summary.DepletedCount != 4 {
-		t.Fatalf("depletedCount = %d, want 4", resp.Summary.DepletedCount)
-	}
-	for _, it := range resp.Items {
-		if it.Email != "bravo@x" {
-			continue
-		}
-		if it.Traffic == nil || it.Traffic.Up+it.Traffic.Down != 10*pagingGB {
-			t.Fatalf("bravo traffic = %+v, want the overlaid 10GB", it.Traffic)
-		}
-	}
-}
-
 func TestClientQueryOnlineEmails(t *testing.T) {
 	_, _, _ = setupPagingServices(t)
 	seedPagingClients(t)
@@ -631,21 +566,16 @@ func TestListPagedEmptyPanel(t *testing.T) {
 	if resp.Summary.Active != 0 || resp.Summary.DepletedCount != 0 {
 		t.Fatalf("summary = %+v, want zeroed counters", resp.Summary)
 	}
-	if resp.Groups == nil {
-		t.Fatal("groups = nil, want an empty list so the filter drawer renders")
-	}
 }
 
 // SQLite's LOWER() folds ASCII only, so non-ASCII capitals must still match.
 func TestListPagedNonASCIICase(t *testing.T) {
 	svc, inboundSvc, settingSvc := setupPagingServices(t)
-	rec := model.ClientRecord{Email: "lima@x", Comment: "Привет", Group: "Тест", Enable: true}
+	rec := model.ClientRecord{Email: "lima@x", Comment: "Привет", Enable: true}
 	if err := database.GetDB().Create(&rec).Error; err != nil {
 		t.Fatalf("create client: %v", err)
 	}
 	for name, params := range map[string]ClientPageParams{
-		"group":             {PageSize: 50, Group: "Тест"},
-		"group other case":  {PageSize: 50, Group: "ТЕСТ"},
 		"search":            {PageSize: 50, Search: "Привет"},
 		"search lower case": {PageSize: 50, Search: "привет"},
 		"search upper case": {PageSize: 50, Search: "ПРИВЕТ"},

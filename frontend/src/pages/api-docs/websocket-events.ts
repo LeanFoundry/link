@@ -14,8 +14,6 @@ const eventTypes = [
   'traffic',
   'client_stats',
   'inbounds',
-  'outbounds',
-  'nodes',
   'notification',
   'xray_state',
   'invalidate',
@@ -24,7 +22,6 @@ const eventTypes = [
 const timestamp = 1735689600000;
 const int64 = { type: 'integer', format: 'int64' };
 const stringArray = { type: 'array', items: { type: 'string' } };
-const stringArrayMap = { type: 'object', additionalProperties: stringArray };
 const timestampMap = { type: 'object', additionalProperties: int64 };
 const currentTotal = {
   type: 'object',
@@ -40,12 +37,10 @@ const statusPayloadSchema = {
     'logicalPro',
     'cpuSpeedMhz',
     'mem',
-    'swap',
     'disk',
     'diskIO',
     'diskTraffic',
     'xray',
-    'amneziawg',
     'panelVersion',
     'panelGuid',
     'uptime',
@@ -54,7 +49,6 @@ const statusPayloadSchema = {
     'udpCount',
     'netIO',
     'netTraffic',
-    'publicIP',
     'appStats',
   ],
   properties: {
@@ -63,7 +57,6 @@ const statusPayloadSchema = {
     logicalPro: { type: 'integer' },
     cpuSpeedMhz: { type: 'number' },
     mem: currentTotal,
-    swap: currentTotal,
     disk: currentTotal,
     diskIO: {
       type: 'object',
@@ -84,11 +77,6 @@ const statusPayloadSchema = {
         version: { type: 'string' },
       },
     },
-    amneziawg: {
-      type: 'object',
-      required: ['configured', 'running'],
-      properties: { configured: { type: 'boolean' }, running: { type: 'boolean' } },
-    },
     panelVersion: { type: 'string' },
     panelGuid: { type: 'string' },
     uptime: int64,
@@ -105,11 +93,6 @@ const statusPayloadSchema = {
       required: ['sent', 'recv', 'pktSent', 'pktRecv'],
       properties: { sent: int64, recv: int64, pktSent: int64, pktRecv: int64 },
     },
-    publicIP: {
-      type: 'object',
-      required: ['ipv4', 'ipv6'],
-      properties: { ipv4: { type: 'string' }, ipv6: { type: 'string' } },
-    },
     appStats: {
       type: 'object',
       required: ['threads', 'mem', 'uptime'],
@@ -123,39 +106,11 @@ const trafficPayloadSchema = {
   properties: {
     traffics: { type: 'array', items: { $ref: '#/components/schemas/Traffic' } },
     clientTraffics: { type: 'array', items: { $ref: '#/components/schemas/ClientTraffic' } },
-    clientTrafficSource: {
-      type: 'string',
-      enum: ['xray', 'tuic'],
-      description: 'Present for native TUIC samples; omitted Xray samples default to xray.',
-    },
-    clientTrafficIntervalMs: {
-      type: 'integer',
-      description: 'Sampling interval used to calculate client speed, in milliseconds.',
-    },
-    nodeTraffics: {
-      type: 'array',
-      nullable: true,
-      items: { $ref: '#/components/schemas/Traffic' },
-    },
     onlineClients: stringArray,
-    onlineByGuid: stringArrayMap,
-    activeInbounds: stringArrayMap,
+    activeInbounds: stringArray,
     lastOnlineMap: timestampMap,
   },
-  oneOf: [
-    {
-      required: [
-        'traffics',
-        'clientTraffics',
-        'onlineClients',
-        'onlineByGuid',
-        'activeInbounds',
-        'lastOnlineMap',
-      ],
-    },
-    { required: ['nodeTraffics'] },
-    { required: ['clientTraffics', 'clientTrafficSource', 'clientTrafficIntervalMs'] },
-  ],
+  required: ['traffics', 'clientTraffics', 'onlineClients', 'activeInbounds', 'lastOnlineMap'],
 };
 
 const clientStatsPayloadSchema = {
@@ -203,12 +158,10 @@ export function buildWebSocketEvents(
           logicalPro: 8,
           cpuSpeedMhz: 3200,
           mem: { current: 2147483648, total: 8589934592 },
-          swap: { current: 0, total: 2147483648 },
           disk: { current: 53687091200, total: 107374182400 },
           diskIO: { read: 1048576, write: 2097152 },
           diskTraffic: { read: 4096, write: 8192 },
           xray: { state: 'running', errorMsg: '', version: '25.10.31' },
-          amneziawg: { configured: false, running: false },
           panelVersion: 'v3.x.x',
           panelGuid: 'panel-guid',
           uptime: 86400,
@@ -217,7 +170,6 @@ export function buildWebSocketEvents(
           udpCount: 8,
           netIO: { up: 1048576, down: 2097152, pktUp: 100, pktDown: 200 },
           netTraffic: { sent: 4096, recv: 8192, pktSent: 10, pktRecv: 20 },
-          publicIP: { ipv4: '192.0.2.1', ipv6: '2001:db8::1' },
           appStats: { threads: 16, mem: 67108864, uptime: 3600 },
         },
         time: timestamp,
@@ -225,8 +177,7 @@ export function buildWebSocketEvents(
     },
     {
       type: 'traffic',
-      summary:
-        'Live traffic deltas plus online, per-node and last-online maps. TUIC also sends source-tagged client deltas with their sampling interval for live speed.',
+      summary: 'Live traffic deltas plus online, active-inbound and last-online data.',
       payloadSchema: trafficPayloadSchema,
       example: {
         type: 'traffic',
@@ -234,8 +185,7 @@ export function buildWebSocketEvents(
           traffics: [examples.Traffic],
           clientTraffics: [examples.ClientTraffic],
           onlineClients: ['alice@example.com'],
-          onlineByGuid: { 'panel-guid': ['alice@example.com'] },
-          activeInbounds: { 'panel-guid': ['inbound-443'] },
+          activeInbounds: ['inbound-443'],
           lastOnlineMap: { 'alice@example.com': timestamp },
         },
         time: timestamp,
@@ -261,21 +211,6 @@ export function buildWebSocketEvents(
       summary: 'Full inbound list after an inbound mutation, unless invalidate is used at scale.',
       payloadSchema: { type: 'array', items: { $ref: '#/components/schemas/Inbound' } },
       example: { type: 'inbounds', payload: [examples.Inbound], time: timestamp },
-    },
-    {
-      type: 'outbounds',
-      summary: 'Current outbound traffic rows after the periodic traffic collection.',
-      payloadSchema: {
-        type: 'array',
-        items: { $ref: '#/components/schemas/OutboundTraffics' },
-      },
-      example: { type: 'outbounds', payload: [examples.OutboundTraffics], time: timestamp },
-    },
-    {
-      type: 'nodes',
-      summary: 'Current node tree after the heartbeat probe cycle.',
-      payloadSchema: { type: 'array', items: { $ref: '#/components/schemas/NodeView' } },
-      example: { type: 'nodes', payload: [examples.NodeView], time: timestamp },
     },
     {
       type: 'notification',
@@ -331,8 +266,6 @@ export function buildWebSocketEvents(
               'traffic',
               'client_stats',
               'inbounds',
-              'outbounds',
-              'nodes',
               'notification',
               'xray_state',
               'clients',

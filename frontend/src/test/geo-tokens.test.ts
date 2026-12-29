@@ -26,6 +26,11 @@ describe('parseTokens / formatTokens', () => {
       ['geosite:google', 'google.com'],
     ],
     ['keeps negation', '!geoip:cn, 10.0.0.0/8', ['!geoip:cn', '10.0.0.0/8']],
+    [
+      'keeps the comma of a regexp quantifier or class',
+      'regexp:^a.{1,3}[,(]x\\{$, geosite:cn',
+      ['regexp:^a.{1,3}[,(]x\\{$', 'geosite:cn'],
+    ],
   ];
 
   it.each(cases)('%s', (_name, value, expected) => {

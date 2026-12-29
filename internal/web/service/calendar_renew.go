@@ -119,7 +119,7 @@ func catchUpClientRenewal(traffic *xray.ClientTraffic, now int64, loc *time.Loca
 	}
 	expiry := canonicalRenewalExpiry(traffic.ExpiryTime, traffic.Reset, traffic.ResetDay, traffic.ResetWeekday, loc)
 	renewals := 0
-	for expiry < now {
+	for expiry <= now {
 		if traffic.ResetMax > 0 && traffic.ResetCount+renewals >= traffic.ResetMax {
 			break
 		}

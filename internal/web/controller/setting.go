@@ -12,8 +12,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/web/entity"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/middleware"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
-	"github.com/mhsanaei/3x-ui/v3/internal/web/service/discord"
-	"github.com/mhsanaei/3x-ui/v3/internal/web/service/email"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/service/panel"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/session"
 
@@ -35,11 +33,7 @@ type updateUserForm struct {
 // "unchanged", so clearing needs its own signal — see #5724).
 type updateSettingForm struct {
 	entity.AllSetting
-	TwoFactorCode        string `json:"twoFactorCode" form:"twoFactorCode"`
-	ClearTgBotToken      bool   `json:"clearTgBotToken" form:"clearTgBotToken"`
-	ClearLdapPassword    bool   `json:"clearLdapPassword" form:"clearLdapPassword"`
-	ClearSmtpPassword    bool   `json:"clearSmtpPassword" form:"clearSmtpPassword"`
-	ClearDiscordBotToken bool   `json:"clearDiscordBotToken" form:"clearDiscordBotToken"`
+	TwoFactorCode string `json:"twoFactorCode" form:"twoFactorCode"`
 }
 
 type validateRegexForm struct {
@@ -48,11 +42,12 @@ type validateRegexForm struct {
 
 // SettingController handles settings and user management operations.
 type SettingController struct {
-	settingService  service.SettingService
-	userService     panel.UserService
-	panelService    panel.PanelService
-	apiTokenService panel.ApiTokenService
-	xrayService     service.XrayService
+	settingService      service.SettingService
+	userService         panel.UserService
+	panelService        panel.PanelService
+	oidcUserService     panel.OIDCUserService
+	oidcSettingsService panel.OIDCSettingsService
+	xrayService         service.XrayService
 }
 
 // NewSettingController creates a new SettingController and initializes its routes.
@@ -74,14 +69,12 @@ func (a *SettingController) initRouter(g *gin.RouterGroup) {
 	g.POST("/updateUser", a.updateUser)
 	g.POST("/restartPanel", a.restartPanel)
 	g.GET("/getDefaultJsonConfig", a.getDefaultXrayConfig)
-	g.GET("/apiTokens", a.listApiTokens)
-	g.POST("/apiTokens/create", a.createApiToken)
-	g.POST("/apiTokens/delete/:id", a.deleteApiToken)
-	g.POST("/apiTokens/setEnabled/:id", a.setApiTokenEnabled)
-	g.POST("/testSmtp", a.testSmtp)
-	g.POST("/testTgBot", a.testTgBot)
-	g.POST("/tgBotCapabilities", a.tgBotCapabilities)
-	g.POST("/testDiscord", a.testDiscord)
+	g.GET("/oidcConfig", a.getOIDCConfig)
+	g.POST("/oidcConfig", a.saveOIDCConfig)
+	g.GET("/oidcUsers", a.listOIDCUsers)
+	g.POST("/oidcUsers/add", a.addOIDCUser)
+	g.POST("/oidcUsers/setAdmin/:id", a.setOIDCUserAdmin)
+	g.POST("/oidcUsers/delete/:id", a.deleteOIDCUser)
 }
 
 func (a *SettingController) validateRegex(c *gin.Context) {
@@ -110,7 +103,7 @@ func (a *SettingController) getAllSetting(c *gin.Context) {
 
 // getDefaultSettings retrieves the default settings based on the host.
 func (a *SettingController) getDefaultSettings(c *gin.Context) {
-	result, err := a.settingService.GetDefaultSettings(c.Request.Host)
+	result, err := a.settingService.GetDefaultSettings()
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.getSettings"), err)
 		return
@@ -130,15 +123,6 @@ func (a *SettingController) updateSetting(c *gin.Context) {
 	}
 	allSetting := &form.AllSetting
 	oldTwoFactor, twoFactorErr := a.settingService.GetTwoFactorEnable()
-	oldPanelOutbound, _ := a.settingService.GetPanelOutbound()
-	oldTgEnable, _ := a.settingService.GetTgbotEnabled()
-	oldTgToken, _ := a.settingService.GetTgBotToken()
-	oldTgChatId, _ := a.settingService.GetTgBotChatId()
-	oldTgAPIServer, _ := a.settingService.GetTgBotAPIServer()
-	oldDiscordEnable, _ := a.settingService.GetDiscordBotEnable()
-	oldDiscordToken, _ := a.settingService.GetDiscordBotToken()
-	oldDiscordChannelId, _ := a.settingService.GetDiscordChannelId()
-	oldDiscordRunTime, _ := a.settingService.GetDiscordRunTime()
 	if twoFactorErr == nil && oldTwoFactor {
 		// Rebinding the authenticator is the same class of change as turning 2FA
 		// off, so both need a current code. Blank still means "unchanged".
@@ -146,50 +130,35 @@ func (a *SettingController) updateSetting(c *gin.Context) {
 		storedToken, _ := a.settingService.GetTwoFactorToken()
 		if !allSetting.TwoFactorEnable || (submittedToken != "" && submittedToken != storedToken) {
 			if err := a.settingService.VerifyTwoFactorCode(form.TwoFactorCode); err != nil {
-				jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+				jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
 				return
 			}
 		}
 	}
-	err := a.settingService.UpdateAllSetting(allSetting, service.SecretClears{
-		TgBotToken:      form.ClearTgBotToken,
-		LdapPassword:    form.ClearLdapPassword,
-		SmtpPassword:    form.ClearSmtpPassword,
-		DiscordBotToken: form.ClearDiscordBotToken,
-	})
+	oldEgress := a.egressSettings()
+	err := a.settingService.UpdateAllSetting(allSetting)
+	// These are built into the Xray config, which only a restart reloads.
+	if err == nil && oldEgress != a.egressSettings() {
+		a.xrayService.SetToNeedRestart()
+	}
 	if err == nil && twoFactorErr == nil && !oldTwoFactor && allSetting.TwoFactorEnable {
 		if bumpErr := a.userService.BumpLoginEpoch(); bumpErr != nil {
 			err = bumpErr
 		}
 	}
-	if err == nil && form.PanelOutbound != oldPanelOutbound {
-		// The egress bridge lives in the generated config; reconcile the
-		// running core. One SOCKS inbound plus one routing rule — both
-		// hot-appliable, so this normally does not restart Xray.
-		if applyErr := a.xrayService.RestartXray(false); applyErr != nil {
-			logger.Warning("apply panel outbound change failed:", applyErr)
-		}
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "somethingWentWrong"), err)
+		return
 	}
-	// UpdateAllSetting already restored a redacted-blank token, so allSetting.TgBotToken is the effective value to compare.
-	if err == nil && reloadTgbotFunc != nil {
-		tgChanged := oldTgEnable != allSetting.TgBotEnable ||
-			(allSetting.TgBotEnable && (oldTgToken != allSetting.TgBotToken ||
-				oldTgChatId != allSetting.TgBotChatId ||
-				oldTgAPIServer != allSetting.TgBotAPIServer))
-		if tgChanged {
-			reloadTgbotFunc()
-		}
-	}
-	if err == nil && reloadDiscordFunc != nil {
-		discordChanged := oldDiscordEnable != allSetting.DiscordBotEnable ||
-			oldDiscordRunTime != allSetting.DiscordRunTime ||
-			(allSetting.DiscordBotEnable && (oldDiscordToken != allSetting.DiscordBotToken ||
-				oldDiscordChannelId != allSetting.DiscordChannelId))
-		if discordChanged {
-			reloadDiscordFunc()
-		}
-	}
-	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), nil)
+}
+
+// egressSettings is the stored state the Xray config's private range rules come from.
+func (a *SettingController) egressSettings() [3]string {
+	mode, _ := a.settingService.GetVPNRangeMode()
+	ranges, _ := a.settingService.GetVPNRanges()
+	dns, _ := a.settingService.GetVPNDNSServer()
+	return [3]string{mode, strings.Join(ranges, ","), dns}
 }
 
 // updateUser updates the current user's username and password.
@@ -214,14 +183,23 @@ func (a *SettingController) updateUser(c *gin.Context) {
 		return
 	}
 	err = a.userService.UpdateUser(user.Id, form.NewUsername, form.NewPassword)
+	var warning any
 	if err == nil {
 		user.Username = form.NewUsername
 		user.Password, _ = crypto.HashPasswordAsBcrypt(form.NewPassword)
 		if saveErr := session.SetLoginUser(c, user); saveErr != nil {
 			err = saveErr
 		}
+		fromEnv, renameErr := a.oidcSettingsService.RenameAdminUsername(form.OldUsername, form.NewUsername)
+		if renameErr != nil {
+			err = renameErr
+		}
+		if fromEnv {
+			logger.Warningf("XUI_OIDC_ADMIN_USERNAME still names %q; set it to %q or SSO administrator login fails", form.OldUsername, form.NewUsername)
+			warning = I18nWeb(c, "pages.settings.toasts.oidcAdminUsernameFromEnv")
+		}
 	}
-	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), err)
+	jsonMsgObj(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), warning, err)
 }
 
 // restartPanel restarts the panel service after a delay.
@@ -240,192 +218,71 @@ func (a *SettingController) getDefaultXrayConfig(c *gin.Context) {
 	jsonObj(c, defaultJsonConfig, nil)
 }
 
-type apiTokenCreateForm struct {
-	Name      string `json:"name" form:"name"`
-	Scope     string `json:"scope" form:"scope"`
-	ExpiresAt int64  `json:"expiresAt" form:"expiresAt"`
+func (a *SettingController) getOIDCConfig(c *gin.Context) {
+	jsonObj(c, a.oidcSettingsService.GetRedacted(), nil)
 }
 
-type apiTokenEnabledForm struct {
-	Enabled       bool   `json:"enabled" form:"enabled"`
-	ExpectedScope string `json:"expectedScope" form:"expectedScope"`
-}
-
-type apiTokenScopeForm struct {
-	ExpectedScope string `json:"expectedScope" form:"expectedScope"`
-}
-
-func (a *SettingController) listApiTokens(c *gin.Context) {
-	rows, err := a.apiTokenService.List()
+func (a *SettingController) saveOIDCConfig(c *gin.Context) {
+	var dto panel.OIDCSettingsDTO
+	if err := c.ShouldBind(&dto); err != nil {
+		pureJsonMsg(c, http.StatusOK, false, err.Error())
+		return
+	}
+	saved, err := a.oidcSettingsService.Save(dto)
 	if err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.getSettings"), err)
+		pureJsonMsg(c, http.StatusOK, false, err.Error())
 		return
 	}
-	jsonObj(c, rows, nil)
+	jsonObj(c, saved, nil)
 }
 
-func (a *SettingController) createApiToken(c *gin.Context) {
-	form := &apiTokenCreateForm{}
-	if err := c.ShouldBind(form); err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
-		return
-	}
-	row, err := a.apiTokenService.Create(form.Name, form.Scope, form.ExpiresAt)
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
-		return
-	}
-	jsonObj(c, row, nil)
+func (a *SettingController) listOIDCUsers(c *gin.Context) {
+	cfg := a.oidcSettingsService.GetEffectiveConfig()
+	users, err := a.oidcUserService.List(cfg.AdminEmails)
+	jsonObj(c, users, err)
 }
 
-func (a *SettingController) deleteApiToken(c *gin.Context) {
+func (a *SettingController) addOIDCUser(c *gin.Context) {
+	var form struct {
+		Email       string `json:"email" form:"email"`
+		DisplayName string `json:"displayName" form:"displayName"`
+		IsAdmin     bool   `json:"isAdmin" form:"isAdmin"`
+	}
+	if err := c.ShouldBind(&form); err != nil {
+		pureJsonMsg(c, http.StatusOK, false, err.Error())
+		return
+	}
+	u, err := a.oidcUserService.Add(form.Email, form.DisplayName, form.IsAdmin)
+	jsonObj(c, u, err)
+}
+
+func (a *SettingController) setOIDCUserAdmin(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+	if err != nil || id <= 0 {
+		pureJsonMsg(c, http.StatusOK, false, "invalid user id")
 		return
 	}
-	form := &apiTokenScopeForm{}
-	if bindErr := c.ShouldBind(form); bindErr != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), bindErr)
+	var form struct {
+		IsAdmin bool `json:"isAdmin" form:"isAdmin"`
+	}
+	if err := c.ShouldBind(&form); err != nil {
+		pureJsonMsg(c, http.StatusOK, false, err.Error())
 		return
 	}
-	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), a.apiTokenService.DeleteExpectedScope(id, form.ExpectedScope))
+	u, err := a.oidcUserService.SetAdmin(id, form.IsAdmin)
+	jsonObj(c, u, err)
 }
 
-func (a *SettingController) setApiTokenEnabled(c *gin.Context) {
+func (a *SettingController) deleteOIDCUser(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+	if err != nil || id <= 0 {
+		pureJsonMsg(c, http.StatusOK, false, "invalid user id")
 		return
 	}
-	form := &apiTokenEnabledForm{}
-	if bindErr := c.ShouldBind(form); bindErr != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), bindErr)
+	cfg := a.oidcSettingsService.GetEffectiveConfig()
+	if err := a.oidcUserService.Delete(id, cfg.AdminEmails); err != nil {
+		pureJsonMsg(c, http.StatusOK, false, err.Error())
 		return
 	}
-	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), a.apiTokenService.SetEnabledExpectedScope(id, form.ExpectedScope, form.Enabled))
-}
-
-func (a *SettingController) testSmtp(c *gin.Context) {
-	if emailService == nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.smtpNotInitialized"), errors.New("email service not available"))
-		return
-	}
-	logger.Info("SMTP test: starting...")
-	result := emailService.TestConnection()
-	if !result.Success {
-		logger.Warning("SMTP test failed at", result.Stage+":", result.Message)
-		c.JSON(200, gin.H{
-			"success": false,
-			"stage":   result.Stage,
-			"msg":     result.Message,
-		})
-		return
-	}
-	logger.Info("SMTP test: success")
-	c.JSON(200, gin.H{
-		"success": true,
-		"stage":   result.Stage,
-		"msg":     result.Message,
-	})
-}
-
-func (a *SettingController) testTgBot(c *gin.Context) {
-	enabled, err := a.settingService.GetTgbotEnabled()
-	if err != nil || !enabled {
-		jsonMsg(c, I18nWeb(c, "pages.settings.tgBotNotEnabled"), errors.New("telegram bot disabled"))
-		return
-	}
-	// Import tgbot package would create a circular dependency, so we call
-	// the test through the global function registered at startup.
-	if testTgFunc != nil {
-		if err := testTgFunc(); err != nil {
-			jsonMsg(c, I18nWeb(c, "pages.settings.tgTestFailed")+": "+err.Error(), err)
-			return
-		}
-		jsonMsg(c, I18nWeb(c, "pages.settings.tgTestSuccess"), nil)
-		return
-	}
-	jsonMsg(c, I18nWeb(c, "pages.settings.tgBotNotRunning"), errors.New("bot not started"))
-}
-
-// tgBotCapabilities reports what the bot can do. Inline mode is a BotFather
-// switch the API can read but never set, so the panel warns when lists can't open.
-func (a *SettingController) tgBotCapabilities(c *gin.Context) {
-	enabled, err := a.settingService.GetTgbotEnabled()
-	if err != nil || !enabled {
-		jsonMsg(c, I18nWeb(c, "pages.settings.tgBotNotEnabled"), errors.New("telegram bot disabled"))
-		return
-	}
-	if tgCapsFunc == nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.tgBotNotRunning"), errors.New("bot not started"))
-		return
-	}
-	caps, err := tgCapsFunc()
-	if err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.tgTestFailed")+": "+err.Error(), err)
-		return
-	}
-	jsonObj(c, caps, nil)
-}
-
-// TgBotCapabilities is the browser-safe shape of the bot's own capabilities.
-type TgBotCapabilities struct {
-	InlineEnabled bool `json:"inlineEnabled" example:"true"`
-	// GroupPrivacy off means the bot reads every group message; when it is on,
-	// a bare /start in a group is invisible to the bot.
-	GroupPrivacy bool   `json:"groupPrivacy" example:"false"`
-	Username     string `json:"username" example:"xui_bot"`
-	Running      bool   `json:"running" example:"true"`
-}
-
-// tgCapsFunc is wired from the web layer; importing tgbot here is circular.
-var tgCapsFunc func() (TgBotCapabilities, error)
-
-// SetTgBotCapsFunc registers the capability probe.
-func SetTgBotCapsFunc(fn func() (TgBotCapabilities, error)) { tgCapsFunc = fn }
-
-// testTgFunc is set from web layer to test Telegram sending without circular imports.
-var testTgFunc func() error
-
-// SetTestTgFunc registers the function used to test Telegram sending.
-func SetTestTgFunc(fn func() error) { testTgFunc = fn }
-
-// reloadTgbotFunc is wired from the web layer; importing tgbot here would be a circular dependency.
-var reloadTgbotFunc func()
-
-func SetReloadTgbotFunc(fn func()) { reloadTgbotFunc = fn }
-
-// emailService is set from web layer.
-var emailService *email.EmailService
-
-// SetEmailService registers the email service for test endpoints.
-func SetEmailService(s *email.EmailService) { emailService = s }
-
-// reloadDiscordFunc is wired from the web layer to reschedule or cancel Discord notify job.
-var reloadDiscordFunc func()
-
-func SetReloadDiscordFunc(fn func()) { reloadDiscordFunc = fn }
-
-// discordService is set from web layer.
-var discordService *discord.DiscordService
-
-// SetDiscordService registers the Discord service for test endpoints.
-func SetDiscordService(s *discord.DiscordService) { discordService = s }
-
-func (a *SettingController) testDiscord(c *gin.Context) {
-	if discordService == nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.discordNotInitialized"), errors.New("discord service not available"))
-		return
-	}
-	enabled, err := a.settingService.GetDiscordBotEnable()
-	if err != nil || !enabled {
-		jsonMsg(c, I18nWeb(c, "pages.settings.discordBotNotEnabled"), errors.New("discord bot disabled"))
-		return
-	}
-	if err := discordService.SendTest(c.Request.Context()); err != nil {
-		jsonMsg(c, I18nWeb(c, "pages.settings.discordTestFailed")+": "+err.Error(), err)
-		return
-	}
-	jsonMsg(c, I18nWeb(c, "pages.settings.discordTestSuccess"), nil)
+	pureJsonMsg(c, http.StatusOK, true, "OIDC user deleted")
 }

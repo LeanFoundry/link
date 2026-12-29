@@ -1,7 +1,8 @@
 package xray
 
 import (
-	"encoding/base64"
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,8 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/xtls/xray-core/app/proxyman/command"
+	"github.com/xtls/xray-core/common/protocol/tls/cert"
+	hysteriaaccount "github.com/xtls/xray-core/proxy/hysteria/account"
 )
 
 // e2eCore is a real xray-core process plus a connected panel API client.
@@ -68,7 +75,10 @@ func startE2ECore(t *testing.T, inbounds []any) *e2eCore {
 		},
 		"inbounds": all,
 		"outbounds": []any{
-			map[string]any{"protocol": "freedom", "settings": map[string]any{}, "tag": "direct"},
+			// Test targets are on loopback, which freedom blocks for VLESS users by default.
+			map[string]any{"protocol": "freedom", "settings": map[string]any{
+				"finalRules": []any{map[string]any{"action": "allow"}},
+			}, "tag": "direct"},
 			map[string]any{"protocol": "blackhole", "settings": map[string]any{}, "tag": "blocked"},
 		},
 		"routing": map[string]any{
@@ -115,15 +125,6 @@ func startE2ECore(t *testing.T, inbounds []any) *e2eCore {
 	return &e2eCore{api: api, cmd: cmd, port: apiPort}
 }
 
-// ssKey builds a base64 shadowsocks-2022 key of the given byte length.
-func ssKey(n int, seed byte) string {
-	raw := make([]byte, n)
-	for i := range raw {
-		raw[i] = seed + byte(i)
-	}
-	return base64.StdEncoding.EncodeToString(raw)
-}
-
 // panelUser mirrors the map shape the panel's client-apply paths hand to
 // AddUser: every field is always present, unused ones are empty.
 func panelUser(email string, fields map[string]any) map[string]any {
@@ -148,38 +149,29 @@ func panelUser(email string, fields map[string]any) map[string]any {
 // core for every protocol it builds accounts for, pinning the error texts
 // IsUserExistsErr, IsMissingHandlerErr and IsMissingUserErr match on.
 func TestXrayAPI_E2E_Users(t *testing.T) {
+	generated, _ := cert.MustGenerate(nil)
+	certPEM, keyPEM := generated.ToPEM()
 	c := startE2ECore(t, []any{
 		map[string]any{
-			"listen": "127.0.0.1", "port": freePort(t), "protocol": "vmess", "tag": "vmess-in",
-			"settings": map[string]any{"clients": []any{
-				map[string]any{"id": "b831381d-6324-4d53-ad4f-8cda48b30811", "email": "seed-vmess"},
-			}},
+			"listen": "127.0.0.1", "port": freePort(t), "protocol": "hysteria", "tag": "hy-in",
+			"settings": map[string]any{"version": 2, "clients": []any{}},
+			"streamSettings": map[string]any{
+				"network": "hysteria", "security": "tls",
+				"tlsSettings": map[string]any{
+					"alpn": []string{"h3"},
+					"certificates": []any{map[string]any{
+						"certificate": strings.Split(strings.TrimSpace(string(certPEM)), "\n"),
+						"key":         strings.Split(strings.TrimSpace(string(keyPEM)), "\n"),
+					}},
+				},
+				"hysteriaSettings": map[string]any{"version": 2},
+			},
 		},
 		map[string]any{
 			"listen": "127.0.0.1", "port": freePort(t), "protocol": "vless", "tag": "vless-in",
 			"settings": map[string]any{"clients": []any{
 				map[string]any{"id": "b831381d-6324-4d53-ad4f-8cda48b30812", "email": "seed-vless"},
 			}, "decryption": "none"},
-		},
-		map[string]any{
-			"listen": "127.0.0.1", "port": freePort(t), "protocol": "trojan", "tag": "trojan-in",
-			"settings": map[string]any{"clients": []any{
-				map[string]any{"password": "seed-pw", "email": "seed-trojan"},
-			}},
-		},
-		map[string]any{
-			"listen": "127.0.0.1", "port": freePort(t), "protocol": "shadowsocks", "tag": "ss-in",
-			"settings": map[string]any{
-				"method": "aes-256-gcm", "network": "tcp,udp",
-				"clients": []any{map[string]any{"method": "aes-256-gcm", "password": "seed-pw", "email": "seed-ss"}},
-			},
-		},
-		map[string]any{
-			"listen": "127.0.0.1", "port": freePort(t), "protocol": "shadowsocks", "tag": "ss2022-in",
-			"settings": map[string]any{
-				"method": "2022-blake3-aes-256-gcm", "password": ssKey(32, 1), "network": "tcp,udp",
-				"clients": []any{map[string]any{"password": ssKey(32, 9), "email": "seed-ss2022"}},
-			},
 		},
 	})
 
@@ -188,34 +180,10 @@ func TestXrayAPI_E2E_Users(t *testing.T) {
 		protocol string
 		tag      string
 		user     map[string]any
-		// rejectsDuplicateEmail is false for the legacy shadowsocks inbound,
-		// whose validator does not dedupe emails at all.
-		rejectsDuplicateEmail bool
 	}{
 		{
-			name: "vmess", protocol: "vmess", tag: "vmess-in",
-			user:                  panelUser("e2e-vmess", map[string]any{"id": "b831381d-6324-4d53-ad4f-8cda48b30821", "security": "auto"}),
-			rejectsDuplicateEmail: true,
-		},
-		{
 			name: "vless", protocol: "vless", tag: "vless-in",
-			user:                  panelUser("e2e-vless", map[string]any{"id": "b831381d-6324-4d53-ad4f-8cda48b30822", "flow": "xtls-rprx-vision"}),
-			rejectsDuplicateEmail: true,
-		},
-		{
-			name: "trojan", protocol: "trojan", tag: "trojan-in",
-			user:                  panelUser("e2e-trojan", map[string]any{"password": "e2e-pw"}),
-			rejectsDuplicateEmail: true,
-		},
-		{
-			name: "shadowsocks legacy", protocol: "shadowsocks", tag: "ss-in",
-			user:                  panelUser("e2e-ss", map[string]any{"password": "e2e-pw", "cipher": "aes-256-gcm"}),
-			rejectsDuplicateEmail: false,
-		},
-		{
-			name: "shadowsocks 2022", protocol: "shadowsocks", tag: "ss2022-in",
-			user:                  panelUser("e2e-ss2022", map[string]any{"password": ssKey(32, 40), "cipher": "2022-blake3-aes-256-gcm"}),
-			rejectsDuplicateEmail: true,
+			user: panelUser("e2e-vless", map[string]any{"id": "b831381d-6324-4d53-ad4f-8cda48b30822", "flow": "xtls-rprx-vision"}),
 		},
 	}
 
@@ -229,20 +197,18 @@ func TestXrayAPI_E2E_Users(t *testing.T) {
 				t.Fatal("core died on AddUser: the account type does not match the running inbound")
 			}
 
-			if tt.rejectsDuplicateEmail {
-				err := c.api.AddUser(tt.protocol, tt.tag, tt.user)
-				if err == nil {
-					t.Fatal("adding a user whose email is taken must fail")
-				}
-				if !IsUserExistsErr(err) {
-					t.Fatalf("duplicate-email error not matched by IsUserExistsErr: %q", err)
-				}
+			err := c.api.AddUser(tt.protocol, tt.tag, tt.user)
+			if err == nil {
+				t.Fatal("adding a user whose email is taken must fail")
+			}
+			if !IsUserExistsErr(err) {
+				t.Fatalf("duplicate-email error not matched by IsUserExistsErr: %q", err)
 			}
 
 			if err := c.api.RemoveUser(tt.tag, email); err != nil {
 				t.Fatalf("RemoveUser: %v", err)
 			}
-			err := c.api.RemoveUser(tt.tag, email)
+			err = c.api.RemoveUser(tt.tag, email)
 			if err == nil {
 				t.Fatal("the user is still registered after RemoveUser")
 			}
@@ -255,8 +221,48 @@ func TestXrayAPI_E2E_Users(t *testing.T) {
 		})
 	}
 
+	// The hysteria validator reports neither duplicates nor missing users, so ask the core what it holds.
+	t.Run("hysteria", func(t *testing.T) {
+		const email, uuid = "e2e-hy", "b831381d-6324-4d53-ad4f-8cda48b30833"
+		held := func() []string {
+			t.Helper()
+			resp, err := (*c.api.HandlerServiceClient).GetInboundUsers(context.Background(),
+				&command.GetInboundUserRequest{Tag: "hy-in"})
+			if err != nil {
+				t.Fatalf("GetInboundUsers: %v", err)
+			}
+			var auths []string
+			for _, user := range resp.Users {
+				account, err := user.Account.GetInstance()
+				if err != nil {
+					t.Fatalf("account: %v", err)
+				}
+				auths = append(auths, user.Email+"="+account.(*hysteriaaccount.Account).Auth)
+			}
+			return auths
+		}
+		if err := c.api.AddUser("hysteria", "hy-in", panelUser(email, map[string]any{"id": uuid})); err != nil {
+			t.Fatalf("AddUser: %v", err)
+		}
+		if got := held(); !slices.Equal(got, []string{email + "=" + uuid}) {
+			t.Fatalf("users after add = %v", got)
+		}
+		if err := c.api.RemoveUser("hy-in", email); err != nil {
+			t.Fatalf("RemoveUser: %v", err)
+		}
+		if got := held(); len(got) != 0 {
+			t.Fatalf("users after remove = %v", got)
+		}
+	})
+
+	t.Run("remove an inbound the core does not hold", func(t *testing.T) {
+		if err := c.api.DelInbound("no-such-tag"); !IsMissingHandlerErr(err) {
+			t.Fatalf("DelInbound = %v, want a missing handler", err)
+		}
+	})
+
 	t.Run("unknown inbound tag", func(t *testing.T) {
-		err := c.api.AddUser("vmess", "no-such-tag", panelUser("e2e-ghost", map[string]any{"id": "b831381d-6324-4d53-ad4f-8cda48b30899"}))
+		err := c.api.AddUser("vless", "no-such-tag", panelUser("e2e-ghost", map[string]any{"id": "b831381d-6324-4d53-ad4f-8cda48b30899"}))
 		if err == nil {
 			t.Fatal("AddUser on an unknown tag must fail")
 		}
@@ -273,109 +279,6 @@ func TestXrayAPI_E2E_Users(t *testing.T) {
 	})
 }
 
-// TestXrayAPI_E2E_ShadowsocksAccountTypeGuess is the regression for the crash
-// that took the whole core down: a shadowsocks user whose cipher the panel
-// could not resolve used to be sent as a shadowsocks-2022 account, which the
-// legacy inbound casts without checking. Every case here must leave the core
-// running.
-func TestXrayAPI_E2E_ShadowsocksAccountTypeGuess(t *testing.T) {
-	c := startE2ECore(t, []any{
-		map[string]any{
-			"listen": "127.0.0.1", "port": freePort(t), "protocol": "shadowsocks", "tag": "ss-in",
-			"settings": map[string]any{
-				"method": "aes-256-gcm", "network": "tcp,udp",
-				"clients": []any{map[string]any{"method": "aes-256-gcm", "password": "seed-pw", "email": "seed-ss"}},
-			},
-		},
-		map[string]any{
-			"listen": "127.0.0.1", "port": freePort(t), "protocol": "shadowsocks", "tag": "ss2022-in",
-			"settings": map[string]any{
-				"method": "2022-blake3-aes-256-gcm", "password": ssKey(32, 1), "network": "tcp,udp",
-				"clients": []any{map[string]any{"password": ssKey(32, 9), "email": "seed-ss2022"}},
-			},
-		},
-	})
-
-	// The auto-renew path hands over the client object straight out of the
-	// inbound's settings, which carries the cipher under "method".
-	t.Run("client object from settings", func(t *testing.T) {
-		user := map[string]any{"email": "renew-ss", "password": "pw", "method": "aes-256-gcm", "enable": true}
-		if err := c.api.AddUser("shadowsocks", "ss-in", user); err != nil {
-			t.Fatalf("AddUser with the settings-shaped client: %v", err)
-		}
-		if !c.alive() {
-			t.Fatal("core died: a legacy shadowsocks client was sent as a 2022 account")
-		}
-		if err := c.api.RemoveUser("ss-in", "renew-ss"); err != nil {
-			t.Fatalf("RemoveUser: %v", err)
-		}
-	})
-
-	t.Run("cipher missing entirely", func(t *testing.T) {
-		err := c.api.AddUser("shadowsocks", "ss-in", map[string]any{"email": "nocipher", "password": "pw"})
-		if err == nil {
-			t.Fatal("a shadowsocks user with no resolvable cipher must be refused, not guessed")
-		}
-		if !c.alive() {
-			t.Fatal("core died on a shadowsocks user with no cipher")
-		}
-	})
-
-	t.Run("legacy cipher against a 2022 inbound", func(t *testing.T) {
-		// The reverse mismatch is only reachable when the panel's view of the
-		// inbound has drifted from the running one; the account type is still
-		// the one the cipher names, so the panel never guesses here.
-		user := map[string]any{"email": "drift", "password": ssKey(32, 50), "cipher": "2022-blake3-aes-256-gcm"}
-		if err := c.api.AddUser("shadowsocks", "ss2022-in", user); err != nil {
-			t.Fatalf("AddUser: %v", err)
-		}
-		if !c.alive() {
-			t.Fatal("core died adding a 2022 user to a 2022 inbound")
-		}
-		if err := c.api.RemoveUser("ss2022-in", "drift"); err != nil {
-			t.Fatalf("RemoveUser: %v", err)
-		}
-	})
-}
-
-// TestXrayAPI_E2E_ShadowsocksAddIsIdempotent covers the legacy shadowsocks
-// inbound accepting a second user under an email it already holds: one removal
-// then left the client connectable. Adding twice must leave exactly one
-// registration, so a single removal fully revokes the client.
-func TestXrayAPI_E2E_ShadowsocksAddIsIdempotent(t *testing.T) {
-	c := startE2ECore(t, []any{
-		map[string]any{
-			"listen": "127.0.0.1", "port": freePort(t), "protocol": "shadowsocks", "tag": "ss-in",
-			"settings": map[string]any{
-				"method": "aes-256-gcm", "network": "tcp,udp",
-				"clients": []any{map[string]any{"method": "aes-256-gcm", "password": "seed-pw", "email": "seed-ss"}},
-			},
-		},
-	})
-
-	user := map[string]any{"email": "dup-ss", "password": "pw", "cipher": "aes-256-gcm"}
-	for i := range 2 {
-		if err := c.api.AddUser("shadowsocks", "ss-in", user); err != nil {
-			t.Fatalf("AddUser #%d: %v", i+1, err)
-		}
-	}
-
-	if err := c.api.RemoveUser("ss-in", "dup-ss"); err != nil {
-		t.Fatalf("RemoveUser: %v", err)
-	}
-	err := c.api.RemoveUser("ss-in", "dup-ss")
-	if err == nil {
-		t.Fatal("a second registration survived removal: a disabled client would keep connecting")
-	}
-	if !IsMissingHandlerErr(err) {
-		t.Fatalf("missing-user error not matched by IsMissingHandlerErr: %q", err)
-	}
-}
-
-// TestXrayAPI_E2E_NewClientTrafficIsCounted proves against a live core that a
-// counter appearing after the baseline poll is reported in full: xray creates a
-// user's counter on first use, and dropping that first sample lost a new
-// client's traffic for a whole polling interval.
 func TestXrayAPI_E2E_NewClientTrafficIsCounted(t *testing.T) {
 	const payload = 64 * 1024
 
@@ -439,6 +342,173 @@ func TestXrayAPI_E2E_NewClientTrafficIsCounted(t *testing.T) {
 	if got.Down < payload {
 		t.Fatalf("downlink = %d, want at least the %d bytes that were proxied", got.Down, payload)
 	}
+}
+
+// The panel skips its restart on removal because the core ends that user's sessions,
+// and only those.
+func TestXrayAPI_E2E_RemoveUserEndsOnlyItsSessions(t *testing.T) {
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = echoLn.Close() })
+	go func() {
+		for {
+			conn, err := echoLn.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(conn, conn); conn.Close() }()
+		}
+	}()
+
+	const removedID, keptID = "b831381d-6324-4d53-ad4f-8cda48b30841", "b831381d-6324-4d53-ad4f-8cda48b30842"
+	port := freePort(t)
+	c := startE2ECore(t, []any{map[string]any{
+		"listen": "127.0.0.1", "port": port, "protocol": "vless", "tag": "vless-in",
+		"settings": map[string]any{"clients": []any{
+			map[string]any{"id": removedID, "email": "removed"}, map[string]any{"id": keptID, "email": "kept"},
+		}, "decryption": "none"},
+	}})
+	removed := dialVless(t, port, removedID, echoLn.Addr().(*net.TCPAddr))
+	kept := dialVless(t, port, keptID, echoLn.Addr().(*net.TCPAddr))
+	if !echoes(removed) || !echoes(kept) {
+		t.Fatal("a session does not carry data before the removal")
+	}
+
+	if err := c.api.RemoveUser("vless-in", "removed"); err != nil {
+		t.Fatalf("RemoveUser: %v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if echoes(removed) {
+		t.Error("the removed user's open session still carries data")
+	}
+	if !echoes(kept) {
+		t.Error("another user's session was closed too")
+	}
+}
+
+// A user added live is added again by the next config change; Hysteria2 accepts that silently,
+// and a session opened in between must still end when the user is removed.
+func TestXrayAPI_E2E_RemovedHysteriaUserLosesSessionOpenedBeforeAReadd(t *testing.T) {
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = echoLn.Close() })
+	go func() {
+		for {
+			conn, err := echoLn.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(conn, conn); conn.Close() }()
+		}
+	}()
+
+	generated, hash := cert.MustGenerate(nil)
+	certPEM, keyPEM := generated.ToPEM()
+	port := freePort(t)
+	server := startE2ECore(t, []any{map[string]any{
+		"listen": "127.0.0.1", "port": port, "protocol": "hysteria", "tag": "hy-in",
+		"settings": map[string]any{"version": 2, "clients": []any{}},
+		"streamSettings": map[string]any{
+			"network": "hysteria", "security": "tls",
+			"tlsSettings": map[string]any{"alpn": []string{"h3"}, "certificates": []any{map[string]any{
+				"certificate": strings.Split(strings.TrimSpace(string(certPEM)), "\n"),
+				"key":         strings.Split(strings.TrimSpace(string(keyPEM)), "\n"),
+			}}},
+			"hysteriaSettings": map[string]any{"version": 2},
+		},
+	}})
+	const id = "b831381d-6324-4d53-ad4f-8cda48b30843"
+	user := panelUser("phone", map[string]any{"id": id})
+	if err := server.api.AddUser("hysteria", "hy-in", user); err != nil {
+		t.Fatalf("AddUser: %v", err)
+	}
+
+	entry := freePort(t)
+	client := startE2ECore(t, []any{map[string]any{
+		"listen": "127.0.0.1", "port": entry, "protocol": "tunnel", "tag": "entry",
+		"settings": map[string]any{"rewriteAddress": "127.0.0.1", "rewritePort": echoLn.Addr().(*net.TCPAddr).Port},
+	}})
+	outbound, _ := json.Marshal(map[string]any{
+		"protocol": "hysteria", "tag": "hy-out",
+		"settings": map[string]any{"version": 2, "address": "127.0.0.1", "port": port},
+		"streamSettings": map[string]any{
+			"network": "hysteria", "security": "tls",
+			"tlsSettings":      map[string]any{"serverName": "localhost", "alpn": []string{"h3"}, "pinnedPeerCertSha256": hex.EncodeToString(hash[:])},
+			"hysteriaSettings": map[string]any{"version": 2, "auth": id},
+		},
+	})
+	if err := client.api.AddOutbound(outbound); err != nil {
+		t.Fatalf("AddOutbound: %v", err)
+	}
+	if err := client.api.ApplyRoutingConfig([]byte(`{"rules":[{"type":"field","inboundTag":["api"],"outboundTag":"api"},{"type":"field","inboundTag":["entry"],"outboundTag":"hy-out"}]}`)); err != nil {
+		t.Fatalf("ApplyRoutingConfig: %v", err)
+	}
+	session := func() net.Conn {
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", entry), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+	if !echoes(session()) {
+		t.Fatal("the Hysteria2 session does not carry data")
+	}
+
+	if err := server.api.AddUser("hysteria", "hy-in", user); err != nil {
+		t.Fatalf("second AddUser: %v", err)
+	}
+	if !echoes(session()) {
+		t.Fatal("adding the same user again cut off their open session")
+	}
+	if err := server.api.RemoveUser("hy-in", "phone"); err != nil {
+		t.Fatalf("RemoveUser: %v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	for range 3 {
+		if echoes(session()) {
+			t.Fatal("the removed user still has a working connection")
+		}
+	}
+}
+
+// dialVless opens a VLESS TCP session to target and consumes the response header
+// together with the first echoed byte.
+func dialVless(t *testing.T, port int, id string, target *net.TCPAddr) net.Conn {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	rawID, err := hex.DecodeString(strings.ReplaceAll(id, "-", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Version, user, no addons, TCP command, port, IPv4 address, first payload byte.
+	request := slices.Concat([]byte{0}, rawID, []byte{0, 1, byte(target.Port >> 8), byte(target.Port), 1}, target.IP.To4(), []byte{'x'})
+	if _, err := conn.Write(request); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.ReadFull(conn, make([]byte, 3)); err != nil {
+		t.Fatalf("vless session for %s: %v", id, err)
+	}
+	return conn
+}
+
+func echoes(conn net.Conn) bool {
+	_ = conn.SetDeadline(time.Now().Add(time.Second))
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		return false
+	}
+	reply := make([]byte, 4)
+	_, err := io.ReadFull(conn, reply)
+	return err == nil && string(reply) == "ping"
 }
 
 // TestXrayAPI_E2E_TestRoutePortRange keeps TestRoute from wrapping an

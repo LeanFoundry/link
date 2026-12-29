@@ -9,11 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/mhsanaei/3x-ui/v3/internal/amneziawgkern"
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
@@ -37,7 +37,6 @@ type onlineUsersSource interface {
 type CheckClientIpJob struct {
 	bannedSeen  map[string]int64
 	onlineUsers onlineUsersSource
-	allowlist   ipLimitAllowlist
 	lastIpPrune int64
 }
 
@@ -56,25 +55,7 @@ func NewCheckClientIpJob() *CheckClientIpJob {
 func (j *CheckClientIpJob) Run() {
 	j.pruneStaleIpRows()
 	observed, apiMode := j.collectFromOnlineAPI()
-	// Kernel-mode AmneziaWG peers never reach Xray, so its online users cannot
-	// see them; their connect locations come from the kernel interface instead.
-	kernelIPs := amneziawgkern.GetCollector().ClientIPs()
-	if len(kernelIPs) > 0 {
-		if observed == nil {
-			observed = make(map[string]map[string]int64, len(kernelIPs))
-		}
-		for email, ips := range kernelIPs {
-			if _, ok := observed[email]; !ok {
-				observed[email] = make(map[string]int64, len(ips))
-			}
-			for ip, ts := range ips {
-				if prev, seen := observed[email][ip]; !seen || ts > prev {
-					observed[email][ip] = ts
-				}
-			}
-		}
-	}
-	if !apiMode && len(kernelIPs) == 0 {
+	if !apiMode {
 		// xray is down or predates the online-stats API. There is no access-log
 		// fallback anymore, so there is nothing to do this run.
 		logger.Debug("[LimitIP] online-stats API unavailable this run; skipping")
@@ -91,11 +72,6 @@ func (j *CheckClientIpJob) Run() {
 	// Windows enforces through disconnects and never needs the fail2ban binary.
 	needsBinary := runtime.GOOS != "windows"
 	enforce := j.resolveEnforce(isFail2BanEnabled(), hasLimit, f2bInstalled, needsBinary)
-	// Read only when the limit is actually applied: this runs every 10s and
-	// most panels carry no IP limit at all.
-	if enforce {
-		j.allowlist = j.loadAllowlist()
-	}
 	j.processObserved(observed, enforce, true)
 }
 
@@ -156,18 +132,6 @@ func (j *CheckClientIpJob) hasLimitIp() bool {
 	return err == nil && probe > 0
 }
 
-// loadAllowlist reads the operator's trusted addresses once per scan; a bad
-// read leaves the list empty, which enforces the limit as before rather than
-// silently exempting everyone.
-func (j *CheckClientIpJob) loadAllowlist() ipLimitAllowlist {
-	raw, err := (&service.SettingService{}).GetIpLimitAllowlist()
-	if err != nil {
-		logger.Warning("[LimitIP] could not read the allowlist, enforcing without it:", err)
-		return ipLimitAllowlist{}
-	}
-	return parseIpLimitAllowlist(raw)
-}
-
 const ipScanChunk = 400
 
 func chunkEmails(s []string, size int) [][]string {
@@ -207,40 +171,44 @@ func (j *CheckClientIpJob) loadClientLimits(emails []string) map[string]int {
 }
 
 // loadInboundsByEmails resolves each email's owning inbound through the
-// clients/client_inbounds relation in chunked queries. Like the old per-email
-// First() it keeps the lowest inbound id when a client spans several inbounds.
+// clients/client_inbounds relation in chunked queries. A client on several
+// inbounds is owned by the lowest enabled one, so a disabled one hides no limit.
 func (j *CheckClientIpJob) loadInboundsByEmails(emails []string) map[string]*model.Inbound {
 	db := database.GetDB()
-	minInboundByEmail := make(map[string]int, len(emails))
+	type owner struct {
+		Email     string
+		InboundId int
+		Enable    bool
+	}
+	ownerByEmail := make(map[string]owner, len(emails))
 	for _, batch := range chunkEmails(emails, ipScanChunk) {
-		var pairs []struct {
-			Email     string
-			InboundId int
-		}
+		var pairs []owner
 		if err := db.Table("client_inbounds").
-			Select("clients.email AS email, client_inbounds.inbound_id AS inbound_id").
+			Select("clients.email AS email, client_inbounds.inbound_id AS inbound_id, inbounds.enable AS enable").
 			Joins("JOIN clients ON clients.id = client_inbounds.client_id").
+			Joins("JOIN inbounds ON inbounds.id = client_inbounds.inbound_id").
 			Where("clients.email IN ?", batch).
 			Scan(&pairs).Error; err != nil {
 			j.checkError(err)
 			return nil
 		}
 		for _, p := range pairs {
-			if cur, ok := minInboundByEmail[p.Email]; !ok || p.InboundId < cur {
-				minInboundByEmail[p.Email] = p.InboundId
+			cur, ok := ownerByEmail[p.Email]
+			if !ok || (p.Enable && !cur.Enable) || (p.Enable == cur.Enable && p.InboundId < cur.InboundId) {
+				ownerByEmail[p.Email] = p
 			}
 		}
 	}
-	if len(minInboundByEmail) == 0 {
+	if len(ownerByEmail) == 0 {
 		return nil
 	}
 
-	idSet := make(map[int]struct{}, len(minInboundByEmail))
-	ids := make([]int, 0, len(minInboundByEmail))
-	for _, id := range minInboundByEmail {
-		if _, seen := idSet[id]; !seen {
-			idSet[id] = struct{}{}
-			ids = append(ids, id)
+	idSet := make(map[int]struct{}, len(ownerByEmail))
+	ids := make([]int, 0, len(ownerByEmail))
+	for _, o := range ownerByEmail {
+		if _, seen := idSet[o.InboundId]; !seen {
+			idSet[o.InboundId] = struct{}{}
+			ids = append(ids, o.InboundId)
 		}
 	}
 	sort.Ints(ids)
@@ -257,9 +225,9 @@ func (j *CheckClientIpJob) loadInboundsByEmails(emails []string) map[string]*mod
 		}
 	}
 
-	out := make(map[string]*model.Inbound, len(minInboundByEmail))
-	for email, id := range minInboundByEmail {
-		if ib, ok := inboundsById[id]; ok {
+	out := make(map[string]*model.Inbound, len(ownerByEmail))
+	for email, o := range ownerByEmail {
+		if ib, ok := inboundsById[o.InboundId]; ok {
 			out[email] = ib
 		}
 	}
@@ -292,7 +260,6 @@ func (j *CheckClientIpJob) loadClientIpRows(emails []string) map[string]*model.I
 // several per observed email.
 func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64, enforce, observedAreLive bool) bool {
 	shouldCleanLog := false
-	now := time.Now().Unix()
 
 	emails := make([]string, 0, len(observed))
 	for email := range observed {
@@ -303,10 +270,6 @@ func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64,
 	limitByEmail := j.loadClientLimits(emails)
 	inboundByEmail := j.loadInboundsByEmails(emails)
 	ipRowByEmail := j.loadClientIpRows(emails)
-
-	// attribution accumulates this scan's local observations per email so they can
-	// be recorded under this panel's own guid for cross-node IP attribution.
-	attribution := make(map[string][]model.ClientIpEntry, len(observed))
 
 	var bans []pendingBan
 
@@ -348,19 +311,8 @@ func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64,
 		}
 
 		ipsWithTime := make([]model.ClientIpEntry, 0, len(ipTimestamps))
-		attrEntries := make([]model.ClientIpEntry, 0, len(ipTimestamps))
 		for ip, timestamp := range ipTimestamps {
 			ipsWithTime = append(ipsWithTime, model.ClientIpEntry{IP: ip, Timestamp: timestamp})
-			// A live connection's lastSeen may be its old start time.
-			// Stamp attribution now so retention cannot evict a connected IP.
-			attrTs := timestamp
-			if observedAreLive {
-				attrTs = now
-			}
-			attrEntries = append(attrEntries, model.ClientIpEntry{IP: ip, Timestamp: attrTs})
-		}
-		if len(attrEntries) > 0 {
-			attribution[email] = attrEntries
 		}
 
 		clientIpsRecord, ok := ipRowByEmail[email]
@@ -405,33 +357,17 @@ func (j *CheckClientIpJob) processObserved(observed map[string]map[string]int64,
 	shouldCleanLog = shouldCleanLog || len(published) > 0
 	clientsCache := make(map[int][]model.Client)
 	for _, d := range published {
-		clients, cached := clientsCache[d.inbound.Id]
-		if !cached {
-			clients, _ = service.ParseInboundSettingsClients(d.inbound.Settings)
-			clientsCache[d.inbound.Id] = clients
+		for _, inbound := range j.disconnectTargets(d.email, d.inbound) {
+			clients, cached := clientsCache[inbound.Id]
+			if !cached {
+				clients, _ = service.ParseInboundSettingsClients(inbound.Settings)
+				clientsCache[inbound.Id] = clients
+			}
+			j.disconnectClientTemporarily(inbound, d.email, clients)
 		}
-		j.disconnectClientTemporarily(d.inbound, d.email, clients)
 	}
-
-	j.recordLocalAttribution(attribution)
 
 	return shouldCleanLog
-}
-
-// recordLocalAttribution stores this scan's local observations under this panel's
-// own guid so a parent panel can attribute each IP to the node it is on.
-// Best-effort: attribution is advisory and must never block IP-limit enforcement.
-func (j *CheckClientIpJob) recordLocalAttribution(attribution map[string][]model.ClientIpEntry) {
-	if len(attribution) == 0 {
-		return
-	}
-	guid, err := (&service.SettingService{}).GetPanelGuid()
-	if err != nil || guid == "" {
-		return
-	}
-	if err := (&service.InboundService{}).RecordLocalClientIps(guid, attribution); err != nil {
-		logger.Debug("[LimitIP] record local ip attribution failed:", err)
-	}
 }
 
 // mergeClientIps retains fresh entries and exempts currently observed live
@@ -468,11 +404,9 @@ func selectIpsToBan(live []model.ClientIpEntry, limit int) (kept, banned []model
 func partitionLiveIps(ipMap map[string]int64, observedThisScan map[string]bool) (live, historical []model.ClientIpEntry) {
 	live = make([]model.ClientIpEntry, 0, len(observedThisScan))
 	historical = make([]model.ClientIpEntry, 0, len(ipMap))
-	now := time.Now().Unix()
 	for ip, ts := range ipMap {
 		entry := model.ClientIpEntry{IP: ip, Timestamp: ts}
-		// Recent remote observations count toward the cluster-wide limit.
-		if observedThisScan[ip] || now-ts < 120 {
+		if observedThisScan[ip] {
 			live = append(live, entry)
 		} else {
 			historical = append(historical, entry)
@@ -546,11 +480,7 @@ func (j *CheckClientIpJob) updateInboundClientIps(tx *gorm.DB, inboundClientIps 
 		if enforceLimit {
 			liveIps, historicalIps := partitionLiveIps(ipMap, observedThisScan)
 			// historical db-only ips are excluded from this count on purpose.
-			limitedIps, allowedIps := j.allowlist.split(liveIps)
-			kept, banned := selectIpsToBan(limitedIps, limitIp)
-			// Allowlisted addresses stay connected and out of the count: charging them
-			// against the limit would still cut the shared network the entry protects.
-			kept = append(kept, allowedIps...)
+			kept, banned := selectIpsToBan(liveIps, limitIp)
 			bannedLive = banned
 			keptLive = len(kept)
 			// keep kept-live + historical in the blob so the panel keeps showing recently
@@ -686,8 +616,25 @@ func (j *CheckClientIpJob) recordBannedSeen(email string, banned, published []mo
 	}
 }
 
+// disconnectTargets lists every enabled inbound the client is attached to; a client
+// missing from that relation has only owner, the inbound its settings were found in.
+func (j *CheckClientIpJob) disconnectTargets(clientEmail string, owner *model.Inbound) []*model.Inbound {
+	var attached []*model.Inbound
+	err := database.GetDB().Model(&model.Inbound{}).
+		Joins("JOIN client_inbounds ON client_inbounds.inbound_id = inbounds.id").
+		Joins("JOIN clients ON clients.id = client_inbounds.client_id").
+		Where("clients.email = ?", clientEmail).
+		Order("inbounds.id").
+		Find(&attached).Error
+	j.checkError(err)
+	if len(attached) == 0 {
+		return []*model.Inbound{owner}
+	}
+	return slices.DeleteFunc(attached, func(inbound *model.Inbound) bool { return !inbound.Enable })
+}
+
 // disconnectClientTemporarily drops a client's credential for a moment, so new
-// handshakes are refused; the fail2ban ban is what ends live traffic.
+// handshakes are refused; the fail2ban ban is what ends live traffic on older cores.
 func (j *CheckClientIpJob) disconnectClientTemporarily(inbound *model.Inbound, clientEmail string, clients []model.Client) {
 	var xrayAPI xray.XrayAPI
 	apiPort := j.resolveXrayAPIPort()
@@ -716,13 +663,8 @@ func (j *CheckClientIpJob) disconnectClientTemporarily(inbound *model.Inbound, c
 		return
 	}
 
-	// Protocols XrayAPI can remove and re-add from a marshaled model.Client.
-	// wireguard stays out: keepAlive marshals as a number, AddUser wants a string.
 	protocol := string(inbound.Protocol)
-	switch protocol {
-	case "vmess", "vless", "trojan", "shadowsocks", "hysteria", "masque":
-		// supported protocols, continue
-	default:
+	if inbound.Protocol != model.VLESS && inbound.Protocol != model.Hysteria {
 		logger.Warningf("[LIMIT_IP] Temporary disconnect is not supported for protocol %s on inbound %s", protocol, inbound.Tag)
 		return
 	}
@@ -734,21 +676,8 @@ func (j *CheckClientIpJob) disconnectClientTemporarily(inbound *model.Inbound, c
 		return
 	}
 
-	// For Shadowsocks, ensure the required "cipher" field is present by
-	// reading it from the inbound settings (e.g., settings["method"]).
-	if string(inbound.Protocol) == "shadowsocks" {
-		var inboundSettings map[string]any
-		if err := json.Unmarshal([]byte(inbound.Settings), &inboundSettings); err != nil {
-			logger.Warningf("[LIMIT_IP] Failed to parse inbound settings for shadowsocks cipher: %v", err)
-		} else {
-			if method, ok := inboundSettings["method"].(string); ok && method != "" {
-				clientConfig["cipher"] = method
-			}
-		}
-	}
-
-	// The core's RemoveUser clears its validator: a session already up keeps
-	// running, except a reverse vless client, which is skipped above.
+	// Xray 26.12.22 closes the removed user's live sessions; 26.10.21 only
+	// clears its validator, so a session already up keeps running.
 	err = xrayAPI.RemoveUser(inbound.Tag, clientEmail)
 	if err != nil {
 		logger.Warningf("[LIMIT_IP] Failed to remove user %s: %v", clientEmail, err)

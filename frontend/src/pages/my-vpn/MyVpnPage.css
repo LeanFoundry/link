@@ -1,0 +1,158 @@
+.my-vpn-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.my-vpn-content p {
+  margin: 0;
+}
+
+.my-vpn-grid {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.my-vpn-devices .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.my-vpn-person,
+.my-vpn-why,
+.my-vpn-usage,
+.my-vpn-device-status,
+.my-vpn-choices p {
+  color: var(--ant-color-text-secondary);
+}
+
+.my-vpn-person {
+  overflow-wrap: anywhere;
+}
+
+.my-vpn-device {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--ant-color-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ant-color-text);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.my-vpn-device:hover {
+  border-color: var(--ant-color-primary);
+}
+
+.my-vpn-device:focus-visible {
+  outline: 2px solid var(--ant-color-primary);
+  outline-offset: 2px;
+}
+
+.my-vpn-device[aria-pressed='true'] {
+  border-color: var(--ant-color-primary);
+  background: color-mix(in srgb, var(--ant-color-primary) 12%, transparent);
+}
+
+.my-vpn-device-name {
+  font-weight: 600;
+}
+
+.my-vpn-device-status {
+  font-size: 13px;
+}
+
+.my-vpn-device-status.is-online {
+  color: var(--ant-color-success);
+}
+
+.my-vpn-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+
+.my-vpn-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 32px;
+  align-items: start;
+  margin-top: 20px;
+}
+
+.my-vpn-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.my-vpn-choices section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.my-vpn-choices h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.my-vpn-choices p {
+  max-width: 72ch;
+}
+
+.my-vpn-url {
+  align-self: stretch;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--ant-color-fill-tertiary);
+  font-size: 13px;
+  word-break: break-all;
+  user-select: all;
+}
+
+.my-vpn-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.my-vpn-other .ant-collapse-header {
+  padding-inline: 0 !important;
+}
+
+.my-vpn-other .ant-collapse-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 !important;
+}
+
+.my-vpn-qr {
+  width: 220px;
+  height: 220px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+}
+
+@media (max-width: 1000px) {
+  .my-vpn-grid,
+  .my-vpn-setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .my-vpn-qr {
+    justify-self: center;
+  }
+}

@@ -37,7 +37,7 @@ describe('subscription language scope', () => {
     ) {
       return { format: () => String(locale) } as Intl.DateTimeFormat;
     } as typeof Intl.DateTimeFormat);
-    expect(utils.IntlUtil.formatDate(0, 'gregorian', 'fa-IR')).toBe('fa-IR');
+    expect(utils.IntlUtil.formatDate(0, 'fa-IR')).toBe('fa-IR');
     expect(dateTimeFormat).toHaveBeenLastCalledWith('fa-IR', expect.any(Object));
   });
 

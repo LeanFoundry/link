@@ -5,19 +5,16 @@ import (
 	"testing"
 
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
-	"github.com/mhsanaei/3x-ui/v3/internal/web/entity"
 )
 
-func hysteriaSalamanderStream(password string) string {
-	return `{"network":"hysteria","security":"tls","hysteriaSettings":{"version":2},
-		"tlsSettings":{"alpn":["h3"],"certificates":[{"certificateFile":"/etc/ssl/h.crt","keyFile":"/etc/ssl/h.key"}]},
-		"finalmask":{"udp":[{"type":"salamander","settings":{"password":"` + password + `"}}]}}`
+func salamanderStream(password string) string {
+	return `{"network":"kcp","finalmask":{"udp":[{"type":"salamander","settings":{"password":"` + password + `"}}]}}`
 }
 
-func hysteriaInbound(port int, stream string) *model.Inbound {
+func salamanderInbound(port int, stream string) *model.Inbound {
 	return &model.Inbound{
-		Enable: true, Listen: "127.0.0.1", Port: port, Protocol: model.Hysteria,
-		Settings:       `{"version":2,"clients":[{"email":"sal@example.test","auth":"a","enable":true}]}`,
+		Enable: true, Listen: "127.0.0.1", Port: port, Protocol: model.VLESS,
+		Settings:       `{"clients":[{"id":"ce8d33df-3a64-4f10-8f9b-91c3a8e0c099","email":"sal@example.test","enable":true}]}`,
 		StreamSettings: stream,
 	}
 }
@@ -31,38 +28,21 @@ func TestSavePathsRefuseShortSalamanderPassword(t *testing.T) {
 		save func(t *testing.T) error
 	}{
 		{"add inbound", func(t *testing.T) error {
-			_, _, err := (&InboundService{}).AddInbound(hysteriaInbound(18443, hysteriaSalamanderStream("")))
+			_, _, err := (&InboundService{}).AddInbound(salamanderInbound(18443, salamanderStream("")))
 			return err
 		}},
 		{"update inbound", func(t *testing.T) error {
-			in, _, err := (&InboundService{}).AddInbound(hysteriaInbound(18444, hysteriaSalamanderStream("long-enough")))
+			in, _, err := (&InboundService{}).AddInbound(salamanderInbound(18444, salamanderStream("long-enough")))
 			if err != nil {
 				t.Fatalf("AddInbound: %v", err)
 			}
-			in.StreamSettings = hysteriaSalamanderStream("abc")
+			in.StreamSettings = salamanderStream("abc")
 			_, _, err = (&InboundService{}).UpdateInbound(in)
 			return err
 		}},
-		{"add host", func(t *testing.T) error {
-			ib := mkInbound(t, 18445, model.VLESS, `{"clients":[]}`)
-			_, err := (&HostService{}).AddHostGroup(&entity.HostGroup{
-				InboundIds: []int{ib.Id}, Remark: "h", Port: 443,
-				FinalMask: `{"udp":[{"type":"salamander","settings":{"password":"€"}}]}`,
-			})
-			return err
-		}},
-		{"subscription JSON finalmask", func(t *testing.T) error {
-			s := &SettingService{}
-			all, err := s.GetAllSetting()
-			if err != nil {
-				t.Fatalf("GetAllSetting: %v", err)
-			}
-			all.SubJsonFinalMask = `{"udp":[{"type":"salamander","settings":{"password":"ab"}}]}`
-			return s.UpdateAllSetting(all, SecretClears{})
-		}},
 		{"xray template inbound", func(t *testing.T) error {
-			return (&XraySettingService{}).SaveXraySetting(`{"inbounds":[{"tag":"hy","port":18446,"protocol":"hysteria",
-				"settings":{"version":2,"clients":[]},"streamSettings":` + hysteriaSalamanderStream("") + `}],
+			return (&XraySettingService{}).SaveXraySetting(`{"inbounds":[{"tag":"hy","port":18446,"protocol":"vless",
+				"settings":{"clients":[],"decryption":"none"},"streamSettings":` + salamanderStream("") + `}],
 				"outbounds":[{"protocol":"freedom","tag":"direct"}]}`)
 		}},
 		{"xray template outbound", func(t *testing.T) error {

@@ -9,6 +9,25 @@ import {
   dropLegacyOptionalEmpties,
 } from '@/lib/xray/inbound-form-adapter';
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// The JSON views show what gets saved: an xmux block present means XMUX is on.
+function streamToJsonView(stream: unknown): unknown {
+  if (!isObject(stream) || !isObject(stream.xhttpSettings)) return stream;
+  const xhttp = { ...stream.xhttpSettings };
+  if (!xhttp.enableXmux) delete xhttp.xmux;
+  delete xhttp.enableXmux;
+  return { ...stream, xhttpSettings: xhttp };
+}
+
+function streamFromJsonView(stream: unknown): unknown {
+  if (!isObject(stream) || !isObject(stream.xhttpSettings)) return stream;
+  const xhttp = stream.xhttpSettings;
+  return { ...stream, xhttpSettings: { ...xhttp, enableXmux: isObject(xhttp.xmux) } };
+}
+
 /*
  * Sub-editor for one slice of the form (settings, streamSettings, sniffing).
  * Holds a local text buffer so the user can type freely; on every keystroke
@@ -38,7 +57,7 @@ export function AdvancedSliceEditor({
   const { control, getValues, setValue } = useFormContext();
 
   const serialize = (value: unknown): string => {
-    const inner = value ?? {};
+    const inner = (path === 'streamSettings' ? streamToJsonView(value) : value) ?? {};
     return JSON.stringify(wrapKey ? { [wrapKey]: inner } : inner, null, 2);
   };
 
@@ -71,8 +90,9 @@ export function AdvancedSliceEditor({
             wrapKey && parsed && typeof parsed === 'object' && !Array.isArray(parsed)
               ? ((parsed as Record<string, unknown>)[wrapKey] ?? {})
               : parsed;
-          setValue(path, toWrite);
-          lastEmitRef.current = JSON.stringify(wrapKey ? { [wrapKey]: toWrite } : toWrite, null, 2);
+          const value = path === 'streamSettings' ? streamFromJsonView(toWrite) : toWrite;
+          setValue(path, value);
+          lastEmitRef.current = serialize(value);
         } catch {
           /* invalid JSON; keep buffer, don't push to form */
         }
@@ -130,13 +150,7 @@ function updateTagOnly(raw: string, canonical: string): string | null {
  * works the same way as AdvancedSliceEditor: useWatch on the slices we
  * care about, lastEmitRef as the "we wrote this" guard.
  */
-export function AdvancedAllEditor({
-  streamEnabled,
-  sniffingEnabled,
-}: {
-  streamEnabled: boolean;
-  sniffingEnabled: boolean;
-}) {
+export function AdvancedAllEditor({ streamEnabled }: { streamEnabled: boolean }) {
   const { control, getValues, setValue } = useFormContext();
   const wListen = useWatch({ control, name: 'listen' });
   const wPort = useWatch({ control, name: 'port' });
@@ -159,7 +173,10 @@ export function AdvancedAllEditor({
       settingsView.clients = normalizeClients(current.protocol, settingsView.clients);
     }
     const streamView = streamEnabled
-      ? ((pruneEmpty(current.streamSettings ?? {}) ?? {}) as Record<string, unknown>)
+      ? ((pruneEmpty(streamToJsonView(current.streamSettings) ?? {}) ?? {}) as Record<
+          string,
+          unknown
+        >)
       : undefined;
     dropLegacyOptionalEmpties(settingsView, streamView);
     const out: Record<string, unknown> = {
@@ -169,9 +186,7 @@ export function AdvancedAllEditor({
       tag: current.tag ?? '',
       settings: settingsView,
     };
-    if (sniffingEnabled) {
-      out.sniffing = normalizeSniffing(current.sniffing as Parameters<typeof normalizeSniffing>[0]);
-    }
+    out.sniffing = normalizeSniffing(current.sniffing as Parameters<typeof normalizeSniffing>[0]);
     if (streamView) out.streamSettings = streamView;
     return JSON.stringify(out, null, 2);
   };
@@ -189,17 +204,7 @@ export function AdvancedAllEditor({
     setText((previous) => updateTagOnly(previous, formStr) ?? formStr);
     lastEmitRef.current = formStr;
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [
-    wListen,
-    wPort,
-    wProtocol,
-    wTag,
-    wSettings,
-    wSniffing,
-    wStream,
-    streamEnabled,
-    sniffingEnabled,
-  ]);
+  }, [wListen, wPort, wProtocol, wTag, wSettings, wSniffing, wStream, streamEnabled]);
 
   return (
     <JsonEditor
@@ -224,11 +229,11 @@ export function AdvancedAllEditor({
         if (parsed.settings && typeof parsed.settings === 'object') {
           setValue('settings', parsed.settings);
         }
-        if (sniffingEnabled && parsed.sniffing && typeof parsed.sniffing === 'object') {
+        if (parsed.sniffing && typeof parsed.sniffing === 'object') {
           setValue('sniffing', parsed.sniffing);
         }
         if (streamEnabled && parsed.streamSettings && typeof parsed.streamSettings === 'object') {
-          setValue('streamSettings', parsed.streamSettings);
+          setValue('streamSettings', streamFromJsonView(parsed.streamSettings));
         }
         const canonical = serialize();
         lastEmitRef.current = canonical;

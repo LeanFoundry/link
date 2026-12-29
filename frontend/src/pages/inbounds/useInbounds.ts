@@ -6,26 +6,13 @@ import { parseMsg } from '@/utils/zodValidate';
 import { DBInbound, coerceInboundJsonField } from '@/models/dbinbound';
 import type { ClientStats, DBInboundInit } from '@/models/dbinbound';
 import { Protocols } from '@/schemas/primitives';
-import { setDatepicker } from '@/hooks/useDatepicker';
 import { keys } from '@/api/queryKeys';
 import { SlimInboundListSchema, LastOnlineMapSchema, InboundDetailSchema } from '@/schemas/inbound';
-import { OnlinesSchema, OnlineByNodeSchema, ActiveInboundsByNodeSchema } from '@/schemas/client';
+import { OnlinesSchema, ActiveInboundsSchema } from '@/schemas/client';
 import { DefaultsPayloadSchema, type DefaultsPayload } from '@/schemas/defaults';
 
 import type { InboundSpeedEntry } from './list/types';
 import { TRAFFIC_POLL_INTERVAL_S } from '@/lib/traffic/poll-interval';
-
-export interface SubSettings {
-  enable: boolean;
-  subTitle: string;
-  subURI: string;
-  subJsonURI: string;
-  subJsonEnable: boolean;
-  // Configured public host (Sub Domain, else Web Domain) used as the share/QR
-  // link host when the panel is reached on a loopback address. Empty if neither
-  // is set.
-  publicHost: string;
-}
 
 type DBInboundInstance = InstanceType<typeof DBInbound>;
 
@@ -57,18 +44,7 @@ interface ClientRollup {
   comments: Map<string, string>;
 }
 
-const TRACKED_PROTOCOLS: readonly string[] = [
-  Protocols.VMESS,
-  Protocols.VLESS,
-  Protocols.TROJAN,
-  Protocols.SHADOWSOCKS,
-  Protocols.HYSTERIA,
-  Protocols.WIREGUARD,
-  Protocols.MTPROTO,
-  Protocols.AMNEZIAWG,
-  Protocols.TUIC,
-  Protocols.MASQUE,
-];
+const TRACKED_PROTOCOLS: readonly string[] = [Protocols.VLESS];
 
 async function fetchSlimInbounds(): Promise<unknown[]> {
   const msg = await HttpUtil.get('/panel/api/inbounds/list/slim', undefined, { silent: true });
@@ -84,51 +60,23 @@ async function fetchOnlineClients(): Promise<string[]> {
   return Array.isArray(validated.obj) ? validated.obj : [];
 }
 
-// Online emails grouped by the panelGuid of the node that physically hosts each
-// client, used to scope the per-inbound online rollup so a client online on one
-// node is not shown online on every node's inbounds — and a client on a
-// sub-node is attributed to that sub-node, not the node it syncs through (#4983).
-async function fetchOnlineClientsByGuid(): Promise<Record<string, string[]>> {
-  const msg = await HttpUtil.post('/panel/api/clients/onlinesByGuid', undefined, { silent: true });
-  if (!msg?.success) throw new Error(msg?.msg || 'Failed to fetch onlinesByGuid');
-  const validated = parseMsg(msg, OnlineByNodeSchema, 'clients/onlinesByGuid');
-  return validated.obj && typeof validated.obj === 'object'
-    ? (validated.obj as Record<string, string[]>)
-    : {};
-}
-
-// Inbound tags that carried traffic recently, grouped by node (local = key 0).
-// Pairs with the per-node online map so a client attached to several inbounds
-// is only marked online on the ones that actually moved bytes — Xray's
-// user-level stat can't attribute traffic to a single inbound on its own.
-async function fetchActiveInboundsByNode(): Promise<Record<string, string[]>> {
+// Inbound tags that carried traffic recently. Pairs with the online emails so a
+// client attached to several inbounds is only marked online on the ones that
+// actually moved bytes — Xray's user-level stat can't attribute traffic to a
+// single inbound on its own.
+async function fetchActiveInbounds(): Promise<string[]> {
   const msg = await HttpUtil.post('/panel/api/clients/activeInbounds', undefined, { silent: true });
   if (!msg?.success) throw new Error(msg?.msg || 'Failed to fetch activeInbounds');
-  const validated = parseMsg(msg, ActiveInboundsByNodeSchema, 'clients/activeInbounds');
-  return validated.obj && typeof validated.obj === 'object'
-    ? (validated.obj as Record<string, string[]>)
-    : {};
+  const validated = parseMsg(msg, ActiveInboundsSchema, 'clients/activeInbounds');
+  return Array.isArray(validated.obj) ? validated.obj : [];
 }
 
-function toGuidOnlineMap(data: Record<string, string[]>): Map<string, Set<string>> {
-  const map = new Map<string, Set<string>>();
-  for (const [key, emails] of Object.entries(data)) {
-    if (!Array.isArray(emails)) continue;
-    map.set(key, new Set(emails));
-  }
-  return map;
-}
-
-// Most pushes repeat the previous online sets; handing back a new Map anyway
+// Most pushes repeat the previous list; handing back a new array anyway
 // re-ran the client rollup over every inbound on each traffic event.
-function sameGuidSets(a: Map<string, Set<string>>, b: Map<string, Set<string>>): boolean {
-  if (a.size !== b.size) return false;
-  for (const [key, set] of b) {
-    const prev = a.get(key);
-    if (!prev || prev.size !== set.size) return false;
-    for (const value of set) if (!prev.has(value)) return false;
-  }
-  return true;
+function sameItems(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const set = new Set(a);
+  return b.every((item) => set.has(item));
 }
 
 async function fetchLastOnlineMap(): Promise<Record<string, number>> {
@@ -162,15 +110,9 @@ export function useInbounds() {
     staleTime: Infinity,
   });
 
-  const onlinesByGuidQuery = useQuery({
-    queryKey: keys.clients.onlinesByGuid(),
-    queryFn: fetchOnlineClientsByGuid,
-    staleTime: Infinity,
-  });
-
   const activeInboundsQuery = useQuery({
     queryKey: keys.clients.activeInbounds(),
-    queryFn: fetchActiveInboundsByNode,
+    queryFn: fetchActiveInbounds,
     staleTime: Infinity,
   });
 
@@ -189,34 +131,7 @@ export function useInbounds() {
   const defaults = defaultsQuery.data ?? {};
   const expireDiff = (defaults.expireDiff ?? 0) * 86400000;
   const trafficDiff = (defaults.trafficDiff ?? 0) * 1073741824;
-  const tgBotEnable = !!defaults.tgBotEnable;
   const ipLimitEnable = !!defaults.ipLimitEnable;
-  const pageSize = defaults.pageSize ?? 0;
-  const datepicker = (defaults.datepicker as 'gregorian' | 'jalalian') || 'gregorian';
-
-  const subSettings: SubSettings = useMemo(
-    () => ({
-      enable: !!defaults.subEnable,
-      subTitle: defaults.subTitle || '',
-      subURI: defaults.subURI || '',
-      subJsonURI: defaults.subJsonURI || '',
-      subJsonEnable: !!defaults.subJsonEnable,
-      publicHost: defaults.subDomain || defaults.webDomain || '',
-    }),
-    [
-      defaults.subEnable,
-      defaults.subTitle,
-      defaults.subURI,
-      defaults.subJsonURI,
-      defaults.subJsonEnable,
-      defaults.subDomain,
-      defaults.webDomain,
-    ],
-  );
-
-  useEffect(() => {
-    if (defaults.datepicker) setDatepicker(datepicker);
-  }, [datepicker, defaults.datepicker]);
 
   // dbInbounds mirrors the slim query data wrapped as DBInbound instances. The
   // WS handlers rebuild only the rows they touch, so no refetch is needed.
@@ -234,18 +149,13 @@ export function useInbounds() {
   }, [inboundSpeed]);
 
   const [onlineClients, setOnlineClients] = useState<string[]>([]);
+  const onlineSet = useMemo(() => new Set(onlineClients), [onlineClients]);
 
-  // Online emails keyed by the hosting node's panelGuid. The rollup reads this
-  // so each inbound only counts clients online on the node that physically
-  // hosts it, attributing a sub-node's clients to that sub-node (#4983).
-  const [onlineByGuid, setOnlineByGuid] = useState<Map<string, Set<string>>>(() => new Map());
-
-  // Recently-active inbound tags keyed by the hosting node's panelGuid. A GUID
-  // missing from this map means "no per-inbound activity reported" (e.g. remote
-  // nodes), so the rollup leaves that node's inbounds ungated and falls back to
-  // the email signal. A present GUID gates: a client only counts online on an
-  // inbound whose tag carried traffic this window.
-  const [activeByGuid, setActiveByGuid] = useState<Map<string, Set<string>>>(() => new Map());
+  // Recently-active inbound tags. An empty list means no per-inbound activity
+  // is known, so the rollup leaves inbounds ungated and uses the email signal
+  // alone. A non-empty list gates: a client only counts online on an inbound
+  // whose tag carried traffic this window.
+  const [activeInbounds, setActiveInbounds] = useState<string[]>([]);
 
   const [lastOnlineMap, setLastOnlineMap] = useState<Record<string, number>>({});
 
@@ -276,20 +186,11 @@ export function useInbounds() {
       const comments = new Map<string, string>();
       const now = Date.now();
 
-      // Attribution key: the GUID of the node that physically hosts this
-      // inbound. Local inbounds carry the panel's own GUID (filled server-side);
-      // a node-managed inbound carries its origin node's GUID, or falls back to
-      // the master-local synthetic id for an old-build node without one (#4983).
-      const guid =
-        dbInbound.originNodeGuid || (dbInbound.nodeId != null ? `node:${dbInbound.nodeId}` : '');
-      const nodeOnline = onlineByGuid.get(guid);
-      // A node absent from the active map reports no per-inbound activity, so
-      // leave its inbounds ungated. When present, only mark a client online on
-      // this inbound if its tag actually carried traffic — that's what stops a
-      // multi-inbound client lighting up every inbound it's attached to.
-      const activeForNode = activeByGuid.get(guid);
+      // Only mark a client online on this inbound if its tag actually carried
+      // traffic — that's what stops a multi-inbound client lighting up every
+      // inbound it's attached to.
       const inboundActive =
-        activeForNode === undefined || !dbInbound.tag || activeForNode.has(dbInbound.tag);
+        activeInbounds.length === 0 || !dbInbound.tag || activeInbounds.includes(dbInbound.tag);
 
       if (dbInbound.enable) {
         const statsByEmail = new Map<
@@ -315,7 +216,7 @@ export function useInbounds() {
             continue;
           }
           active.push(client.email);
-          if (inboundActive && nodeOnline?.has(client.email)) online.push(client.email);
+          if (inboundActive && onlineSet.has(client.email)) online.push(client.email);
           if (stats) {
             const expiringSoon =
               (stats.expiryTime > 0 && stats.expiryTime - now < expireDiff) ||
@@ -339,7 +240,7 @@ export function useInbounds() {
         comments,
       };
     },
-    [onlineByGuid, activeByGuid, expireDiff, trafficDiff],
+    [onlineSet, activeInbounds, expireDiff, trafficDiff],
   );
 
   // Every write to a DBInbound row also replaces the dbInbounds array, so this
@@ -375,16 +276,10 @@ export function useInbounds() {
     setOnlineClients(onlinesQuery.data);
   }
 
-  const [syncedOnlinesByGuid, setSyncedOnlinesByGuid] = useState<unknown>();
-  if (onlinesByGuidQuery.data && onlinesByGuidQuery.data !== syncedOnlinesByGuid) {
-    setSyncedOnlinesByGuid(onlinesByGuidQuery.data);
-    setOnlineByGuid(toGuidOnlineMap(onlinesByGuidQuery.data));
-  }
-
   const [syncedActiveInbounds, setSyncedActiveInbounds] = useState<unknown>();
   if (activeInboundsQuery.data && activeInboundsQuery.data !== syncedActiveInbounds) {
     setSyncedActiveInbounds(activeInboundsQuery.data);
-    setActiveByGuid(toGuidOnlineMap(activeInboundsQuery.data));
+    setActiveInbounds(activeInboundsQuery.data);
   }
 
   const [syncedLastOnline, setSyncedLastOnline] = useState<unknown>();
@@ -409,7 +304,6 @@ export function useInbounds() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: keys.inbounds.root() }),
       queryClient.invalidateQueries({ queryKey: keys.clients.onlines() }),
-      queryClient.invalidateQueries({ queryKey: keys.clients.onlinesByGuid() }),
       queryClient.invalidateQueries({ queryKey: keys.clients.activeInbounds() }),
       queryClient.invalidateQueries({ queryKey: keys.clients.lastOnline() }),
       queryClient.invalidateQueries({ queryKey: keys.xray.config() }),
@@ -417,7 +311,7 @@ export function useInbounds() {
   }, [queryClient]);
 
   // hydrateInbound fetches the full inbound (including settings.clients with
-  // uuid/password/flow/etc.) and swaps it into the cached list. Use this
+  // uuid/flow/etc.) and swaps it into the cached list. Use this
   // before opening edit / info / qr / export / clone flows — refresh() loads
   // the slim list which doesn't carry per-client secrets.
   const hydrateInbound = useCallback(async (id: number) => {
@@ -440,45 +334,33 @@ export function useInbounds() {
     if (!payload || typeof payload !== 'object') return;
     const p = payload as {
       traffics?: TrafficDelta[];
-      nodeTraffics?: TrafficDelta[];
       onlineClients?: string[];
-      onlineByGuid?: Record<string, string[]>;
-      activeInbounds?: Record<string, string[]>;
+      activeInbounds?: string[];
       lastOnlineMap?: Record<string, number>;
     };
     if (Array.isArray(p.onlineClients)) {
-      setOnlineClients(p.onlineClients);
+      const next = p.onlineClients;
+      setOnlineClients((prev) => (sameItems(prev, next) ? prev : next));
     }
-    if (p.onlineByGuid && typeof p.onlineByGuid === 'object') {
-      const next = toGuidOnlineMap(p.onlineByGuid);
-      setOnlineByGuid((prev) => (sameGuidSets(prev, next) ? prev : next));
-    }
-    if (p.activeInbounds && typeof p.activeInbounds === 'object') {
-      const next = toGuidOnlineMap(p.activeInbounds);
-      setActiveByGuid((prev) => (sameGuidSets(prev, next) ? prev : next));
+    if (Array.isArray(p.activeInbounds)) {
+      const next = p.activeInbounds;
+      setActiveInbounds((prev) => (sameItems(prev, next) ? prev : next));
     }
     if (p.lastOnlineMap && typeof p.lastOnlineMap === 'object') {
       setLastOnlineMap((prev) => ({ ...prev, ...p.lastOnlineMap! }));
     }
-    // Speed arrives from two independent 5s polls: the local Xray poll sends
-    // `traffics` (local inbounds) and the node sync sends `nodeTraffics` (node
-    // inbounds). Each replaces speed only within its own scope so the two don't
-    // clobber each other; an idle in-scope inbound — absent from its payload —
-    // clears instead of showing a stale value.
-    const applyTraffics = (
-      traffics: TrafficDelta[],
-      inScope: (ib: DBInboundInstance) => boolean,
-    ) => {
+    if (Array.isArray(p.traffics)) {
       const byTag = new Map<string, TrafficDelta>();
-      for (const tr of traffics) {
+      for (const tr of p.traffics) {
         if (!tr || typeof tr.Tag !== 'string') continue;
         if (tr.IsInbound === false) continue;
         byTag.set(tr.Tag, tr);
       }
+      // An idle inbound is absent from the payload, so it clears instead of
+      // showing a stale value.
       setInboundSpeed((prev) => {
         const next = { ...prev };
         for (const ib of dbInboundsRef.current) {
-          if (!inScope(ib)) continue;
           const delta = byTag.get(ib.tag);
           if (delta) {
             next[ib.id] = {
@@ -491,9 +373,7 @@ export function useInbounds() {
         }
         return next;
       });
-    };
-    if (Array.isArray(p.traffics)) applyTraffics(p.traffics, (ib) => ib.nodeId == null);
-    if (Array.isArray(p.nodeTraffics)) applyTraffics(p.nodeTraffics, (ib) => ib.nodeId != null);
+    }
   }, []);
 
   const applyClientStatsEvent = useCallback((payload: unknown) => {
@@ -617,11 +497,7 @@ export function useInbounds() {
     totals,
     expireDiff,
     trafficDiff,
-    subSettings,
-    datepicker,
-    tgBotEnable,
     ipLimitEnable,
-    pageSize,
     refresh,
     hydrateInbound,
     applyTrafficEvent,

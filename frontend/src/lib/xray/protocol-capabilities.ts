@@ -1,26 +1,13 @@
 // Pure-function ports of the legacy Inbound class capability predicates
 // (canEnableTls, canEnableReality, canEnableTlsFlow, canEnableStream,
-// canEnableVisionSeed, isSS2022). Each accepts the minimal
+// canEnableVisionSeed). Each accepts the minimal
 // slice of an InboundFormValues it needs, so the same predicate can be
 // called against a partial-row, a full form value, or a hand-built test
 // fixture without the caller projecting a whole object.
 
-const TLS_ELIGIBLE_PROTOCOLS = ['vmess', 'vless', 'trojan', 'shadowsocks'];
 const TLS_NETWORKS = ['tcp', 'ws', 'http', 'grpc', 'httpupgrade', 'xhttp'];
-const REALITY_ELIGIBLE_PROTOCOLS = ['vless', 'trojan'];
 const REALITY_NETWORKS = ['tcp', 'http', 'grpc', 'xhttp'];
-const STREAM_PROTOCOLS = [
-  'vmess',
-  'vless',
-  'trojan',
-  'shadowsocks',
-  'hysteria',
-  'wireguard',
-  'tunnel',
-  'masque',
-];
 const VISION_FLOW = 'xtls-rprx-vision';
-const SS_2022_PREFIX = '2022';
 
 export interface CapabilityProtocolSlice {
   protocol: string;
@@ -32,27 +19,13 @@ export interface CapabilityVlessSlice extends CapabilityProtocolSlice {
   settings?: { encryption?: string; decryption?: string; clients?: { flow?: string }[] };
 }
 
-export interface CapabilityShadowsocksSlice extends CapabilityProtocolSlice {
-  settings?: { encryption?: string; method?: string };
-}
-
 export function canEnableTls(values: CapabilityProtocolSlice): boolean {
-  if (values.protocol === 'hysteria' || values.protocol === 'masque') return true;
-  if (!TLS_ELIGIBLE_PROTOCOLS.includes(values.protocol)) return false;
+  if (values.protocol !== 'vless') return false;
   return TLS_NETWORKS.includes(values.streamSettings?.network ?? '');
 }
 
-// An XDRIVE outbound's tlsSettings shape only its HTTPS calls to the storage API (SNI, uTLS
-// fingerprint); xray-core 26.10.10 reads them on the dial side, never on a listener.
-export function canEnableOutboundTls(values: CapabilityProtocolSlice): boolean {
-  if (canEnableTls(values)) return true;
-  return (
-    TLS_ELIGIBLE_PROTOCOLS.includes(values.protocol) && values.streamSettings?.network === 'xdrive'
-  );
-}
-
 export function canEnableReality(values: CapabilityProtocolSlice): boolean {
-  if (!REALITY_ELIGIBLE_PROTOCOLS.includes(values.protocol)) return false;
+  if (values.protocol !== 'vless') return false;
   return REALITY_NETWORKS.includes(values.streamSettings?.network ?? '');
 }
 
@@ -82,16 +55,7 @@ export function canEnableTlsFlow(values: CapabilityProtocolSlice): boolean {
 }
 
 export function canEnableStream(values: { protocol: string }): boolean {
-  return STREAM_PROTOCOLS.includes(values.protocol);
-}
-
-// mtproto and amneziawg are served by an external process/interface, not
-// Xray, so the Xray sniffing block does not apply to either. Every other
-// inbound supports sniffing.
-export function canEnableSniffing(values: { protocol: string }): boolean {
-  return (
-    values.protocol !== 'mtproto' && values.protocol !== 'amneziawg' && values.protocol !== 'tuic'
-  );
+  return values.protocol === 'vless';
 }
 
 // Vision seed applies only when XTLS Vision (TCP/TLS) flow is selected
@@ -101,9 +65,4 @@ export function canEnableVisionSeed(values: CapabilityVlessSlice): boolean {
   const clients = values.settings?.clients;
   if (!Array.isArray(clients)) return false;
   return clients.some((c) => c?.flow === VISION_FLOW);
-}
-
-export function isSS2022(values: CapabilityShadowsocksSlice): boolean {
-  const method = values.protocol === 'shadowsocks' ? (values.settings?.method ?? '') : '';
-  return method.substring(0, 4) === SS_2022_PREFIX;
 }

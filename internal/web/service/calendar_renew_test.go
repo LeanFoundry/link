@@ -3,6 +3,8 @@ package service
 import (
 	"testing"
 	"time"
+
+	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
 
 func TestNextCalendarRenewal_ClampsToShortMonths(t *testing.T) {
@@ -112,5 +114,16 @@ func TestNextCalendarRenewal_AlwaysMovesForward(t *testing.T) {
 	}
 	if got.Month() != time.June {
 		t.Fatalf("next renewal = %s, want June", got.Format(time.RFC3339))
+	}
+}
+
+// Catches a tick landing exactly on the expiry disabling the client for one tick:
+// the queries select expiry <= now, so the catch-up must renew it.
+func TestCatchUpClientRenewalAtExpiryInstant(t *testing.T) {
+	now := time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	expiry, renewals := catchUpClientRenewal(&xray.ClientTraffic{ResetDay: 1, ExpiryTime: now}, now, time.UTC)
+	want := time.Date(2026, time.April, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	if renewals != 1 || expiry != want {
+		t.Fatalf("renewals = %d expiry = %d, want 1 and %d", renewals, expiry, want)
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"github.com/mhsanaei/3x-ui/v3/internal/database"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/dbtest"
 	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
-	"github.com/mhsanaei/3x-ui/v3/internal/util/crypto"
 	"github.com/mhsanaei/3x-ui/v3/internal/web/locale"
 	"github.com/mhsanaei/3x-ui/v3/internal/xray"
 )
@@ -108,46 +107,6 @@ func TestClientGetBySubIDHTTP(t *testing.T) {
 						t.Fatalf("disabled orphan payload = %+v", payload)
 					}
 				}
-			}
-		})
-	}
-}
-
-func TestClientGetBySubIDRequiresAdmin(t *testing.T) {
-	router, api := newAPIAuthTestEngine(t)
-	NewClientController(router.Group("/base/panel/api/clients", api.checkAPIAuth, api.enforceTokenScope))
-	if err := database.GetDB().Create(&model.ClientRecord{Email: "private@example.com", SubID: "private-sub", UUID: "private-uuid"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, scope := range []string{model.ApiScopeAdmin, model.ApiScopeMonitor, model.ApiScopeNodeSync, model.ApiScopeNodeAdmin} {
-		if err := database.GetDB().Create(&model.ApiToken{Name: scope, Token: crypto.HashTokenSHA256(scope), Enabled: true, Scope: scope}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, tt := range []struct {
-		scope string
-		code  int
-	}{
-		{"", http.StatusUnauthorized},
-		{model.ApiScopeMonitor, http.StatusForbidden},
-		{model.ApiScopeNodeSync, http.StatusForbidden},
-		{model.ApiScopeNodeAdmin, http.StatusForbidden},
-		{model.ApiScopeAdmin, http.StatusOK},
-	} {
-		t.Run("scope="+tt.scope, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/base/panel/api/clients/get/subId/private-sub", nil)
-			req.Header.Set("X-Requested-With", "XMLHttpRequest")
-			if tt.scope != "" {
-				req.Header.Set("Authorization", "Bearer "+tt.scope)
-			}
-			w := httptest.NewRecorder()
-			router.ServeHTTP(w, req)
-			if w.Code != tt.code {
-				t.Fatalf("status = %d, want %d, body = %s", w.Code, tt.code, w.Body.String())
-			}
-			hasCredentials := strings.Contains(w.Body.String(), "private-uuid")
-			if hasCredentials != (tt.code == http.StatusOK) {
-				t.Fatalf("unexpected credential access: %s", w.Body.String())
 			}
 		})
 	}

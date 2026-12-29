@@ -1,10 +1,7 @@
 package service
 
 import (
-	"encoding/json"
 	"testing"
-
-	"github.com/mhsanaei/3x-ui/v3/internal/database/model"
 )
 
 func streamWithNoiseItem(t *testing.T, item map[string]any) map[string]any {
@@ -107,40 +104,9 @@ func TestDropEmptyRandPacketsIgnoresMissingFinalMask(t *testing.T) {
 	}
 }
 
-// TestHealedConfigsBuildInXray closes the loop on both heals: the rows xray
+// TestHealedConfigsBuildInXray closes the loop on the heal: the rows xray
 // refuses outright must build once the panel has healed them.
 func TestHealedConfigsBuildInXray(t *testing.T) {
-	t.Run("hysteria v1 row", func(t *testing.T) {
-		in := model.Inbound{
-			Protocol:       model.Hysteria,
-			Port:           36715,
-			Listen:         "127.0.0.1",
-			Tag:            "in-hysteria",
-			Settings:       `{"version":1,"clients":[{"auth":"tok","email":"a@x"}]}`,
-			StreamSettings: `{"network":"hysteria","hysteriaSettings":{"version":1,"udpIdleTimeout":60}}`,
-		}
-
-		raw, err := json.Marshal(in.GenXrayInboundConfig())
-		if err != nil {
-			t.Fatalf("marshal generated inbound: %v", err)
-		}
-		var healed map[string]any
-		if err := json.Unmarshal(raw, &healed); err != nil {
-			t.Fatalf("decode generated inbound: %v", err)
-		}
-		assertXrayAccepts(t, "the healed hysteria inbound", buildGoldenInbound(t, healed))
-
-		var unhealed map[string]any
-		if err := json.Unmarshal([]byte(`{
-			"tag":"in-hysteria","listen":"127.0.0.1","port":36715,"protocol":"hysteria",
-			"settings":`+in.Settings+`,"streamSettings":`+in.StreamSettings+`}`), &unhealed); err != nil {
-			t.Fatalf("decode raw inbound: %v", err)
-		}
-		if err := buildGoldenInbound(t, unhealed); err == nil {
-			t.Fatal("the unhealed v1 row is expected to be refused; the heal is what makes it buildable")
-		}
-	})
-
 	t.Run("noise item with an empty packet", func(t *testing.T) {
 		item := map[string]any{"type": "array", "rand": "1-8192", "packet": []any{}, "delay": "5"}
 		stream := streamWithNoiseItem(t, item)

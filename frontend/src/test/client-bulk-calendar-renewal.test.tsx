@@ -11,8 +11,7 @@ vi.mock('@/hooks/useClients', () => ({ useClients: () => ({ bulkCreate }) }));
 it('keeps bulk renewal disabled by default and requires explicit cutoff selection without changing first-use duration', async () => {
   bulkCreate.mockResolvedValue(new Msg(true, '', { created: 1, skipped: [] }));
   const post = vi.spyOn(HttpUtil, 'post').mockImplementation(async (url, body) => {
-    if (url !== '/panel/api/clients/renewalPreview')
-      return new Msg(true, '', { datepicker: 'gregorian' });
+    if (url !== '/panel/api/clients/renewalPreview') return new Msg(true, '', {});
     const request = body as { expiryTime: number };
     return new Msg(true, '', {
       timeZone: 'Asia/Taipei',

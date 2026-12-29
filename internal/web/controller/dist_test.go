@@ -65,9 +65,3 @@ func TestPWAHeadInjectionUsesRuntimeBasePath(t *testing.T) {
 		})
 	}
 }
-
-func TestPWAHeadInjectionSkipsSubscriptionPage(t *testing.T) {
-	if got := pwaHeadInjection("/panel-secret/", "subpage.html"); got != nil {
-		t.Fatalf("subpage injection = %q, want nil", got)
-	}
-}

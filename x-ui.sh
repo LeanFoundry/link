@@ -19,49 +19,6 @@ function LOGI() {
     echo -e "${green}[INF] $* ${plain}"
 }
 
-# Port helpers: detect listener and owning process (best effort)
-is_port_in_use() {
-    local port="$1"
-    if command -v ss > /dev/null 2>&1; then
-        ss -ltn 2> /dev/null | awk -v p=":${port}$" '$4 ~ p {exit 0} END {exit 1}'
-        return
-    fi
-    if command -v netstat > /dev/null 2>&1; then
-        netstat -lnt 2> /dev/null | awk -v p=":${port} " '$4 ~ p {exit 0} END {exit 1}'
-        return
-    fi
-    if command -v lsof > /dev/null 2>&1; then
-        lsof -nP -iTCP:${port} -sTCP:LISTEN > /dev/null 2>&1 && return 0
-    fi
-    return 1
-}
-
-# Simple helpers for domain/IP validation
-is_ipv4() {
-    [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && return 0 || return 1
-}
-is_ipv6() {
-    [[ "$1" =~ : ]] && return 0 || return 1
-}
-is_ip() {
-    is_ipv4 "$1" || is_ipv6 "$1"
-}
-is_domain() {
-    [[ "$1" =~ ^([A-Za-z0-9](-*[A-Za-z0-9])*\.)+(xn--[a-z0-9]{2,}|[A-Za-z]{2,})$ ]] && return 0 || return 1
-}
-
-# acme.sh's standalone server binds IPv4 by default; --listen-v6 makes it
-# v6-only, which breaks HTTP-01 validation when the domain's A record points
-# at this host's IPv4 (#4994). Only force IPv6 when the host has no global
-# IPv4 address at all.
-acme_listen_flag() {
-    if ip -4 addr show scope global 2> /dev/null | grep -q "inet "; then
-        echo ""
-    else
-        echo "--listen-v6"
-    fi
-}
-
 # check root
 [[ $EUID -ne 0 ]] && LOGE "ERROR: You must be root to run this script! \n" && exit 1
 
@@ -128,134 +85,6 @@ before_show_menu() {
     show_menu
 }
 
-install() {
-    bash <(curl -Ls https://raw.githubusercontent.com/MHSanaei/3x-ui/main/install.sh)
-    if [[ $? == 0 ]]; then
-        if [[ $# == 0 ]]; then
-            start
-        else
-            start 0
-        fi
-    fi
-}
-
-update() {
-    confirm "This function will update all x-ui components to the latest version, and the data will not be lost. Do you want to continue?" "y"
-    if [[ $? != 0 ]]; then
-        LOGE "Cancelled"
-        if [[ $# == 0 ]]; then
-            before_show_menu
-        fi
-        return 0
-    fi
-    bash <(curl -Ls https://raw.githubusercontent.com/MHSanaei/3x-ui/main/update.sh)
-    if [[ $? == 0 ]]; then
-        LOGI "Update is complete, Panel has automatically restarted "
-        before_show_menu
-    fi
-}
-
-update_dev() {
-    confirm "This will update x-ui to the latest DEV commit (the rolling 'dev-latest' build, not a stable release). Your data is preserved. Continue?" "y"
-    if [[ $? != 0 ]]; then
-        LOGE "Cancelled"
-        if [[ $# == 0 ]]; then
-            before_show_menu
-        fi
-        return 0
-    fi
-    # XUI_UPDATE_TAG tells update.sh to install the dev-latest pre-release
-    # instead of the latest stable tag.
-    XUI_UPDATE_TAG="dev-latest" bash <(curl -Ls https://raw.githubusercontent.com/MHSanaei/3x-ui/main/update.sh)
-    if [[ $? == 0 ]]; then
-        LOGI "Dev update is complete, Panel has automatically restarted "
-        before_show_menu
-    fi
-}
-
-replace_xui_script() {
-    local url="$1"
-    local use_if_modified_since="$2"
-    local temp_file="/usr/bin/x-ui-temp.$$"
-
-    rm -f "$temp_file"
-    if [[ "$use_if_modified_since" == "true" ]]; then
-        curl -fLRo "$temp_file" -z /usr/bin/x-ui "$url"
-    else
-        curl -fLRo "$temp_file" "$url"
-    fi
-    if [[ $? != 0 ]]; then
-        rm -f "$temp_file"
-        return 1
-    fi
-
-    if [[ ! -s "$temp_file" ]]; then
-        rm -f "$temp_file"
-        # -z above means "not modified since /usr/bin/x-ui" rather than a
-        # real failure, so an empty download here is success, not an error.
-        [[ "$use_if_modified_since" == "true" ]] && return 0
-        return 1
-    fi
-
-    mv -f "$temp_file" /usr/bin/x-ui
-    if [[ $? != 0 ]]; then
-        rm -f "$temp_file"
-        return 1
-    fi
-    # The move already landed the new script; a transient chmod failure here
-    # shouldn't make callers think the whole replace failed.
-    chmod +x /usr/bin/x-ui
-    return 0
-}
-
-# The menu must match the installed panel, so update it from that release's
-# tag; fall back to main only when no script is published for the version.
-installed_script_url() {
-    local ver
-    ver=$("${xui_folder}/x-ui" -v 2> /dev/null | tr -d '[:space:]')
-    if [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && curl -fsIL -o /dev/null "https://raw.githubusercontent.com/MHSanaei/3x-ui/v${ver}/x-ui.sh"; then
-        echo "https://raw.githubusercontent.com/MHSanaei/3x-ui/v${ver}/x-ui.sh"
-    else
-        echo -e "${yellow}No x-ui.sh published for the installed version (${ver:-unknown}), using main${plain}" >&2
-        echo "https://raw.githubusercontent.com/MHSanaei/3x-ui/main/x-ui.sh"
-    fi
-}
-
-update_menu() {
-    echo -e "${yellow}Updating Menu${plain}"
-    confirm "This function will update the menu to the latest changes." "y"
-    if [[ $? != 0 ]]; then
-        LOGE "Cancelled"
-        if [[ $# == 0 ]]; then
-            before_show_menu
-        fi
-        return 0
-    fi
-
-    if replace_xui_script "$(installed_script_url)" "false"; then
-        chmod +x ${xui_folder}/x-ui.sh
-        echo -e "${green}Update successful. The panel has automatically restarted.${plain}"
-        exit 0
-    else
-        echo -e "${red}Failed to update the menu.${plain}"
-        return 1
-    fi
-}
-
-legacy_version() {
-    echo -n "Enter the panel version (like 2.4.0):"
-    read -r tag_version
-
-    if [ -z "$tag_version" ]; then
-        echo "Panel version cannot be empty. Exiting."
-        exit 1
-    fi
-    # Use the entered panel version in the download link
-    install_command="bash <(curl -Ls "https://raw.githubusercontent.com/mhsanaei/3x-ui/v$tag_version/install.sh") v$tag_version"
-
-    echo "Downloading and installing panel version $tag_version..."
-    eval $install_command
-}
 
 # Function to handle the deletion of the script file
 delete_script() {
@@ -277,6 +106,43 @@ xui_env_file_path() {
     esac
 }
 
+# True when a PostgreSQL DSN (URL or keyword form) names no server but this machine.
+pg_dsn_is_local() {
+    local dsn="$1" rest hosts=""
+    if [[ "$dsn" == *://* ]]; then
+        rest="${dsn#*://}"
+        hosts="${rest%%[/?]*}"
+        hosts="${hosts##*@}"
+        [[ "$hosts" == \[* ]] && hosts="${hosts%%]*}]" || hosts="${hosts%:*}"
+        # A host in the query replaces the one before the path.
+        [[ "$dsn" =~ [?\&]host(addr)?=([^\&]*) ]] && hosts="${BASH_REMATCH[2]}"
+    else
+        [[ "$dsn" =~ (^|[[:space:]])host(addr)?[[:space:]]*=[[:space:]]*\'?([^\'[:space:]]*) ]] && hosts="${BASH_REMATCH[3]}"
+    fi
+    case "${hosts,,}" in
+        "" | localhost | 127.0.0.1 | ::1 | "[::1]" | /* | %2f*) [[ "$hosts" != *,* ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# Prints a setting the way the panel resolves it: the environment wins over the env file.
+xui_env_value() {
+    local name="$1" value="${!1}" envfile
+    envfile="$(xui_env_file_path)"
+    if [[ -z "$value" && -r "$envfile" ]]; then
+        value=$(grep -E "^(export )?${name}=" "$envfile" | tail -n 1 | cut -d= -f2-)
+        value="${value//[\"\']/}"
+    fi
+    echo "$value"
+}
+
+# Accepts the same spellings as config.GetDBKind.
+xui_uses_postgres() {
+    local kind
+    kind="$(xui_env_value XUI_DB_TYPE)"
+    [[ "${kind,,}" =~ ^[[:space:]]*(postgres|postgresql|pg)[[:space:]]*$ ]]
+}
+
 uninstall() {
     confirm "Are you sure you want to uninstall the panel? xray will also uninstalled!" "n"
     if [[ $? != 0 ]]; then
@@ -294,11 +160,8 @@ uninstall() {
         systemctl stop x-ui
         systemctl disable x-ui
         rm ${xui_service}/x-ui.service -f
-        # The sandbox drop-in generated by install.sh/update.sh lives beside the
-        # unit; leaving it behind would keep an empty x-ui.service.d around and
-        # silently re-apply on a later install of another unit of the same name.
-        # Local drop-ins the operator added go with it, which is what an
-        # uninstall is expected to do.
+        # Sandbox drop-ins the operator added live beside the unit; left behind,
+        # they would silently re-apply to a later unit of the same name.
         rm -rf -- "${xui_service}/x-ui.service.d"
         systemctl daemon-reload
         systemctl reset-failed
@@ -322,7 +185,7 @@ uninstall() {
     echo ""
     echo -e "Uninstalled Successfully.\n"
     echo "If you need to install this panel again, you can use below command:"
-    echo -e "${green}bash <(curl -Ls https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh)${plain}"
+    echo -e "${green}Install this fork using a supplied release archive.${plain}"
     echo ""
     # Trap the SIGTERM signal
     trap delete_script SIGTERM
@@ -347,8 +210,15 @@ reset_user() {
     if [[ $twoFactorConfirm != "y" && $twoFactorConfirm != "Y" ]]; then
         ${xui_folder}/x-ui setting -username "${config_account}" -password "${config_password}" > /dev/null 2>&1
     else
-        ${xui_folder}/x-ui setting -username "${config_account}" -password "${config_password}" -resetTwoFactor=true > /dev/null 2>&1
-        echo -e "Two factor authentication has been disabled."
+        ${xui_folder}/x-ui setting -username "${config_account}" -password "${config_password}" -resetTwoFactor=true > /dev/null 2>&1 \
+            && echo -e "Two factor authentication has been disabled."
+    fi
+    if [[ $? != 0 ]]; then
+        LOGE "Failed to reset the panel username and password."
+        if [[ $# == 0 ]]; then
+            before_show_menu
+        fi
+        return 1
     fi
 
     echo -e "Panel login username has been reset to: ${green} ${config_account} ${plain}"
@@ -376,7 +246,10 @@ reset_webbasepath() {
     config_webBasePath=$(gen_random_string 18)
 
     # Apply the new web base path setting
-    ${xui_folder}/x-ui setting -webBasePath "${config_webBasePath}" > /dev/null 2>&1
+    if ! ${xui_folder}/x-ui setting -webBasePath "${config_webBasePath}" > /dev/null 2>&1; then
+        LOGE "Failed to reset the web base path."
+        return 1
+    fi
 
     echo -e "Web base path has been reset to: ${green}${config_webBasePath}${plain}"
     echo -e "${green}Please use the new web base path to access the panel.${plain}"
@@ -419,81 +292,23 @@ check_config() {
 
     local existing_webBasePath=$(echo "$info" | grep -Eo 'webBasePath: .+' | awk '{print $2}')
     local existing_port=$(echo "$info" | grep -Eo 'port: .+' | awk '{print $2}')
-    local existing_cert=$(${xui_folder}/x-ui setting -getCert true | grep 'cert:' | awk -F': ' '{print $2}' | tr -d '[:space:]')
-    local URL_lists=(
-        "https://api4.ipify.org"
-        "https://ipv4.icanhazip.com"
-        "https://v4.api.ipinfo.io/ip"
-        "https://ipv4.myexternalip.com/raw"
-        "https://4.ident.me"
-        "https://check-host.net/ip"
-    )
-    local server_ip=""
-    for ip_address in "${URL_lists[@]}"; do
-        local response=$(curl -s -w "\n%{http_code}" --max-time 3 "${ip_address}" 2> /dev/null)
-        local http_code=$(echo "$response" | tail -n1)
-        local ip_result=$(echo "$response" | head -n-1 | tr -d '[:space:]"')
-        if [[ "${http_code}" == "200" && "${ip_result}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            server_ip="${ip_result}"
-            break
-        fi
-    done
+    local server_ip="${XUI_SERVER_IP:-}"
 
     if [[ -z "$server_ip" ]]; then
-        echo -e "${yellow}Could not auto-detect server IP from any provider.${plain}"
-        while [[ -z "$server_ip" ]]; do
-            read -rp "Please enter your server's public IPv4 address: " server_ip
-            server_ip="${server_ip// /}"
-            if [[ ! "$server_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                echo -e "${red}Invalid IPv4 address. Please try again.${plain}"
-                server_ip=""
+        local reply
+        # read fails at end of input (docker exec without -i, cron), which ends the loop.
+        while read -rp "Please enter your server's public IPv4 address (empty to skip): " reply; do
+            reply="${reply// /}"
+            [[ -z "$reply" ]] && break
+            if [[ "$reply" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                server_ip="$reply"
+                break
             fi
+            echo -e "${red}Invalid IPv4 address. Please try again.${plain}"
         done
     fi
 
-    if [[ -n "$existing_cert" ]]; then
-        local domain=$(basename "$(dirname "$existing_cert")")
-        # The cert folder name is only the certificate's first domain. A
-        # multidomain (SAN) certificate may be served under any name it covers,
-        # so read the real names from the certificate itself (#5070).
-        local cert_sans=""
-        if [[ -f "$existing_cert" ]] && command -v openssl > /dev/null 2>&1; then
-            cert_sans=$(openssl x509 -in "$existing_cert" -noout -ext subjectAltName 2> /dev/null \
-                | grep -Eo 'DNS:[^,[:space:]]+' | cut -d: -f2)
-            if [[ -n "$cert_sans" ]] && ! echo "$cert_sans" | grep -qx "$domain"; then
-                domain=$(echo "$cert_sans" | head -n1)
-            fi
-        fi
-
-        if [[ "$domain" =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]]; then
-            echo -e "${green}Access URL: https://${domain}:${existing_port}${existing_webBasePath}${plain}"
-        else
-            echo -e "${green}Access URL: https://${server_ip}:${existing_port}${existing_webBasePath}${plain}"
-        fi
-        if [[ -n "$cert_sans" && $(echo "$cert_sans" | wc -l) -gt 1 ]]; then
-            echo -e "${yellow}The certificate also covers:${plain} $(echo "$cert_sans" | grep -vx "$domain" | tr '\n' ' ')"
-        fi
-    else
-        echo -e "${red}⚠ WARNING: No SSL certificate configured!${plain}"
-        echo -e "${yellow}You can get a Let's Encrypt certificate for your IP address (valid ~6 days, auto-renews).${plain}"
-        read -rp "Generate SSL certificate for IP now? [y/N]: " gen_ssl
-        if [[ "$gen_ssl" == "y" || "$gen_ssl" == "Y" ]]; then
-            stop 0 > /dev/null 2>&1
-            ssl_cert_issue_for_ip
-            if [[ $? -eq 0 ]]; then
-                echo -e "${green}Access URL: https://${server_ip}:${existing_port}${existing_webBasePath}${plain}"
-                # ssl_cert_issue_for_ip already restarts the panel, but ensure it's running
-                start 0 > /dev/null 2>&1
-            else
-                LOGE "IP certificate setup failed."
-                echo -e "${yellow}You can try again via main menu option 20 (SSL Certificate Management).${plain}"
-                start 0 > /dev/null 2>&1
-            fi
-        else
-            echo -e "${yellow}Access URL: http://${server_ip}:${existing_port}${existing_webBasePath}${plain}"
-            echo -e "${yellow}For security, please configure SSL certificate using main menu option 20 (SSL Certificate Management)${plain}"
-        fi
-    fi
+    echo -e "${yellow}Access URL: http://${server_ip:-<server-address>}:${existing_port}${existing_webBasePath}${plain}"
 }
 
 set_port() {
@@ -503,9 +318,13 @@ set_port() {
         LOGD "Cancelled"
         before_show_menu
     else
-        ${xui_folder}/x-ui setting -port ${port}
-        echo -e "The port is set, Please restart the panel now, and use the new port ${green}${port}${plain} to access web panel"
-        confirm_restart
+        if ${xui_folder}/x-ui setting -port ${port}; then
+            echo -e "The port is set, Please restart the panel now, and use the new port ${green}${port}${plain} to access web panel"
+            confirm_restart
+        else
+            LOGE "Failed to set the port."
+            before_show_menu
+        fi
     fi
 }
 
@@ -854,16 +673,6 @@ enable_bbr() {
     fi
 }
 
-update_shell() {
-    if replace_xui_script "$(installed_script_url)" "true"; then
-        LOGI "Upgrade script succeeded, Please rerun the script"
-        before_show_menu
-    else
-        echo ""
-        LOGE "Failed to download script, Please check whether the machine can connect Github"
-        before_show_menu
-    fi
-}
 
 xui_pid() {
     ps -ef 2> /dev/null | grep -F "${xui_folder}/x-ui" | grep -v grep | awk 'NR==1 {print $1}'
@@ -974,7 +783,6 @@ show_status() {
             ;;
     esac
     show_xray_status
-    show_mtproto_status
 }
 
 show_enable_status() {
@@ -1006,33 +814,6 @@ show_xray_status() {
     else
         echo -e "xray state: ${red}Not Running${plain}"
     fi
-}
-
-# show_mtproto_status reports each mtproto inbound's mtg sidecar (one process per
-# inbound, run outside xray). Silent when no mtproto inbound is configured.
-show_mtproto_status() {
-    local cfg_dir="${xui_folder}/bin/mtproto"
-    local cfgs=()
-    if [[ -d "${cfg_dir}" ]]; then
-        for f in "${cfg_dir}"/mtg-*.toml; do
-            [[ -e "$f" ]] && cfgs+=("$f")
-        done
-    fi
-    [[ ${#cfgs[@]} -eq 0 ]] && return
-
-    local running
-    running=$(ps -ef | grep "mtg-linux" | grep -v "grep" | grep -oE 'mtg-[0-9]+\.toml')
-    for f in "${cfgs[@]}"; do
-        local name id bind
-        name=$(basename "$f")
-        id=$(echo "${name}" | sed -E 's/mtg-([0-9]+)\.toml/\1/')
-        bind=$(grep -E '^[[:space:]]*bind-to' "$f" | head -1 | cut -d'"' -f2)
-        if echo "${running}" | grep -qx "${name}"; then
-            echo -e "mtproto inbound ${id} (${bind}): ${green}Running${plain}"
-        else
-            echo -e "mtproto inbound ${id} (${bind}): ${red}Not Running${plain}"
-        fi
-    done
 }
 
 firewall_menu() {
@@ -1084,6 +865,17 @@ firewall_menu() {
     esac
 }
 
+# Ports sshd listens on, including the one this session uses; 22 when none is found.
+ssh_ports() {
+    local ports
+    ports=$({
+        sshd -T 2> /dev/null | awk '$1 == "port" {print $2}'
+        grep -ihE '^[[:space:]]*Port[[:space:]]+[0-9]+' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2> /dev/null | awk '{print $2}'
+        awk '{print $4}' <<< "${SSH_CONNECTION}"
+    } | grep -E '^[0-9]+$' | sort -un)
+    echo "${ports:-22}"
+}
+
 install_firewall() {
     if ! command -v ufw &> /dev/null; then
         echo "ufw firewall is not installed. Installing now..."
@@ -1097,13 +889,30 @@ install_firewall() {
     if ufw status | grep -q "Status: active"; then
         echo "Firewall is already active"
     else
+        local info panel_port env_port port inbound_ports
+        info=$(${xui_folder}/x-ui setting -show true 2> /dev/null)
+        panel_port=$(echo "$info" | grep -E '^port: ' | awk '{print $2}')
+        env_port=$(xui_env_value XUI_PORT)
+        [[ "$env_port" =~ ^[0-9]+$ ]] && panel_port="$env_port"
+        if [[ -z "$panel_port" ]]; then
+            LOGE "Could not read the panel port, so the firewall was not enabled."
+            return 1
+        fi
+        inbound_ports=$(echo "$info" | grep -E '^inboundPorts: ' | awk '{print $2}')
+
         echo "Activating firewall..."
         # Open the necessary ports
-        ufw allow ssh
+        for port in $(ssh_ports); do
+            ufw allow "${port}/tcp" #SSH
+        done
         ufw allow http
         ufw allow https
-        ufw allow 2053/tcp #webPort
-        ufw allow 2096/tcp #subport
+        ufw allow "${panel_port}/tcp" #webPort
+
+        if [[ -n "$inbound_ports" ]]; then
+            echo -e "${yellow}Your inbounds listen on port(s): ${inbound_ports}${plain}"
+            echo -e "${yellow}Apart from 80, 443, SSH and the panel port, open them with the firewall menu's Open Ports.${plain}"
+        fi
 
         # Enable the firewall
         ufw --force enable
@@ -1172,8 +981,8 @@ delete_ports() {
             exit 1
         fi
 
-        # Split numbers into an array
-        IFS=',' read -ra RULE_NUMBERS <<< "$rule_numbers"
+        # ufw renumbers the later rules after each deletion, so delete from the highest down
+        mapfile -t RULE_NUMBERS < <(tr ',' '\n' <<< "$rule_numbers" | sort -rnu)
         for rule_number in "${RULE_NUMBERS[@]}"; do
             # Delete the rule by number
             ufw delete "$rule_number" || echo "Failed to delete rule number $rule_number"
@@ -1338,792 +1147,6 @@ update_geo() {
     before_show_menu
 }
 
-install_acme() {
-    # Check if acme.sh is already installed
-    if command -v ~/.acme.sh/acme.sh &> /dev/null; then
-        LOGI "acme.sh is already installed."
-        return 0
-    fi
-
-    LOGI "Installing acme.sh..."
-    cd ~ || return 1 # Ensure you can change to the home directory
-
-    curl -s https://get.acme.sh | sh
-    if [ $? -ne 0 ]; then
-        LOGE "Installation of acme.sh failed."
-        return 1
-    else
-        LOGI "Installation of acme.sh succeeded."
-    fi
-
-    return 0
-}
-
-ssl_cert_issue_main() {
-    echo -e "${green}\t1.${plain} Get SSL (Domain)"
-    echo -e "${green}\t2.${plain} Revoke & Remove"
-    echo -e "${green}\t3.${plain} Force Renew"
-    echo -e "${green}\t4.${plain} Show Existing Domains"
-    echo -e "${green}\t5.${plain} Set Cert paths for the panel"
-    echo -e "${green}\t6.${plain} Get SSL for IP Address (6-day cert, auto-renews)"
-    echo -e "${green}\t0.${plain} Back to Main Menu"
-
-    read -rp "Choose an option: " choice
-    case "$choice" in
-        0)
-            show_menu
-            ;;
-        1)
-            ssl_cert_issue
-            ssl_cert_issue_main
-            ;;
-        2)
-            local domains=$(find /root/cert/ -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2> /dev/null)
-            if [ -z "$domains" ]; then
-                echo "No certificates found to revoke."
-            else
-                echo "Existing domains:"
-                echo "$domains"
-                read -rp "Please enter a domain from the list to revoke and remove the certificate: " domain
-                if echo "$domains" | grep -qw "$domain"; then
-                    # The IP-cert flow (option 6) stores files under /root/cert/ip, but acme.sh
-                    # tracks the cert under the actual IP address(es). Resolve those so renewal
-                    # state is torn down too; otherwise the acme.sh cron re-creates the deleted cert.
-                    local acme_ids="${domain}"
-                    if [[ "${domain}" == "ip" ]]; then
-                        acme_ids=$(~/.acme.sh/acme.sh --list 2> /dev/null | awk 'NR>1 {print $1}' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|:')
-                    fi
-                    for id in ${acme_ids}; do
-                        # Best-effort revoke at the CA, then drop acme.sh renewal tracking.
-                        ~/.acme.sh/acme.sh --revoke -d "${id}" 2> /dev/null
-                        ~/.acme.sh/acme.sh --remove -d "${id}" 2> /dev/null
-                        # --remove leaves the cert files on disk, so delete the state dirs (RSA + ECC).
-                        rm -rf ~/.acme.sh/"${id}" ~/.acme.sh/"${id}_ecc"
-                    done
-                    # Delete the local certificate files for this domain.
-                    rm -rf "/root/cert/${domain}"
-                    LOGI "Certificate revoked and removed for domain: ${domain}"
-
-                    # If the panel currently serves this domain's cert, clear the stored paths
-                    # so it stops loading the now-deleted files, then restart.
-                    local existing_cert=$(${xui_folder}/x-ui setting -getCert true | grep 'cert:' | awk -F': ' '{print $2}' | tr -d '[:space:]')
-                    if [[ "${existing_cert}" == "/root/cert/${domain}/"* ]]; then
-                        ${xui_folder}/x-ui cert -reset
-                        LOGI "Cleared panel certificate paths referencing ${domain}; restarting panel."
-                        restart
-                    fi
-                else
-                    echo "Invalid domain entered."
-                fi
-            fi
-            ssl_cert_issue_main
-            ;;
-        3)
-            local domains=$(find /root/cert/ -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2> /dev/null)
-            if [ -z "$domains" ]; then
-                echo "No certificates found to renew."
-            else
-                echo "Existing domains:"
-                echo "$domains"
-                read -rp "Please enter a domain from the list to renew the SSL certificate: " domain
-                if echo "$domains" | grep -qw "$domain"; then
-                    ~/.acme.sh/acme.sh --renew -d ${domain} --force
-                    LOGI "Certificate forcefully renewed for domain: $domain"
-                else
-                    echo "Invalid domain entered."
-                fi
-            fi
-            ssl_cert_issue_main
-            ;;
-        4)
-            local domains=$(find /root/cert/ -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2> /dev/null)
-            if [ -z "$domains" ]; then
-                echo "No certificates found under /root/cert."
-            else
-                echo "Existing domains and their paths:"
-                for domain in $domains; do
-                    local cert_path="/root/cert/${domain}/fullchain.pem"
-                    local key_path="/root/cert/${domain}/privkey.pem"
-                    if [[ -f "${cert_path}" && -f "${key_path}" ]]; then
-                        echo -e "Domain: ${domain}"
-                        echo -e "\tCertificate Path: ${cert_path}"
-                        echo -e "\tPrivate Key Path: ${key_path}"
-                    else
-                        echo -e "Domain: ${domain} - Certificate or Key missing."
-                    fi
-                done
-            fi
-            # The panel's configured certificate may live outside /root/cert
-            # (e.g. certbot under /etc/letsencrypt) — show it too (#5070).
-            local panel_cert=$(${xui_folder}/x-ui setting -getCert true | grep 'cert:' | awk -F': ' '{print $2}' | tr -d '[:space:]')
-            if [[ -n "${panel_cert}" && "${panel_cert}" != /root/cert/* ]]; then
-                echo -e "Panel certificate (custom path): ${panel_cert}"
-                if [[ -f "${panel_cert}" ]] && command -v openssl > /dev/null 2>&1; then
-                    local panel_sans=$(openssl x509 -in "${panel_cert}" -noout -ext subjectAltName 2> /dev/null \
-                        | grep -Eo 'DNS:[^,[:space:]]+' | cut -d: -f2 | tr '\n' ' ')
-                    [[ -n "${panel_sans}" ]] && echo -e "\tCovers: ${panel_sans}"
-                fi
-            fi
-            ssl_cert_issue_main
-            ;;
-        5)
-            echo -e "${green}\t1.${plain} Use a certificate from /root/cert"
-            echo -e "${green}\t2.${plain} Enter custom certificate file paths (e.g. certbot, /etc/letsencrypt/...)"
-            read -rp "Choose an option: " pathChoice
-            if [[ "$pathChoice" == "2" ]]; then
-                read -rp "Certificate file path (fullchain): " webCertFile
-                read -rp "Private key file path: " webKeyFile
-                if [[ -f "${webCertFile}" && -f "${webKeyFile}" ]]; then
-                    ${xui_folder}/x-ui cert -webCert "$webCertFile" -webCertKey "$webKeyFile"
-                    echo "Panel certificate paths set:"
-                    echo "  - Certificate File: $webCertFile"
-                    echo "  - Private Key File: $webKeyFile"
-                    restart
-                else
-                    echo "Certificate or private key file not found."
-                fi
-                ssl_cert_issue_main
-                return
-            fi
-            local domains=$(find /root/cert/ -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2> /dev/null)
-            if [ -z "$domains" ]; then
-                echo "No certificates found."
-            else
-                echo "Available domains:"
-                echo "$domains"
-                read -rp "Please choose a domain to set the panel paths: " domain
-
-                if echo "$domains" | grep -qw "$domain"; then
-                    local webCertFile="/root/cert/${domain}/fullchain.pem"
-                    local webKeyFile="/root/cert/${domain}/privkey.pem"
-
-                    if [[ -f "${webCertFile}" && -f "${webKeyFile}" ]]; then
-                        ${xui_folder}/x-ui cert -webCert "$webCertFile" -webCertKey "$webKeyFile"
-                        echo "Panel paths set for domain: $domain"
-                        echo "  - Certificate File: $webCertFile"
-                        echo "  - Private Key File: $webKeyFile"
-                        # Register the acme.sh install-cert hook so auto-renewal copies the
-                        # renewed cert to these paths and reloads the panel. Without it acme.sh
-                        # renews but never updates /root/cert, silently serving a stale cert.
-                        if command -v ~/.acme.sh/acme.sh &> /dev/null && ~/.acme.sh/acme.sh --list 2> /dev/null | awk '{print $1}' | grep -Fxq "${domain}"; then
-                            ~/.acme.sh/acme.sh --installcert --force -d "${domain}" \
-                                --key-file "${webKeyFile}" \
-                                --fullchain-file "${webCertFile}" \
-                                --reloadcmd "x-ui restart" 2>&1 || true
-                            echo "Registered acme.sh auto-renewal hook for ${domain}."
-                        fi
-                        restart
-                    else
-                        echo "Certificate or private key not found for domain: $domain."
-                    fi
-                else
-                    echo "Invalid domain entered."
-                fi
-            fi
-            ssl_cert_issue_main
-            ;;
-        6)
-            echo -e "${yellow}Let's Encrypt SSL Certificate for IP Address${plain}"
-            echo -e "This will obtain a certificate for your server's IP using the shortlived profile."
-            echo -e "${yellow}Certificate valid for ~6 days, auto-renews via acme.sh cron job.${plain}"
-            echo -e "${yellow}Port 80 must be open and accessible from the internet.${plain}"
-            confirm "Do you want to proceed?" "y"
-            if [[ $? == 0 ]]; then
-                ssl_cert_issue_for_ip
-            fi
-            ssl_cert_issue_main
-            ;;
-
-        *)
-            echo -e "${red}Invalid option. Please select a valid number.${plain}\n"
-            ssl_cert_issue_main
-            ;;
-    esac
-}
-
-ssl_cert_issue_for_ip() {
-    LOGI "Starting automatic SSL certificate generation for server IP..."
-    LOGI "Using Let's Encrypt shortlived profile (~6 days validity, auto-renews)"
-
-    local existing_webBasePath=$(${xui_folder}/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    local existing_port=$(${xui_folder}/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
-
-    # Get server IP
-    local URL_lists=(
-        "https://api4.ipify.org"
-        "https://ipv4.icanhazip.com"
-        "https://v4.api.ipinfo.io/ip"
-        "https://ipv4.myexternalip.com/raw"
-        "https://4.ident.me"
-        "https://check-host.net/ip"
-    )
-    local server_ip=""
-    for ip_address in "${URL_lists[@]}"; do
-        local response=$(curl -s -w "\n%{http_code}" --max-time 3 "${ip_address}" 2> /dev/null)
-        local http_code=$(echo "$response" | tail -n1)
-        local ip_result=$(echo "$response" | head -n-1 | tr -d '[:space:]"')
-        if [[ "${http_code}" == "200" && "${ip_result}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            server_ip="${ip_result}"
-            break
-        fi
-    done
-
-    if [[ -n "$server_ip" ]]; then
-        LOGI "Server IP detected: ${server_ip}"
-        if ! confirm "Is ${server_ip} the correct incoming public IPv4 address for this server?" "y"; then
-            server_ip=""
-        fi
-    else
-        LOGI "Could not auto-detect server IP from any provider."
-    fi
-
-    while [[ -z "$server_ip" ]]; do
-        read -rp "Please enter your server's public IPv4 address: " server_ip
-        server_ip="${server_ip// /}"
-        if [[ ! "$server_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            LOGE "Invalid IPv4 address. Please try again."
-            server_ip=""
-        fi
-    done
-
-    LOGI "Issuing certificate for server IP: ${server_ip}"
-
-    # Ask for optional IPv6
-    local ipv6_addr=""
-    read -rp "Do you have an IPv6 address to include? (leave empty to skip): " ipv6_addr
-    ipv6_addr="${ipv6_addr// /}" # Trim whitespace
-
-    # check for acme.sh first
-    if ! command -v ~/.acme.sh/acme.sh &> /dev/null; then
-        LOGI "acme.sh not found, installing..."
-        install_acme
-        if [ $? -ne 0 ]; then
-            LOGE "Failed to install acme.sh"
-            return 1
-        fi
-    fi
-
-    # install socat
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update > /dev/null 2>&1 && apt-get install socat -y > /dev/null 2>&1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf makecache -y > /dev/null 2>&1 && dnf -y install socat > /dev/null 2>&1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum makecache -y > /dev/null 2>&1 && yum -y install socat > /dev/null 2>&1
-            else
-                dnf makecache -y > /dev/null 2>&1 && dnf -y install socat > /dev/null 2>&1
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm socat > /dev/null 2>&1
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper refresh > /dev/null 2>&1 && zypper -q install -y socat > /dev/null 2>&1
-            ;;
-        alpine)
-            apk add socat curl openssl > /dev/null 2>&1
-            ;;
-        *)
-            LOGW "Unsupported OS for automatic socat installation"
-            ;;
-    esac
-
-    # Create certificate directory
-    certPath="/root/cert/ip"
-    mkdir -p "$certPath"
-
-    # Build domain arguments
-    local domain_args="-d ${server_ip}"
-    if [[ -n "$ipv6_addr" ]] && is_ipv6 "$ipv6_addr"; then
-        domain_args="${domain_args} -d ${ipv6_addr}"
-        LOGI "Including IPv6 address: ${ipv6_addr}"
-    fi
-
-    # Choose port for HTTP-01 listener (default 80, allow override)
-    local WebPort=""
-    read -rp "Port to use for ACME HTTP-01 listener (default 80): " WebPort
-    WebPort="${WebPort:-80}"
-    if ! [[ "${WebPort}" =~ ^[0-9]+$ ]] || ((WebPort < 1 || WebPort > 65535)); then
-        LOGE "Invalid port provided. Falling back to 80."
-        WebPort=80
-    fi
-    LOGI "Using port ${WebPort} to issue certificate for IP: ${server_ip}"
-    if [[ "${WebPort}" -ne 80 ]]; then
-        LOGI "Reminder: Let's Encrypt still reaches port 80; forward external port 80 to ${WebPort} for validation."
-    fi
-
-    while true; do
-        if is_port_in_use "${WebPort}"; then
-            LOGI "Port ${WebPort} is currently in use."
-
-            local alt_port=""
-            read -rp "Enter another port for acme.sh standalone listener (leave empty to abort): " alt_port
-            alt_port="${alt_port// /}"
-            if [[ -z "${alt_port}" ]]; then
-                LOGE "Port ${WebPort} is busy; cannot proceed with issuance."
-                return 1
-            fi
-            if ! [[ "${alt_port}" =~ ^[0-9]+$ ]] || ((alt_port < 1 || alt_port > 65535)); then
-                LOGE "Invalid port provided."
-                return 1
-            fi
-            WebPort="${alt_port}"
-            continue
-        else
-            LOGI "Port ${WebPort} is free and ready for standalone validation."
-            break
-        fi
-    done
-
-    # Reload command - restarts panel after renewal
-    local reloadCmd="systemctl restart x-ui 2>/dev/null || rc-service x-ui restart 2>/dev/null"
-
-    # issue the certificate for IP with shortlived profile
-    ~/.acme.sh/acme.sh --set-default-ca --server letsencrypt --force
-    ~/.acme.sh/acme.sh --issue \
-        ${domain_args} \
-        --standalone \
-        --server letsencrypt \
-        --certificate-profile shortlived \
-        --days 6 \
-        --httpport ${WebPort} \
-        --force
-
-    if [ $? -ne 0 ]; then
-        LOGE "Failed to issue certificate for IP: ${server_ip}"
-        LOGE "Make sure port ${WebPort} is open and the server is accessible from the internet"
-        # Cleanup acme.sh data for both IPv4 and IPv6 if specified
-        rm -rf ~/.acme.sh/${server_ip} ~/.acme.sh/${server_ip}_ecc 2> /dev/null
-        [[ -n "$ipv6_addr" ]] && rm -rf ~/.acme.sh/${ipv6_addr} ~/.acme.sh/${ipv6_addr}_ecc 2> /dev/null
-        rm -rf ${certPath} 2> /dev/null
-        return 1
-    else
-        LOGI "Certificate issued successfully for IP: ${server_ip}"
-    fi
-
-    # Install the certificate
-    # Note: acme.sh may report "Reload error" and exit non-zero if reloadcmd fails,
-    # but the cert files are still installed. We check for files instead of exit code.
-    ~/.acme.sh/acme.sh --installcert --force -d ${server_ip} \
-        --key-file "${certPath}/privkey.pem" \
-        --fullchain-file "${certPath}/fullchain.pem" \
-        --reloadcmd "${reloadCmd}" 2>&1 || true
-
-    # Verify certificate files exist (don't rely on exit code - reloadcmd failure causes non-zero)
-    if [[ ! -f "${certPath}/fullchain.pem" || ! -f "${certPath}/privkey.pem" ]]; then
-        LOGE "Certificate files not found after installation"
-        # Cleanup acme.sh data for both IPv4 and IPv6 if specified
-        rm -rf ~/.acme.sh/${server_ip} ~/.acme.sh/${server_ip}_ecc 2> /dev/null
-        [[ -n "$ipv6_addr" ]] && rm -rf ~/.acme.sh/${ipv6_addr} ~/.acme.sh/${ipv6_addr}_ecc 2> /dev/null
-        rm -rf ${certPath} 2> /dev/null
-        return 1
-    fi
-
-    LOGI "Certificate files installed successfully"
-
-    # enable auto-renew
-    ~/.acme.sh/acme.sh --upgrade --auto-upgrade > /dev/null 2>&1
-    chmod 600 $certPath/privkey.pem 2> /dev/null
-    chmod 644 $certPath/fullchain.pem 2> /dev/null
-
-    # Prompt user to set panel paths after successful certificate installation
-    local webCertFile="${certPath}/fullchain.pem"
-    local webKeyFile="${certPath}/privkey.pem"
-
-    read -rp "Would you like to set this certificate for the panel? (y/n): " setPanel
-    if [[ "$setPanel" == "y" || "$setPanel" == "Y" ]]; then
-        if [[ -f "$webCertFile" && -f "$webKeyFile" ]]; then
-            ${xui_folder}/x-ui cert -webCert "$webCertFile" -webCertKey "$webKeyFile"
-            LOGI "Panel paths set for IP: $server_ip"
-            LOGI "  - Certificate File: $webCertFile"
-            LOGI "  - Private Key File: $webKeyFile"
-            LOGI "  - Validity: ~6 days (auto-renews via acme.sh cron)"
-            echo -e "${green}Access URL: https://${server_ip}:${existing_port}${existing_webBasePath}${plain}"
-            LOGI "Panel will restart to apply SSL certificate..."
-            restart
-        else
-            LOGE "Error: Certificate or private key file not found for IP: $server_ip."
-            return 1
-        fi
-    else
-        LOGI "Skipping panel path setting."
-    fi
-
-    return 0
-}
-
-ssl_cert_issue() {
-    local existing_webBasePath=$(${xui_folder}/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    local existing_port=$(${xui_folder}/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
-    # check for acme.sh first
-    if ! command -v ~/.acme.sh/acme.sh &> /dev/null; then
-        echo "acme.sh could not be found. we will install it"
-        install_acme
-        if [ $? -ne 0 ]; then
-            LOGE "install acme failed, please check logs"
-            exit 1
-        fi
-    fi
-
-    # install socat
-    case "${release}" in
-        ubuntu | debian | armbian)
-            apt-get update > /dev/null 2>&1 && apt-get install socat -y > /dev/null 2>&1
-            ;;
-        fedora | amzn | virtuozzo | rhel | almalinux | rocky | ol)
-            dnf makecache -y > /dev/null 2>&1 && dnf -y install socat > /dev/null 2>&1
-            ;;
-        centos)
-            if [[ "${VERSION_ID}" =~ ^7 ]]; then
-                yum makecache -y > /dev/null 2>&1 && yum -y install socat > /dev/null 2>&1
-            else
-                dnf makecache -y > /dev/null 2>&1 && dnf -y install socat > /dev/null 2>&1
-            fi
-            ;;
-        arch | manjaro | parch)
-            pacman -Sy --noconfirm socat > /dev/null 2>&1
-            ;;
-        opensuse-tumbleweed | opensuse-leap)
-            zypper refresh > /dev/null 2>&1 && zypper -q install -y socat > /dev/null 2>&1
-            ;;
-        alpine)
-            apk add socat curl openssl > /dev/null 2>&1
-            ;;
-        *)
-            LOGW "Unsupported OS for automatic socat installation"
-            ;;
-    esac
-    if [ $? -ne 0 ]; then
-        LOGE "install socat failed, please check logs"
-        exit 1
-    else
-        LOGI "install socat succeed..."
-    fi
-
-    # get the domain here, and we need to verify it
-    local domain=""
-    while true; do
-        read -rp "Please enter your domain name: " domain
-        domain="${domain// /}" # Trim whitespace
-
-        if [[ -z "$domain" ]]; then
-            LOGE "Domain name cannot be empty. Please try again."
-            continue
-        fi
-
-        if ! is_domain "$domain"; then
-            LOGE "Invalid domain format: ${domain}. Please enter a valid domain name."
-            continue
-        fi
-
-        break
-    done
-    LOGD "Your domain is: ${domain}, checking it..."
-    SSL_ISSUED_DOMAIN="${domain}"
-
-    # detect existing certificate and reuse it only if its files are actually
-    # present and non-empty. acme.sh stores ECC certs under ${domain}_ecc and RSA
-    # certs under ${domain}; a failed issuance can leave a domain entry in --list
-    # with no usable cert files, which must not be reused (it produces a 0-byte
-    # fullchain.pem). Broken partial state is cleaned up so issuance can proceed.
-    local cert_exists=0
-    if ~/.acme.sh/acme.sh --list 2> /dev/null | awk '{print $1}' | grep -Fxq "${domain}"; then
-        local acmeCertDir=""
-        if [[ -s ~/.acme.sh/${domain}_ecc/fullchain.cer && -s ~/.acme.sh/${domain}_ecc/${domain}.key ]]; then
-            acmeCertDir=~/.acme.sh/${domain}_ecc
-        elif [[ -s ~/.acme.sh/${domain}/fullchain.cer && -s ~/.acme.sh/${domain}/${domain}.key ]]; then
-            acmeCertDir=~/.acme.sh/${domain}
-        fi
-        if [[ -n "${acmeCertDir}" ]]; then
-            cert_exists=1
-            local certInfo=$(~/.acme.sh/acme.sh --list 2> /dev/null | grep -F "${domain}")
-            LOGI "Existing certificate found for ${domain}, will reuse it."
-            [[ -n "${certInfo}" ]] && LOGI "${certInfo}"
-        else
-            LOGW "Found incomplete acme.sh state for ${domain} (no valid certificate files); cleaning it up and re-issuing."
-            rm -rf ~/.acme.sh/${domain} ~/.acme.sh/${domain}_ecc
-        fi
-    fi
-    if [[ ${cert_exists} -eq 0 ]]; then
-        LOGI "Your domain is ready for issuing certificates now..."
-    fi
-
-    # create a directory for the certificate
-    certPath="/root/cert/${domain}"
-    if [ ! -d "$certPath" ]; then
-        mkdir -p "$certPath"
-    else
-        rm -rf "$certPath"
-        mkdir -p "$certPath"
-    fi
-
-    # get the port number for the standalone server
-    local WebPort=80
-    read -rp "Please choose which port to use (default is 80): " WebPort
-    if [[ -z ${WebPort} ]]; then
-        WebPort=80
-    elif [[ ! ${WebPort} =~ ^[1-9][0-9]*$ || ${WebPort} -gt 65535 ]]; then
-        LOGE "Your input ${WebPort} is invalid, will use default port 80."
-        WebPort=80
-    fi
-    LOGI "Will use port: ${WebPort} to issue certificates. Please make sure this port is open."
-
-    if [[ ${cert_exists} -eq 0 ]]; then
-        # issue the certificate
-        ~/.acme.sh/acme.sh --set-default-ca --server letsencrypt --force
-        ~/.acme.sh/acme.sh --issue -d ${domain} $(acme_listen_flag) --standalone --httpport ${WebPort} --force
-        if [ $? -ne 0 ]; then
-            LOGE "Issuing certificate failed, please check logs."
-            rm -rf ~/.acme.sh/${domain} ~/.acme.sh/${domain}_ecc
-            exit 1
-        else
-            LOGE "Issuing certificate succeeded, installing certificates..."
-        fi
-    else
-        LOGI "Using existing certificate, installing certificates..."
-    fi
-
-    reloadCmd="x-ui restart"
-
-    LOGI "Default --reloadcmd for ACME is: ${yellow}x-ui restart"
-    LOGI "This command will run on every certificate issue and renew."
-    read -rp "Would you like to modify --reloadcmd for ACME? (y/n): " setReloadcmd
-    if [[ "$setReloadcmd" == "y" || "$setReloadcmd" == "Y" ]]; then
-        echo -e "\n${green}\t1.${plain} Preset: systemctl reload nginx ; x-ui restart"
-        echo -e "${green}\t2.${plain} Input your own command"
-        echo -e "${green}\t0.${plain} Keep default reloadcmd"
-        read -rp "Choose an option: " choice
-        case "$choice" in
-            1)
-                LOGI "Reloadcmd is: systemctl reload nginx ; x-ui restart"
-                reloadCmd="systemctl reload nginx ; x-ui restart"
-                ;;
-            2)
-                LOGD "It's recommended to put x-ui restart at the end, so it won't raise an error if other services fails"
-                read -rp "Please enter your reloadcmd (example: systemctl reload nginx ; x-ui restart): " reloadCmd
-                LOGI "Your reloadcmd is: ${reloadCmd}"
-                ;;
-            *)
-                LOGI "Keep default reloadcmd"
-                ;;
-        esac
-    fi
-
-    # install the certificate
-    local installOutput=""
-    installOutput=$(~/.acme.sh/acme.sh --installcert --force -d ${domain} \
-        --key-file /root/cert/${domain}/privkey.pem \
-        --fullchain-file /root/cert/${domain}/fullchain.pem --reloadcmd "${reloadCmd}" 2>&1)
-    local installRc=$?
-    echo "${installOutput}"
-
-    local installWroteFiles=0
-    if echo "${installOutput}" | grep -q "Installing key to:" && echo "${installOutput}" | grep -q "Installing full chain to:"; then
-        installWroteFiles=1
-    fi
-
-    if [[ -f "/root/cert/${domain}/privkey.pem" && -f "/root/cert/${domain}/fullchain.pem" && (${installRc} -eq 0 || ${installWroteFiles} -eq 1) ]]; then
-        LOGI "Installing certificate succeeded, enabling auto renew..."
-    else
-        LOGE "Installing certificate failed, exiting."
-        if [[ ${cert_exists} -eq 0 ]]; then
-            rm -rf ~/.acme.sh/${domain} ~/.acme.sh/${domain}_ecc
-        fi
-        exit 1
-    fi
-
-    # enable auto-renew
-    ~/.acme.sh/acme.sh --upgrade --auto-upgrade
-    if [ $? -ne 0 ]; then
-        LOGE "Auto renew failed, certificate details:"
-        ls -lah cert/*
-        chmod 600 $certPath/privkey.pem
-        chmod 644 $certPath/fullchain.pem
-        exit 1
-    else
-        LOGI "Auto renew succeeded, certificate details:"
-        ls -lah cert/*
-        chmod 600 $certPath/privkey.pem
-        chmod 644 $certPath/fullchain.pem
-    fi
-
-    # Prompt user to set panel paths after successful certificate installation
-    read -rp "Would you like to set this certificate for the panel? (y/n): " setPanel
-    if [[ "$setPanel" == "y" || "$setPanel" == "Y" ]]; then
-        local webCertFile="/root/cert/${domain}/fullchain.pem"
-        local webKeyFile="/root/cert/${domain}/privkey.pem"
-
-        if [[ -f "$webCertFile" && -f "$webKeyFile" ]]; then
-            ${xui_folder}/x-ui cert -webCert "$webCertFile" -webCertKey "$webKeyFile"
-            LOGI "Panel paths set for domain: $domain"
-            LOGI "  - Certificate File: $webCertFile"
-            LOGI "  - Private Key File: $webKeyFile"
-            echo -e "${green}Access URL: https://${domain}:${existing_port}${existing_webBasePath}${plain}"
-            restart
-        else
-            LOGE "Error: Certificate or private key file not found for domain: $domain."
-        fi
-    else
-        LOGI "Skipping panel path setting."
-    fi
-}
-
-ssl_cert_issue_CF() {
-    local existing_webBasePath=$(${xui_folder}/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    local existing_port=$(${xui_folder}/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
-    LOGI "****** Instructions for Use ******"
-    LOGI "Follow the steps below to complete the process:"
-    LOGI "1. A Cloudflare API Token (recommended, scoped to Zone:DNS:Edit) or the Global API Key + registered email."
-    LOGI "2. The Domain Name."
-    LOGI "3. Once the certificate is issued, you will be prompted to set the certificate for the panel (optional)."
-    LOGI "4. The script also supports automatic renewal of the SSL certificate after installation."
-
-    confirm "Do you confirm the information and wish to proceed? [y/n]" "y"
-
-    if [ $? -eq 0 ]; then
-        # Check for acme.sh first
-        if ! command -v ~/.acme.sh/acme.sh &> /dev/null; then
-            echo "acme.sh could not be found. We will install it."
-            install_acme
-            if [ $? -ne 0 ]; then
-                LOGE "Install acme failed, please check logs."
-                exit 1
-            fi
-        fi
-
-        CF_Domain=""
-
-        LOGD "Please set a domain name:"
-        read -rp "Input your domain here: " CF_Domain
-        LOGD "Your domain name is set to: ${CF_Domain}"
-
-        # Cloudflare API credentials: an API Token (recommended, scoped to a
-        # single zone) or the account-wide Global API Key. acme.sh reads
-        # CF_Token for tokens, or CF_Key + CF_Email for the Global Key.
-        CF_KeyType=""
-        read -rp "Are you using a Cloudflare API Token or Global API Key? (t/g) [Default t]: " CF_KeyType
-        CF_KeyType=${CF_KeyType:-t}
-
-        if [[ "$CF_KeyType" == "g" || "$CF_KeyType" == "G" ]]; then
-            CF_GlobalKey=""
-            CF_AccountEmail=""
-            LOGD "Please set the Global API Key:"
-            read -rp "Input your key here: " CF_GlobalKey
-            LOGD "Please set up the registered email:"
-            read -rp "Input your email here: " CF_AccountEmail
-            export CF_Key="${CF_GlobalKey}"
-            export CF_Email="${CF_AccountEmail}"
-        else
-            CF_ApiToken=""
-            LOGD "Please set the API Token:"
-            read -rp "Input your token here: " CF_ApiToken
-            export CF_Token="${CF_ApiToken}"
-        fi
-
-        # Set the default CA to Let's Encrypt
-        ~/.acme.sh/acme.sh --set-default-ca --server letsencrypt --force
-        if [ $? -ne 0 ]; then
-            LOGE "Default CA, Let'sEncrypt fail, script exiting..."
-            exit 1
-        fi
-
-        # Issue the certificate using Cloudflare DNS
-        ~/.acme.sh/acme.sh --issue --dns dns_cf -d ${CF_Domain} -d *.${CF_Domain} --log --force
-        if [ $? -ne 0 ]; then
-            LOGE "Certificate issuance failed, script exiting..."
-            exit 1
-        else
-            LOGI "Certificate issued successfully, Installing..."
-        fi
-
-        # Install the certificate
-        certPath="/root/cert/${CF_Domain}"
-        if [ -d "$certPath" ]; then
-            rm -rf ${certPath}
-        fi
-
-        mkdir -p ${certPath}
-        if [ $? -ne 0 ]; then
-            LOGE "Failed to create directory: ${certPath}"
-            exit 1
-        fi
-
-        reloadCmd="x-ui restart"
-
-        LOGI "Default --reloadcmd for ACME is: ${yellow}x-ui restart"
-        LOGI "This command will run on every certificate issue and renew."
-        read -rp "Would you like to modify --reloadcmd for ACME? (y/n): " setReloadcmd
-        if [[ "$setReloadcmd" == "y" || "$setReloadcmd" == "Y" ]]; then
-            echo -e "\n${green}\t1.${plain} Preset: systemctl reload nginx ; x-ui restart"
-            echo -e "${green}\t2.${plain} Input your own command"
-            echo -e "${green}\t0.${plain} Keep default reloadcmd"
-            read -rp "Choose an option: " choice
-            case "$choice" in
-                1)
-                    LOGI "Reloadcmd is: systemctl reload nginx ; x-ui restart"
-                    reloadCmd="systemctl reload nginx ; x-ui restart"
-                    ;;
-                2)
-                    LOGD "It's recommended to put x-ui restart at the end, so it won't raise an error if other services fails"
-                    read -rp "Please enter your reloadcmd (example: systemctl reload nginx ; x-ui restart): " reloadCmd
-                    LOGI "Your reloadcmd is: ${reloadCmd}"
-                    ;;
-                *)
-                    LOGI "Keep default reloadcmd"
-                    ;;
-            esac
-        fi
-        ~/.acme.sh/acme.sh --installcert --force -d ${CF_Domain} -d *.${CF_Domain} \
-            --key-file ${certPath}/privkey.pem \
-            --fullchain-file ${certPath}/fullchain.pem --reloadcmd "${reloadCmd}"
-
-        if [ $? -ne 0 ]; then
-            LOGE "Certificate installation failed, script exiting..."
-            exit 1
-        else
-            LOGI "Certificate installed successfully, Turning on automatic updates..."
-        fi
-
-        # Enable auto-update
-        ~/.acme.sh/acme.sh --upgrade --auto-upgrade
-        if [ $? -ne 0 ]; then
-            LOGE "Auto update setup failed, script exiting..."
-            exit 1
-        else
-            LOGI "The certificate is installed and auto-renewal is turned on. Specific information is as follows:"
-            ls -lah ${certPath}/*
-            chmod 600 ${certPath}/privkey.pem
-            chmod 644 ${certPath}/fullchain.pem
-        fi
-
-        # Prompt user to set panel paths after successful certificate installation
-        read -rp "Would you like to set this certificate for the panel? (y/n): " setPanel
-        if [[ "$setPanel" == "y" || "$setPanel" == "Y" ]]; then
-            local webCertFile="${certPath}/fullchain.pem"
-            local webKeyFile="${certPath}/privkey.pem"
-
-            if [[ -f "$webCertFile" && -f "$webKeyFile" ]]; then
-                ${xui_folder}/x-ui cert -webCert "$webCertFile" -webCertKey "$webKeyFile"
-                LOGI "Panel paths set for domain: $CF_Domain"
-                LOGI "  - Certificate File: $webCertFile"
-                LOGI "  - Private Key File: $webKeyFile"
-                echo -e "${green}Access URL: https://${CF_Domain}:${existing_port}${existing_webBasePath}${plain}"
-                restart
-            else
-                LOGE "Error: Certificate or private key file not found for domain: $CF_Domain."
-            fi
-        else
-            LOGI "Skipping panel path setting."
-        fi
-    else
-        show_menu
-    fi
-}
-
 run_speedtest() {
     # Check if Speedtest is already installed
     if ! command -v speedtest &> /dev/null; then
@@ -2170,6 +1193,41 @@ ip_validation() {
     ipv4_regex="^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]?|0)\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]?|0)$"
 }
 
+# The container has no init system: DockerEntrypoint.sh starts fail2ban directly.
+fail2ban_running() {
+    if [[ "${running_in_docker}" == "true" ]]; then
+        fail2ban-client ping > /dev/null 2>&1
+    elif [[ $release == "alpine" ]]; then
+        [[ $(rc-service fail2ban status | grep -F 'status: started' -c) != 0 ]]
+    else
+        systemctl is-active --quiet fail2ban
+    fi
+}
+
+fail2ban_restart() {
+    if [[ "${running_in_docker}" == "true" ]]; then
+        if fail2ban_running; then
+            fail2ban-client reload
+        else
+            fail2ban-client -x start
+        fi
+    elif [[ $release == "alpine" ]]; then
+        rc-service fail2ban restart
+    else
+        systemctl restart fail2ban
+    fi
+}
+
+fail2ban_stop() {
+    if [[ "${running_in_docker}" == "true" ]]; then
+        fail2ban-client stop
+    elif [[ $release == "alpine" ]]; then
+        rc-service fail2ban stop
+    else
+        systemctl stop fail2ban
+    fi
+}
+
 iplimit_main() {
     echo -e "\n${green}\t1.${plain} Install Fail2ban and configure IP Limit"
     echo -e "${green}\t2.${plain} Change Ban Duration"
@@ -2199,11 +1257,7 @@ iplimit_main() {
             read -rp "Please enter new Ban Duration in Minutes [default 30]: " NUM
             if [[ $NUM =~ ^[0-9]+$ ]]; then
                 create_iplimit_jails ${NUM}
-                if [[ $release == "alpine" ]]; then
-                    rc-service fail2ban restart
-                else
-                    systemctl restart fail2ban
-                fi
+                fail2ban_restart
             else
                 echo -e "${red}${NUM} is not a number! Please, try again.${plain}"
             fi
@@ -2252,15 +1306,15 @@ iplimit_main() {
             iplimit_main
             ;;
         8)
-            service fail2ban status
+            if [[ "${running_in_docker}" == "true" ]]; then
+                fail2ban-client status
+            else
+                service fail2ban status
+            fi
             iplimit_main
             ;;
         9)
-            if [[ $release == "alpine" ]]; then
-                rc-service fail2ban restart
-            else
-                systemctl restart fail2ban
-            fi
+            fail2ban_restart
             iplimit_main
             ;;
         10)
@@ -2381,7 +1435,9 @@ setup_fail2ban_iplimit() {
     create_iplimit_jails
 
     # Launching fail2ban
-    if [[ $release == "alpine" ]]; then
+    if [[ "${running_in_docker}" == "true" ]]; then
+        fail2ban_restart
+    elif [[ $release == "alpine" ]]; then
         if [[ $(rc-service fail2ban status | grep -F 'status: started' -c) == 0 ]]; then
             rc-service fail2ban start
         else
@@ -2419,21 +1475,13 @@ remove_iplimit() {
             rm -f /etc/fail2ban/filter.d/3x-ipl.conf
             rm -f /etc/fail2ban/action.d/3x-ipl.conf
             rm -f /etc/fail2ban/jail.d/3x-ipl.conf
-            if [[ $release == "alpine" ]]; then
-                rc-service fail2ban restart
-            else
-                systemctl restart fail2ban
-            fi
+            fail2ban_restart
             echo -e "${green}IP Limit removed successfully!${plain}\n"
             before_show_menu
             ;;
         2)
             rm -rf /etc/fail2ban
-            if [[ $release == "alpine" ]]; then
-                rc-service fail2ban stop
-            else
-                systemctl stop fail2ban
-            fi
+            fail2ban_stop
             case "${release}" in
                 ubuntu | debian | armbian)
                     apt-get remove -y fail2ban
@@ -2482,16 +1530,9 @@ show_banlog() {
 
     echo -e "${green}Checking ban logs...${plain}\n"
 
-    if [[ $release == "alpine" ]]; then
-        if [[ $(rc-service fail2ban status | grep -F 'status: started' -c) == 0 ]]; then
-            echo -e "${red}Fail2ban service is not running!${plain}\n"
-            return 1
-        fi
-    else
-        if ! systemctl is-active --quiet fail2ban; then
-            echo -e "${red}Fail2ban service is not running!${plain}\n"
-            return 1
-        fi
+    if ! fail2ban_running; then
+        echo -e "${red}Fail2ban service is not running!${plain}\n"
+        return 1
     fi
 
     if [[ -f "$system_log" ]]; then
@@ -2608,113 +1649,6 @@ iplimit_remove_conflicts() {
             echo -e "${yellow}Removing conflicts of [3x-ipl] in jail (${file})!${plain}\n"
         fi
     done
-}
-
-SSH_port_forwarding() {
-    local URL_lists=(
-        "https://api4.ipify.org"
-        "https://ipv4.icanhazip.com"
-        "https://v4.api.ipinfo.io/ip"
-        "https://ipv4.myexternalip.com/raw"
-        "https://4.ident.me"
-        "https://check-host.net/ip"
-    )
-    local server_ip=""
-    for ip_address in "${URL_lists[@]}"; do
-        local response=$(curl -s -w "\n%{http_code}" --max-time 3 "${ip_address}" 2> /dev/null)
-        local http_code=$(echo "$response" | tail -n1)
-        local ip_result=$(echo "$response" | head -n-1 | tr -d '[:space:]"')
-        if [[ "${http_code}" == "200" && "${ip_result}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            server_ip="${ip_result}"
-            break
-        fi
-    done
-
-    if [[ -z "$server_ip" ]]; then
-        echo -e "${yellow}Could not auto-detect server IP from any provider.${plain}"
-        while [[ -z "$server_ip" ]]; do
-            read -rp "Please enter your server's public IPv4 address: " server_ip
-            server_ip="${server_ip// /}"
-            if [[ ! "$server_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-                echo -e "${red}Invalid IPv4 address. Please try again.${plain}"
-                server_ip=""
-            fi
-        done
-    fi
-
-    local existing_webBasePath=$(${xui_folder}/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    local existing_port=$(${xui_folder}/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
-    local existing_listenIP=$(${xui_folder}/x-ui setting -getListen true | grep -Eo 'listenIP: .+' | awk '{print $2}')
-    local existing_cert=$(${xui_folder}/x-ui setting -getCert true | grep -Eo 'cert: .+' | awk '{print $2}')
-    local existing_key=$(${xui_folder}/x-ui setting -getCert true | grep -Eo 'key: .+' | awk '{print $2}')
-
-    local config_listenIP=""
-    local listen_choice=""
-
-    if [[ -n "$existing_cert" && -n "$existing_key" ]]; then
-        echo -e "${green}Panel is secure with SSL.${plain}"
-        before_show_menu
-    fi
-    if [[ -z "$existing_cert" && -z "$existing_key" && (-z "$existing_listenIP" || "$existing_listenIP" == "0.0.0.0") ]]; then
-        echo -e "\n${red}Warning: No Cert and Key found! The panel is not secure.${plain}"
-        echo "Please obtain a certificate or set up SSH port forwarding."
-    fi
-
-    if [[ -n "$existing_listenIP" && "$existing_listenIP" != "0.0.0.0" && (-z "$existing_cert" && -z "$existing_key") ]]; then
-        echo -e "\n${green}Current SSH Port Forwarding Configuration:${plain}"
-        echo -e "Standard SSH command:"
-        echo -e "${yellow}ssh -L 2222:${existing_listenIP}:${existing_port} root@${server_ip}${plain}"
-        echo -e "\nIf using SSH key:"
-        echo -e "${yellow}ssh -i <sshkeypath> -L 2222:${existing_listenIP}:${existing_port} root@${server_ip}${plain}"
-        echo -e "\nAfter connecting, access the panel at:"
-        echo -e "${yellow}http://localhost:2222${existing_webBasePath}${plain}"
-    fi
-
-    echo -e "\nChoose an option:"
-    echo -e "${green}1.${plain} Set listen IP"
-    echo -e "${green}2.${plain} Clear listen IP"
-    echo -e "${green}0.${plain} Back to Main Menu"
-    read -rp "Choose an option: " num
-
-    case "$num" in
-        1)
-            if [[ -z "$existing_listenIP" || "$existing_listenIP" == "0.0.0.0" ]]; then
-                echo -e "\nNo listenIP configured. Choose an option:"
-                echo -e "1. Use default IP (127.0.0.1)"
-                echo -e "2. Set a custom IP"
-                read -rp "Select an option (1 or 2): " listen_choice
-
-                config_listenIP="127.0.0.1"
-                [[ "$listen_choice" == "2" ]] && read -rp "Enter custom IP to listen on: " config_listenIP
-
-                ${xui_folder}/x-ui setting -listenIP "${config_listenIP}" > /dev/null 2>&1
-                echo -e "${green}listen IP has been set to ${config_listenIP}.${plain}"
-                echo -e "\n${green}SSH Port Forwarding Configuration:${plain}"
-                echo -e "Standard SSH command:"
-                echo -e "${yellow}ssh -L 2222:${config_listenIP}:${existing_port} root@${server_ip}${plain}"
-                echo -e "\nIf using SSH key:"
-                echo -e "${yellow}ssh -i <sshkeypath> -L 2222:${config_listenIP}:${existing_port} root@${server_ip}${plain}"
-                echo -e "\nAfter connecting, access the panel at:"
-                echo -e "${yellow}http://localhost:2222${existing_webBasePath}${plain}"
-                restart
-            else
-                config_listenIP="${existing_listenIP}"
-                echo -e "${green}Current listen IP is already set to ${config_listenIP}.${plain}"
-            fi
-            ;;
-        2)
-            ${xui_folder}/x-ui setting -listenIP 0.0.0.0 > /dev/null 2>&1
-            echo -e "${green}Listen IP has been cleared.${plain}"
-            restart
-            ;;
-        0)
-            show_menu
-            ;;
-        *)
-            echo -e "${red}Invalid option. Please select a valid number.${plain}\n"
-            SSH_port_forwarding
-            ;;
-    esac
 }
 
 # PostgreSQL service management (for panels configured with XUI_DB_TYPE=postgres).
@@ -3071,10 +2005,21 @@ pg_install_local() {
         | grep -q 1 \
         || sudo -u postgres psql -c "CREATE DATABASE \"${pg_db}\" OWNER \"${pg_user}\";" >&2 || return 1
 
-    sudo -u postgres psql -c "ALTER USER \"${pg_user}\" WITH PASSWORD '${pg_pass}';" >&2 || return 1
+    # A new password would lock out a panel that already logs in as this role.
+    local live_dsn=""
+    xui_uses_postgres && live_dsn="$(xui_env_value XUI_DB_DSN)"
+    if [[ ! "$live_dsn" =~ (://|(^|[[:space:]])user=)${pg_user}([:@[:space:]]|$) ]] || ! pg_dsn_is_local "$live_dsn"; then
+        live_dsn=""
+        sudo -u postgres psql -c "ALTER USER \"${pg_user}\" WITH PASSWORD '${pg_pass}';" >&2 || return 1
+    fi
 
     pg_ensure_hba_password_auth "${pg_db}" \
         || echo -e "${yellow}Warning: could not update pg_hba.conf; PostgreSQL may reject the panel's TCP login (ident auth).${plain}" >&2
+
+    if [[ -n "$live_dsn" ]]; then
+        echo "$live_dsn"
+        return 0
+    fi
 
     local pg_pass_enc
     pg_pass_enc=$(printf '%s' "${pg_pass}" | sed -e 's/%/%25/g' -e 's/:/%3A/g' -e 's/@/%40/g' -e 's|/|%2F|g' -e 's/?/%3F/g' -e 's/#/%23/g')
@@ -3257,17 +2202,35 @@ migrate_to_postgres() {
         LOGE "x-ui is not installed."
         return 1
     fi
+    # The SQLite file is stale once the panel runs on PostgreSQL, and copying it clears every table.
+    if xui_uses_postgres; then
+        LOGE "The panel already uses PostgreSQL. Migrating again would overwrite its data with the old SQLite file, so nothing was changed."
+        return 1
+    fi
     echo ""
     echo -e "${yellow}This copies your current SQLite data into a PostgreSQL database,${plain}"
-    echo -e "${yellow}then switches the panel to PostgreSQL and restarts it.${plain}"
+    if [[ "${running_in_docker}" == "true" ]]; then
+        echo -e "${yellow}In Docker it only copies: you switch the panel by recreating the container.${plain}"
+    else
+        echo -e "${yellow}then switches the panel to PostgreSQL and restarts it.${plain}"
+    fi
     echo -e "${red}Any existing panel tables in the destination will be cleared and overwritten.${plain}"
     confirm "Continue?" "n" || return 0
 
     local dsn="" pg_mode
-    if [[ -n "$PG_LAST_DSN" ]]; then
+    if [[ -n "$PG_LAST_DSN" && "${running_in_docker}" != "true" ]]; then
         echo -e "A PostgreSQL database was created in this session:"
         echo -e "  ${green}${PG_LAST_DSN}${plain}"
         confirm "Migrate into this database?" "y" && dsn="$PG_LAST_DSN"
+    fi
+
+    # A server installed inside the container would be lost when the container is recreated.
+    if [[ "${running_in_docker}" == "true" ]]; then
+        while [[ -z "$dsn" ]]; do
+            read -rp "Enter the DSN of a PostgreSQL server outside this container (empty to cancel): " dsn || return 1
+            dsn="${dsn// /}"
+            [[ -z "$dsn" ]] && return 0
+        done
     fi
 
     if [[ -z "$dsn" ]]; then
@@ -3294,8 +2257,10 @@ migrate_to_postgres() {
 
     pg_ensure_client || LOGE "Could not install pg_dump/pg_restore (in-panel DB backup/restore may be unavailable)."
 
-    LOGI "Stopping panel to take a consistent snapshot..."
-    stop 0 > /dev/null 2>&1
+    if [[ "${running_in_docker}" != "true" ]]; then
+        LOGI "Stopping panel to take a consistent snapshot..."
+        stop 0 > /dev/null 2>&1
+    fi
 
     echo ""
     LOGI "Migrating data into PostgreSQL..."
@@ -3303,6 +2268,15 @@ migrate_to_postgres() {
         LOGE "Migration failed. The panel was NOT switched to PostgreSQL."
         start 0 > /dev/null 2>&1
         return 1
+    fi
+
+    if [[ "${running_in_docker}" == "true" ]]; then
+        LOGI "The data was copied. The panel is STILL running on SQLite."
+        LOGI "Set these in your compose file or manifest, then recreate the container:"
+        echo "  XUI_DB_TYPE=postgres"
+        echo "  XUI_DB_DSN=<the DSN you entered>"
+        LOGI "Changes made in the panel after this copy are not in PostgreSQL."
+        return 0
     fi
 
     pg_write_env "$dsn"
@@ -3400,7 +2374,7 @@ migrate_db() {
 
     if ! "$bin" migrate-db -h 2>&1 | grep -q -- '-dump'; then
         LOGE "This x-ui build does not support .db <-> .dump conversion yet."
-        LOGE "Update the panel first (x-ui update) to a version with 'migrate-db --dump/--restore'."
+        LOGE "Update the panel first to a version with 'migrate-db --dump/--restore'."
         return 1
     fi
 
@@ -3442,22 +2416,28 @@ migrate_db() {
         fi
     else
         [[ -z "$output" ]] && output="${input%.*}.db"
-        if [[ "$output" == "$default_db" ]] && check_status > /dev/null 2>&1; then
+        if [[ "$(readlink -f -- "$output")" == "$(readlink -f -- "$default_db")" ]] && check_status > /dev/null 2>&1; then
             LOGE "Refusing to restore into the live database (${default_db}) while x-ui is running."
             LOGE "Stop the panel first (x-ui stop) or choose a different output path."
             return 1
         fi
         if [[ -f "$output" ]]; then
             confirm "Output ${output} already exists and will be overwritten. Continue?" "n" || return 0
-            rm -f "$output"
         fi
         LOGI "Rebuilding SQLite database from SQL text:"
         echo -e "  ${green}${input}${plain} -> ${green}${output}${plain}"
-        if "$bin" migrate-db --restore "$input" --out "$output"; then
+        # Restored beside the target so a failed replay leaves the old file alone.
+        local staging
+        staging=$(mktemp -d "$(dirname -- "$output")/.x-ui-restore.XXXXXX") || return 1
+        # A leftover journal or WAL of the old file would be replayed into the new one.
+        if "$bin" migrate-db --restore "$input" --out "${staging}/restore.db" &&
+            rm -f -- "${output}-wal" "${output}-shm" "${output}-journal" &&
+            mv -f -- "${staging}/restore.db" "$output"; then
+            rm -rf -- "$staging"
             LOGI "Done. Created ${output}."
         else
+            rm -rf -- "$staging"
             LOGE "Restore failed."
-            rm -f "$output"
             return 1
         fi
     fi
@@ -3490,13 +2470,9 @@ show_usage() {
 │  ${blue}x-ui disable${plain}               - Disable Autostart on OS Startup  │
 │  ${blue}x-ui log${plain}                   - Check logs                       │
 │  ${blue}x-ui banlog${plain}                - Check Fail2ban ban logs          │
-│  ${blue}x-ui update${plain}                - Update                           │
-│  ${blue}x-ui update-dev${plain}            - Update to Dev channel (latest)   │
 │  ${blue}x-ui update-all-geofiles${plain}   - Update all geo files             │
 │  ${blue}x-ui migrateDB [file]${plain}      - Convert .db <-> .dump (SQLite)   │
 │  ${blue}x-ui pgclient [ver]${plain}        - Upgrade pg_dump/pg_restore tools │
-│  ${blue}x-ui legacy${plain}                - Legacy version                   │
-│  ${blue}x-ui install${plain}               - Install                          │
 │  ${blue}x-ui uninstall${plain}             - Uninstall                        │
 └────────────────────────────────────────────────────────────────┘"
 }
@@ -3504,14 +2480,9 @@ show_usage() {
 show_menu() {
     echo -e "
 ╔────────────────────────────────────────────────╗
-│  ${green}3X-UI Panel Management Script${plain}                │
+│  ${green}Link Panel Management Script${plain}                 │
 │  ${green}0.${plain} Exit Script                               │
 │────────────────────────────────────────────────│
-│  ${green}1.${plain} Install                                   │
-│  ${green}2.${plain} Update                                    │
-│  ${green}3.${plain} Update to Dev Channel (latest commit)     │
-│  ${green}4.${plain} Update Menu                               │
-│  ${green}5.${plain} Legacy Version                            │
 │  ${green}6.${plain} Uninstall                                 │
 │────────────────────────────────────────────────│
 │  ${green}7.${plain} Reset Username & Password                 │
@@ -3530,39 +2501,21 @@ show_menu() {
 │  ${green}18.${plain} Enable Autostart                         │
 │  ${green}19.${plain} Disable Autostart                        │
 │────────────────────────────────────────────────│
-│  ${green}20.${plain} SSL Certificate Management               │
-│  ${green}21.${plain} Cloudflare SSL Certificate               │
-│  ${green}22.${plain} IP Limit Management                      │
-│  ${green}23.${plain} Firewall Management                      │
-│  ${green}24.${plain} SSH Port Forwarding Management           │
-│  ${green}25.${plain} PostgreSQL Management                    │
+│  ${green}20.${plain} IP Limit Management                      │
+│  ${green}21.${plain} Firewall Management                      │
+│  ${green}22.${plain} PostgreSQL Management                    │
 │────────────────────────────────────────────────│
-│  ${green}26.${plain} Enable BBR                               │
-│  ${green}27.${plain} Update Geo Files                         │
-│  ${green}28.${plain} Speedtest by Ookla                       │
+│  ${green}23.${plain} Enable BBR                               │
+│  ${green}24.${plain} Update Geo Files                         │
+│  ${green}25.${plain} Speedtest by Ookla                       │
 ╚────────────────────────────────────────────────╝
 "
     show_status
-    echo && read -rp "Please enter your selection [0-28]: " num
+    echo && read -rp "Please enter your selection [0-25]: " num
 
     case "${num}" in
         0)
             exit 0
-            ;;
-        1)
-            check_uninstall && install
-            ;;
-        2)
-            check_install && update
-            ;;
-        3)
-            check_install && update_dev
-            ;;
-        4)
-            check_install && update_menu
-            ;;
-        5)
-            check_install && legacy_version
             ;;
         6)
             check_install && uninstall
@@ -3607,34 +2560,25 @@ show_menu() {
             check_install && disable
             ;;
         20)
-            ssl_cert_issue_main
-            ;;
-        21)
-            ssl_cert_issue_CF
-            ;;
-        22)
             iplimit_main
             ;;
-        23)
+        21)
             firewall_menu
             ;;
-        24)
-            SSH_port_forwarding
-            ;;
-        25)
+        22)
             postgresql_menu
             ;;
-        26)
+        23)
             bbr_menu
             ;;
-        27)
+        24)
             update_geo
             ;;
-        28)
+        25)
             run_speedtest
             ;;
         *)
-            LOGE "Please enter the correct number [0-28]"
+            LOGE "Please enter the correct number [0-25]"
             ;;
     esac
 }
@@ -3673,18 +2617,6 @@ if [[ $# -gt 0 ]]; then
             ;;
         "setup-fail2ban")
             setup_fail2ban_iplimit
-            ;;
-        "update")
-            check_install 0 && update 0
-            ;;
-        "update-dev")
-            check_install 0 && update_dev 0
-            ;;
-        "legacy")
-            check_install 0 && legacy_version 0
-            ;;
-        "install")
-            check_uninstall 0 && install 0
             ;;
         "uninstall")
             check_install 0 && uninstall 0

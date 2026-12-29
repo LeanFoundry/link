@@ -112,20 +112,12 @@ export default function XhttpForm() {
         </>
       )}
       {xhttpMode === 'stream-up' && (
-        <>
-          <FormField
-            name={['streamSettings', 'xhttpSettings', 'scMaxBufferedPosts']}
-            label={t('pages.inbounds.form.maxBufferedUpload')}
-          >
-            <InputNumber />
-          </FormField>
-          <FormField
-            name={['streamSettings', 'xhttpSettings', 'scStreamUpServerSecs']}
-            label={t('pages.inbounds.form.streamUpServer')}
-          >
-            <Input />
-          </FormField>
-        </>
+        <FormField
+          name={['streamSettings', 'xhttpSettings', 'scStreamUpServerSecs']}
+          label={t('pages.inbounds.form.streamUpServer')}
+        >
+          <Input />
+        </FormField>
       )}
       <FormField
         name={['streamSettings', 'xhttpSettings', 'serverMaxHeaderBytes']}

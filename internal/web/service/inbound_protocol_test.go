@@ -23,7 +23,7 @@ func TestInboundCanEnableTlsFlow(t *testing.T) {
 		{"vless tcp none no enc", string(model.VLESS), `{"network":"tcp","security":"none"}`, "", false},
 		{"vless ws tls", string(model.VLESS), `{"network":"ws","security":"tls"}`, "", false},
 		{"vless grpc reality", string(model.VLESS), `{"network":"grpc","security":"reality"}`, "", false},
-		{"vmess tcp tls", string(model.VMESS), `{"network":"tcp","security":"tls"}`, "", false},
+		{"vmess tcp tls", "vmess", `{"network":"tcp","security":"tls"}`, "", false},
 		{"empty stream", string(model.VLESS), "", "", false},
 
 		// xray-core runs Vision inside VLESS encryption on any transport (encryption.CommonConn)
@@ -71,9 +71,8 @@ func TestInboundCanHostFallbacks_StaysTcpOnly(t *testing.T) {
 		want           bool
 	}{
 		{"vless tcp tls", model.VLESS, `{"network":"tcp","security":"tls"}`, "", true},
-		{"trojan tcp reality", model.Trojan, `{"network":"tcp","security":"reality"}`, "", true},
 		{"vless xhttp vlessenc not fallback-capable", model.VLESS, `{"network":"xhttp","security":"none"}`, `{"encryption":"` + vlessEncValue + `"}`, false},
-		{"vmess tcp tls not fallback-capable", model.VMESS, `{"network":"tcp","security":"tls"}`, "", false},
+		{"vmess tcp tls not fallback-capable", model.Protocol("vmess"), `{"network":"tcp","security":"tls"}`, "", false},
 		{"nil-ish empty stream", model.VLESS, "", "", false},
 	}
 	for _, tc := range cases {

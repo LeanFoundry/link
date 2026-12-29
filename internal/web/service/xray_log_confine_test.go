@@ -14,6 +14,8 @@ import (
 // in: xray-core matches JSON keys onto its struct fields case-insensitively.
 func TestResolveXrayLogPathsConfinesEveryKeyCase(t *testing.T) {
 	folder := config.GetLogFolder()
+	confinedVariant, _ := json.Marshal(map[string]string{"Access": filepath.Join(folder, "ok.log")})
+	paddedPath, _ := json.Marshal(map[string]string{"access": " " + filepath.Join(folder, "ok.log")})
 	tests := []struct {
 		name string
 		in   string
@@ -38,6 +40,16 @@ func TestResolveXrayLogPathsConfinesEveryKeyCase(t *testing.T) {
 			name: "a variant cannot smuggle a path past a none",
 			in:   `{"access":"none","Access":"/tmp/pwn.log"}`,
 			want: map[string]any{"access": "none"},
+		},
+		{
+			name: "a variant already naming a confined path is kept",
+			in:   string(confinedVariant),
+			want: map[string]any{"access": filepath.Join(folder, "ok.log")},
+		},
+		{
+			name: "padding cannot turn a confined path into a relative one",
+			in:   string(paddedPath),
+			want: map[string]any{"access": filepath.Join(folder, "ok.log")},
 		},
 		{
 			name: "already confined name is left alone",

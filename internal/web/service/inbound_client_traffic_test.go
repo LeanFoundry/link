@@ -103,7 +103,7 @@ func TestAdjustTraffics_DelayedStartConvertsDespiteStaleInboundId(t *testing.T) 
 	const uid = "ce8d33df-3a64-4f10-8f9b-91c3a8e0d001"
 	const sevenDays = int64(7 * 86400000)
 
-	client := model.Client{Email: email, ID: uid, Auth: uid, Enable: true, ExpiryTime: -sevenDays}
+	client := model.Client{Email: email, ID: uid, Enable: true, ExpiryTime: -sevenDays}
 	inbound := &model.Inbound{
 		Tag: "vless-delayed", Enable: true, Port: 45001, Protocol: model.VLESS,
 		StreamSettings: `{"network":"tcp","security":"reality"}`,
@@ -276,56 +276,39 @@ func TestAddTrafficClientUpdateFailureRollsBackWholeBatch(t *testing.T) {
 	assertTraffic("rejected@x", 300, 400)
 }
 
-func TestAddClientTrafficResolvesRenamedTuicClientByStableIdentity(t *testing.T) {
+// Catches a delayed-start countdown beginning on a poll that carried no traffic.
+func TestAddClientTraffic_DelayedStartWaitsForTraffic(t *testing.T) {
 	dbDir := t.TempDir()
-	t.Setenv("XUI_DB_FOLDER", dbDir)
 	dbtest.InitDB(t, filepath.Join(dbDir, "x-ui.db"))
 	db := database.GetDB()
 
-	const (
-		inboundID  = 18001
-		clientUUID = "a0000000-0000-0000-0000-000000000021"
-		oldEmail   = "before-rename@x"
-		newEmail   = "after-rename@x"
-	)
-	inbound := &model.Inbound{Id: inboundID, Tag: "tuic-rename", Enable: true, Port: 0, Protocol: model.TUIC}
+	const email = "idle-delayed"
+	const sevenDays = int64(7 * 86400000)
+	client := model.Client{Email: email, ID: "ce8d33df-3a64-4f10-8f9b-91c3a8e0d002", Enable: true, ExpiryTime: -sevenDays}
+	inbound := &model.Inbound{
+		Tag: "vless-idle", Enable: true, Port: 45002, Protocol: model.VLESS,
+		Settings: clientsSettings(t, []model.Client{client}),
+	}
 	if err := db.Create(inbound).Error; err != nil {
 		t.Fatalf("create inbound: %v", err)
 	}
-	client := &model.ClientRecord{Email: newEmail, UUID: clientUUID, Enable: true}
-	if err := db.Create(client).Error; err != nil {
-		t.Fatalf("create renamed client: %v", err)
+	svc := InboundService{}
+	if err := svc.clientService.SyncInbound(db, inbound.Id, []model.Client{client}); err != nil {
+		t.Fatalf("SyncInbound: %v", err)
 	}
-	if err := db.Create(&model.ClientInbound{ClientId: client.Id, InboundId: inboundID}).Error; err != nil {
-		t.Fatalf("create client-inbound link: %v", err)
-	}
-	for _, email := range []string{oldEmail, newEmail} {
-		if err := db.Create(&xray.ClientTraffic{InboundId: inboundID, Email: email, Enable: true}).Error; err != nil {
-			t.Fatalf("create traffic row %s: %v", email, err)
-		}
+	if err := db.Create(&xray.ClientTraffic{InboundId: inbound.Id, Email: email, Enable: true, ExpiryTime: -sevenDays}).Error; err != nil {
+		t.Fatalf("create traffic row: %v", err)
 	}
 
-	var currentTraffic xray.ClientTraffic
-	if err := db.Where("email = ?", newEmail).First(&currentTraffic).Error; err != nil {
-		t.Fatal(err)
+	if err := svc.addClientTraffic(db, []*xray.ClientTraffic{{Email: email}}); err != nil {
+		t.Fatalf("addClientTraffic: %v", err)
 	}
-	stableTrafficID := currentTraffic.Id
 
-	if err := (&InboundService{}).addClientTraffic(db, []*xray.ClientTraffic{{
-		Email: oldEmail, TuicTrafficID: stableTrafficID, TuicUUID: clientUUID, TuicInboundId: inboundID, Up: 123, Down: 456,
-	}}); err != nil {
-		t.Fatalf("add retired snapshot traffic: %v", err)
+	var row xray.ClientTraffic
+	if err := db.Where("email = ?", email).First(&row).Error; err != nil {
+		t.Fatalf("reload traffic row: %v", err)
 	}
-	for _, test := range []struct {
-		email    string
-		up, down int64
-	}{{oldEmail, 0, 0}, {newEmail, 123, 456}} {
-		var got xray.ClientTraffic
-		if err := db.Where("email = ?", test.email).First(&got).Error; err != nil {
-			t.Fatalf("load traffic for %s: %v", test.email, err)
-		}
-		if got.Up != test.up || got.Down != test.down {
-			t.Errorf("traffic for %s = (%d,%d), want (%d,%d)", test.email, got.Up, got.Down, test.up, test.down)
-		}
+	if row.ExpiryTime != -sevenDays {
+		t.Fatalf("expiry = %d, want the untouched duration %d", row.ExpiryTime, -sevenDays)
 	}
 }

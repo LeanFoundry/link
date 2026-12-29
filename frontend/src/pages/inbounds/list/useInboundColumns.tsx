@@ -5,8 +5,6 @@ import { TeamOutlined } from '@ant-design/icons';
 
 import { SizeFormatter, IntlUtil, ColorUtils } from '@/utils';
 import { InfinityIcon } from '@/components/ui';
-import { useDatepicker } from '@/hooks/useDatepicker';
-import type { NodeRecord } from '@/api/queries/useNodesQuery';
 import { coerceInboundJsonField } from '@/models/dbinbound';
 
 import { RowActionsCell } from './RowActions';
@@ -16,28 +14,18 @@ import {
   SPEED_TAG_STYLE,
 } from '@/components/utility/speedTagStyle';
 import { InboundSpeedTag, isActiveSpeed } from './InboundSpeedTag';
-import {
-  readStreamHints,
-  networkLabel,
-  networkL4,
-  shadowsocksNetworkLabel,
-  tunnelNetworkLabel,
-  mixedNetworkLabel,
-  formatHostRemarksLabel,
-} from './helpers';
+import { readStreamHints, networkLabel, networkL4 } from './helpers';
 import type { ClientCountEntry, DBInboundRecord, InboundSpeedEntry, RowAction } from './types';
 
 interface UseInboundColumnsParams {
   hasAnyRemark: boolean;
   hasAnySubSortIndex: boolean;
-  hasActiveNode: boolean;
-  nodesById: Map<number, NodeRecord>;
-  hostRemarksByInboundId: Map<number, string[]>;
   clientCount: Record<number, ClientCountEntry>;
   inboundSpeed: Record<number, InboundSpeedEntry>;
-  subEnable: boolean;
   expireDiff: number;
   trafficDiff: number;
+  sortable: boolean;
+  managedIds: ReadonlySet<number>;
   onRowAction: (action: { key: RowAction; dbInbound: DBInboundRecord }) => void;
   onSwitchEnable: (dbInbound: DBInboundRecord, next: boolean) => void;
 }
@@ -45,28 +33,20 @@ interface UseInboundColumnsParams {
 export function useInboundColumns({
   hasAnyRemark,
   hasAnySubSortIndex,
-  hasActiveNode,
-  nodesById,
-  hostRemarksByInboundId,
   clientCount,
   inboundSpeed,
-  subEnable,
   expireDiff,
   trafficDiff,
+  sortable,
+  managedIds,
   onRowAction,
   onSwitchEnable,
 }: UseInboundColumnsParams): TableColumnType<DBInboundRecord>[] {
   const { t } = useTranslation();
-  const { datepicker } = useDatepicker();
 
   return useMemo(() => {
     const compareText = (a: string | undefined | null, b: string | undefined | null) =>
       (a || '').localeCompare(b || '', undefined, { numeric: true, sensitivity: 'base' });
-
-    const nodeName = (record: DBInboundRecord) => {
-      if (record.nodeId == null) return t('pages.inbounds.localPanel');
-      return nodesById.get(record.nodeId)?.name || `node #${record.nodeId}`;
-    };
 
     const clientTotal = (record: DBInboundRecord) =>
       (clientCount[record.id] || fallbackClientCount(record))?.clients ?? 0;
@@ -103,6 +83,20 @@ export function useInboundColumns({
 
     const cols: TableColumnType<DBInboundRecord>[] = [
       {
+        title: t('pages.clients.actions'),
+        key: 'action',
+        align: 'left',
+        width: 70,
+        render: (_, record) => (
+          <RowActionsCell
+            record={record}
+            hasClients={(clientCount[record.id]?.clients || 0) > 0}
+            managed={managedIds.has(record.id)}
+            onClick={(key) => onRowAction({ key, dbInbound: record })}
+          />
+        ),
+      },
+      {
         title: 'ID',
         dataIndex: 'id',
         key: 'id',
@@ -111,28 +105,15 @@ export function useInboundColumns({
         sorter: (a, b) => a.id - b.id,
       },
       {
-        title: t('pages.inbounds.operate'),
-        key: 'action',
-        align: 'center',
-        width: 70,
-        render: (_, record) => (
-          <RowActionsCell
-            record={record}
-            subEnable={subEnable}
-            hasClients={(clientCount[record.id]?.clients || 0) > 0}
-            onClick={(key) => onRowAction({ key, dbInbound: record })}
-          />
-        ),
-      },
-      {
-        title: t('pages.inbounds.enable'),
+        title: t('enabled'),
         key: 'enable',
-        align: 'center',
+        align: 'left',
         width: 80,
         render: (_, record) => (
           <Switch
-            aria-label={t('pages.inbounds.enable')}
+            aria-label={t('enabled')}
             checked={record.enable}
+            disabled={managedIds.has(record.id)}
             onChange={(next) => onSwitchEnable(record, next)}
           />
         ),
@@ -144,44 +125,9 @@ export function useInboundColumns({
         title: t('pages.inbounds.remark'),
         dataIndex: 'remark',
         key: 'remark',
-        align: 'center',
+        align: 'left',
         width: 140,
         sorter: (a, b) => compareText(a.remark, b.remark),
-        render: (_, record) => {
-          const hostRemarks = hostRemarksByInboundId.get(record.id) ?? [];
-          if (hostRemarks.length === 0) {
-            return record.remark || null;
-          }
-          const { display, full } = formatHostRemarksLabel(hostRemarks);
-          return (
-            <div className="inbound-remark-cell">
-              <div className="inbound-remark">{record.remark}</div>
-              <Tooltip title={full}>
-                <div className="inbound-host-remarks">({display})</div>
-              </Tooltip>
-            </div>
-          );
-        },
-      });
-    }
-
-    if (hasActiveNode) {
-      cols.push({
-        title: t('pages.inbounds.node'),
-        key: 'node',
-        align: 'center',
-        width: 130,
-        sorter: (a, b) => compareText(nodeName(a), nodeName(b)),
-        render: (_, record) => {
-          if (record.nodeId == null) {
-            return <Tag color="default">{t('pages.inbounds.localPanel')}</Tag>;
-          }
-          const node = nodesById.get(record.nodeId);
-          if (!node) {
-            return <Tag color="orange">node #{record.nodeId}</Tag>;
-          }
-          return <Tag color={node.status === 'online' ? 'blue' : 'red'}>{node.name}</Tag>;
-        },
       });
     }
 
@@ -205,7 +151,7 @@ export function useInboundColumns({
         title: t('pages.inbounds.port'),
         dataIndex: 'port',
         key: 'port',
-        align: 'center',
+        align: 'right',
         width: 80,
         sorter: (a, b) => a.port - b.port,
       },
@@ -221,64 +167,31 @@ export function useInboundColumns({
               {record.protocol}
             </Tag>,
           ];
-          if (record.isWireguard || record.isAmneziawg || record.isHysteria || record.isTuic) {
+          const stream = readStreamHints(record.streamSettings);
+          tags.push(
+            <Tag key="n" color="green">
+              {networkLabel(stream.network)}
+            </Tag>,
+          );
+          const l4 = networkL4(stream.network);
+          if (l4)
             tags.push(
-              <Tag key="n" color="green">
-                UDP
+              <Tag key="l4" color="green">
+                {l4}
               </Tag>,
             );
-          } else if (record.isSS) {
-            const stream = readStreamHints(record.streamSettings);
+          if (stream.isTls)
             tags.push(
-              <Tag key="n" color="green">
-                {shadowsocksNetworkLabel(record.settings)}
+              <Tag key="tls" color="blue">
+                TLS
               </Tag>,
             );
-            if (stream.isTls)
-              tags.push(
-                <Tag key="tls" color="blue">
-                  TLS
-                </Tag>,
-              );
-          } else if (record.isTunnel) {
+          if (stream.isReality)
             tags.push(
-              <Tag key="n" color="green">
-                {tunnelNetworkLabel(record.settings)}
+              <Tag key="reality" color="blue">
+                Reality
               </Tag>,
             );
-          } else if (record.isMixed) {
-            tags.push(
-              <Tag key="n" color="green">
-                {mixedNetworkLabel(record.settings)}
-              </Tag>,
-            );
-          } else if (record.isVMess || record.isVLess || record.isTrojan) {
-            const stream = readStreamHints(record.streamSettings);
-            tags.push(
-              <Tag key="n" color="green">
-                {networkLabel(stream.network)}
-              </Tag>,
-            );
-            const l4 = networkL4(stream.network);
-            if (l4)
-              tags.push(
-                <Tag key="l4" color="green">
-                  {l4}
-                </Tag>,
-              );
-            if (stream.isTls)
-              tags.push(
-                <Tag key="tls" color="blue">
-                  TLS
-                </Tag>,
-              );
-            if (stream.isReality)
-              tags.push(
-                <Tag key="reality" color="blue">
-                  Reality
-                </Tag>,
-              );
-          }
           return <div className="protocol-tags">{tags}</div>;
         },
       },
@@ -393,7 +306,7 @@ export function useInboundColumns({
       {
         title: t('pages.inbounds.traffic'),
         key: 'traffic',
-        align: 'center',
+        align: 'right',
         width: 140,
         sorter: (a, b) => a.up + a.down - (b.up + b.down),
         render: (_, record) => (
@@ -425,7 +338,7 @@ export function useInboundColumns({
       {
         title: t('pages.inbounds.speed'),
         key: 'speed',
-        align: 'center',
+        align: 'right',
         width: SPEED_COLUMN_WIDTH,
         sorter: (a, b) => speedTotal(a) - speedTotal(b),
         render: (_, record) => {
@@ -443,13 +356,13 @@ export function useInboundColumns({
       {
         title: t('pages.inbounds.expireDate'),
         key: 'expiryTime',
-        align: 'center',
+        align: 'right',
         width: 100,
         sorter: (a, b) => expirySortValue(a) - expirySortValue(b),
         render: (_, record) => {
           if (record.expiryTime > 0) {
             return (
-              <Popover content={IntlUtil.formatDate(record.expiryTime, datepicker)}>
+              <Popover content={IntlUtil.formatDate(record.expiryTime)}>
                 <Tag
                   color={ColorUtils.usageColor(Date.now(), expireDiff, record._expiryTime)}
                   style={{ minWidth: 50 }}
@@ -468,20 +381,17 @@ export function useInboundColumns({
       },
     );
 
-    return cols;
+    return sortable ? cols : cols.map((col) => ({ ...col, sorter: undefined }));
   }, [
     t,
     hasAnyRemark,
     hasAnySubSortIndex,
-    hasActiveNode,
-    nodesById,
-    hostRemarksByInboundId,
     clientCount,
     inboundSpeed,
-    subEnable,
     expireDiff,
     trafficDiff,
-    datepicker,
+    sortable,
+    managedIds,
     onRowAction,
     onSwitchEnable,
   ]);

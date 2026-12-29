@@ -6,16 +6,7 @@ import type { Status } from '@/models/status';
 const OVERVIEW_WINDOW = 72;
 const SEED_BUCKET_SECONDS = 2;
 
-const SERIES_KEYS = [
-  'cpu',
-  'mem',
-  'swap',
-  'diskUsage',
-  'netUp',
-  'netDown',
-  'tcpCount',
-  'udpCount',
-] as const;
+const SERIES_KEYS = ['cpu', 'mem', 'diskUsage', 'netUp', 'netDown'] as const;
 
 export type OverviewSeriesKey = (typeof SERIES_KEYS)[number];
 
@@ -49,12 +40,9 @@ function sampleOf(status: Status): Record<OverviewSeriesKey, number> {
   return {
     cpu: status.cpu.percent,
     mem: status.mem.percent,
-    swap: status.swap.percent,
     diskUsage: status.disk.percent,
     netUp: status.netIO.up,
     netDown: status.netIO.down,
-    tcpCount: status.tcpCount,
-    udpCount: status.udpCount,
   };
 }
 
@@ -95,7 +83,7 @@ export function useOverviewHistory(status: Status, hasData: boolean): OverviewHi
     seedState.current = { scope: status.resourceScope, complete: false };
     let cancelled = false;
     const seedUnscoped = !seededUnscoped.current;
-    const keys = seedUnscoped ? SERIES_KEYS : (['cpu', 'swap'] as const);
+    const keys = seedUnscoped ? SERIES_KEYS : (['cpu'] as const);
 
     const seed = async () => {
       const responses = new Map<OverviewSeriesKey, HistoryPoint[]>();
@@ -126,7 +114,7 @@ export function useOverviewHistory(status: Status, hasData: boolean): OverviewHi
         const byTs = new Map<number, number>();
         for (const p of responses.get(key) ?? []) byTs.set(Number(p.t) || 0, Number(p.v) || 0);
         seedSeries[key] =
-          status.resourceScope && (key === 'cpu' || key === 'swap')
+          status.resourceScope && key === 'cpu'
             ? seedTimes.flatMap((ts) => (byTs.has(ts) ? [byTs.get(ts)!] : []))
             : seedTimes.map((ts) => byTs.get(ts) ?? 0);
       }
@@ -136,7 +124,7 @@ export function useOverviewHistory(status: Status, hasData: boolean): OverviewHi
         merged.times = seedUnscoped ? tailWindow(seedTimes.concat(prev.times)) : prev.times;
         for (const key of SERIES_KEYS) {
           merged.series[key] =
-            seedUnscoped || key === 'cpu' || key === 'swap'
+            seedUnscoped || key === 'cpu'
               ? tailWindow(seedSeries[key].concat(prev.series[key]))
               : prev.series[key];
         }
@@ -161,7 +149,7 @@ export function useOverviewHistory(status: Status, hasData: boolean): OverviewHi
       const next = emptyWindow();
       next.times = tailWindow(prev.times.concat(Math.floor(Date.now() / 1000)));
       for (const key of SERIES_KEYS) {
-        const scoped = key === 'cpu' || key === 'swap';
+        const scoped = key === 'cpu';
         const previous = scoped && scopeChanged ? [] : prev.series[key];
         next.series[key] =
           !scoped || status.metricAvailable(key)
