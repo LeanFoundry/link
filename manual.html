@@ -2,12 +2,13 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Link manual: install, add users, connect</title><meta name="description" content="Install Link with Docker, add users and set up the sing-box client, with pictures.">
 <link rel="icon" href="data:image/svg+xml,&lt;svg xmlns=&#x27;http://www.w3.org/2000/svg&#x27; viewBox=&#x27;0 0 32 32&#x27; fill=&#x27;none&#x27; aria-hidden=&#x27;true&#x27;&gt;&lt;g transform=&#x27;rotate(-45 16 16)&#x27; stroke=&#x27;%231668dc&#x27; stroke-width=&#x27;3&#x27;&gt;&lt;rect x=&#x27;1.5&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;rect x=&#x27;14&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;/g&gt;&lt;/svg&gt;">
-<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?2"></head>
+<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?3"></head>
 <body><a class="skip" href="#main">Skip to the content</a>
 <header class="top"><button id="toggle" type="button" aria-controls="side" aria-expanded="false">Contents</button><a class="home" href="./"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-45 16 16)" stroke="currentColor" stroke-width="3"><rect x="1.5" y="11" width="16.5" height="10" rx="5"/><rect x="14" y="11" width="16.5" height="10" rx="5"/></g></svg>Link</a>
 <nav aria-label="Site"><a href="./">About Link</a><a href="https://github.com/LeanFoundry/link">GitHub</a><a href="https://leanfoundry.github.io/">Lean Foundry</a></nav></header>
-<nav id="side" aria-label="Contents"><a href="#need">What you need</a><a href="#install">1. Install</a><a href="#inbound">2. VPN entrance</a><a href="#connection">3. Connection</a><a href="#users">4. Users</a><a href="#sso" class=sub>Single sign-on</a><a href="#byhand" class=sub>By hand</a><a href="#device">5. Device</a><a href="#get" class=sub>Get the app</a><a href="#import" class=sub>Import the profile</a><a href="#connect" class=sub>Connect</a><a href="#care">Look after it</a><a href="#update" class=sub>Update</a><a href="#backup" class=sub>Back up</a><a href="#password" class=sub>New password</a><a href="#trouble">Problems</a></nav>
+<nav id="side" aria-label="Contents"><a href="#need">What you need</a><a href="#install">1. Install</a><a href="#inbound">2. VPN entrance</a><a href="#connection">3. Connection</a><a href="#users">4. Users</a><a href="#sso" class=sub>Single sign-on</a><a href="#byhand" class=sub>By hand</a><a href="#device">5. Device</a><a href="#get" class=sub>Get the app</a><a href="#import" class=sub>Import the profile</a><a href="#connect" class=sub>Connect</a><a href="#invisible">Invisible server</a><a href="#tunnel" class=sub>Cloudflare Tunnel</a><a href="#invisible-docker" class=sub>Docker</a><a href="#kubernetes" class=sub>Kubernetes</a><a href="#udp" class=sub>UDP connection</a><a href="#firewall" class=sub>Firewall</a><a href="#look" class=sub>Check from outside</a><a href="#care">Look after it</a><a href="#update" class=sub>Update</a><a href="#backup" class=sub>Back up</a><a href="#password" class=sub>New password</a><a href="#trouble">Problems</a></nav>
 <main id="main"><div class="manual"><h1>Link manual</h1><p>Install the server, add people and connect a device. Replace <code>vpn.example.com</code> with your own domain everywhere.</p>
+<p>To run a server with no open TCP ports, follow <a href="#invisible">Invisible server</a> in place of steps 1 to 3.</p>
 <section id="need"><h2>What you need</h2><ul>
 <li>A Linux server with <a href="https://docs.docker.com/engine/install/">Docker</a> and its Compose plugin.</li>
 <li>A domain name whose DNS record points to the server’s public address.</li>
@@ -61,12 +62,49 @@ docker compose up -d</code></pre>
 <figure class="app"><img class="shot" src="img/app-connected.webp" width="1280" height="800" alt="sing-box connected, with traffic on both graphs" loading=lazy></figure>
 <p>Open something on your private network, such as your router’s page. In Link, the device now shows <b>Online</b> under <b>Clients</b>.</p>
 <figure class=""><img class="shot" src="img/clients.webp" width="1920" height="640" alt="The Clients page with Laptop online under sari@example.com" loading=lazy></figure></section>
+<section id="invisible"><h2>Invisible server</h2><p>This setup replaces steps 1 to 3. The web page goes through a Cloudflare Tunnel, and one UDP port carries the VPN.</p>
+<h3 id="tunnel">Create the tunnel</h3><p>You need a domain on Cloudflare; a free account is enough.</p><ol>
+<li>In the <a href="https://dash.cloudflare.com/?to=/:account/tunnels">Cloudflare dashboard</a>, open <b>Networking → Tunnels</b> and create a tunnel.</li>
+<li>Cloudflare shows an install command. Copy only the token from it, the long text that starts with <code>eyJ</code>.</li>
+<li>In the tunnel, under <b>Routes</b>, press <b>Add route</b> and choose <b>Published application</b>.</li>
+<li>Enter <code>vpn.example.com</code> as the hostname and <code>http://localhost:2053</code> as the service URL.</li></ol>
+<p>Cloudflare can read what passes through this page, including the profiles that devices download. It can’t read the VPN traffic.</p>
+<h3 id="invisible-docker">Start it with Docker</h3><pre tabindex="0"><code>mkdir link &amp;&amp; cd link
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/invisible/compose.yaml
+echo TUNNEL_TOKEN=paste-the-token-here &gt; .env
+docker compose up -d</code></pre><p>Show the generated username and password:</p><pre tabindex="0"><code>docker compose logs link | grep Password</code></pre>
+<h3 id="kubernetes">Or with Kubernetes</h3><pre tabindex="0"><code>kubectl create namespace link
+kubectl -n link create secret generic link-tunnel --from-literal=token=paste-the-token-here
+kubectl -n link apply -f https://raw.githubusercontent.com/LeanFoundry/link/main/examples/invisible/kubernetes.yaml</code></pre><p>Both containers run in one pod, and the VPN port opens on the node where it runs. Show the username and password:</p><pre tabindex="0"><code>kubectl -n link logs deploy/link -c link | grep Password</code></pre>
+<h3 id="udp">Add the UDP connection</h3><p>Open <code>https://vpn.example.com</code>, sign in, and choose your own password under <b>Panel Settings → Authentication → Admin credentials</b>. You don’t need to add an inbound; this form makes it.</p><ol>
+<li>Open <b>Panel Settings → Connections</b> and press <b>Add connection</b>.</li><li>Choose <b>Hysteria2, direct</b> as the type.</li>
+<li>Fill in the rest as in the picture, with your server’s public IP address, and press <b>Save</b>.</li></ol>
+<figure class=""><img class="shot" src="img/connection-udp.webp" width="1628" height="476" alt="Add connection: name Home server, type Hysteria2 direct, slug udp, public address 203.0.113.10, public port 8443, certificate made by the panel" loading=lazy></figure>
+<p>Use the IP address, not a name: a DNS record would tell everyone where the server is. Then do steps <a href="#users">4</a> and <a href="#device">5</a>, and connect one device before you close the other ports.</p>
+<h3 id="firewall">Close everything else</h3>
+<table style="max-width:62rem"><tbody><tr><th scope="row">Server at home</th><td>On the router, forward only UDP 8443 to the server and turn off its answer to ping.</td></tr>
+<tr><th scope="row">Rented server with a provider firewall</th><td>Allow only incoming UDP 8443 there.</td></tr>
+<tr><th scope="row">Rented server without one</th><td>Use the firewall file below.</td></tr></tbody></table>
+<p class="warn" style="margin-top:1.5rem">This also closes SSH from the internet. First connect the VPN and check that SSH works through it: with Docker at <code>172.31.250.1</code>, with Kubernetes at the node’s private address. Keep your provider’s console at hand.</p>
+<p>The firewall file needs a Linux server with <code>nft</code>. In a cluster with several nodes, use the provider firewall. This turns the rules on for five minutes, as a trial:</p><pre tabindex="0"><code>curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/invisible/firewall.nft
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/invisible/link-firewall.service
+card=$(ip route get 1.1.1.1 | sed -n &#x27;s/.* dev \([^ ]*\).*/\1/p&#x27;)
+sed -i &quot;s/eth0/$card/&quot; firewall.nft
+sudo -b sh -c &#x27;nft -f firewall.nft; sleep 300; nft delete table inet link_invisible&#x27;</code></pre>
+<p>During the trial, open a new SSH session through the VPN and load <code>https://vpn.example.com</code>. If both work, wait until the five minutes are over. Then turn the rules on for good:</p><pre tabindex="0"><code>sudo cp firewall.nft /etc/link-firewall.nft
+sudo cp link-firewall.service /etc/systemd/system/
+sudo systemctl enable --now link-firewall</code></pre>
+<p>To undo it: <code>sudo systemctl disable link-firewall &amp;&amp; sudo nft delete table inet link_invisible</code></p>
+<h3 id="look">Look at it from outside</h3><p>From another network, with the VPN off and your server’s address:</p><pre tabindex="0"><code>ping 203.0.113.10
+nmap -Pn -p- 203.0.113.10</code></pre>
+<p>Ping gets no answer, and nmap lists every port as <code>filtered</code>.</p>
+<p><b>What can still be found:</b> a scanner that sends QUIC packets to UDP 8443 gets a short reply, so it can tell that something runs there. Without a device’s key it can’t connect. People with a profile know the address too.</p></section>
 <section id="care"><h2>Look after the server</h2><p>Run these in the <code>link</code> folder.</p>
 <h3 id="update">Update</h3><pre tabindex="0"><code>docker compose pull &amp;&amp; docker compose up -d</code></pre>
 <h3 id="backup">Back up</h3><p>Everything Link stores is in the <code>db</code> folder. Stop Link while you copy it:</p><pre tabindex="0"><code>docker compose stop
 tar czf link-backup.tar.gz db .env compose.yaml Caddyfile
 docker compose start</code></pre>
-<p class="warn">The backup contains every device’s key. Keep it private.</p>
+<p>An invisible server has no <code>Caddyfile</code>; leave it out.</p><p class="warn">The backup contains every device’s key. Keep it private.</p>
 <h3 id="password">Set a new admin password</h3><pre tabindex="0"><code>docker compose exec link /app/x-ui setting -username admin -password &#x27;a long new password&#x27;</code></pre></section>
 <section id="trouble"><h2>If something doesn’t work</h2><dl>
 <dt>The browser shows a certificate error, or nothing</dt><dd>Check that the domain points to the server and that ports 80 and 443 are open. <code>docker compose logs caddy</code> shows why a certificate was refused.</dd>
