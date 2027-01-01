@@ -6,7 +6,7 @@
 <body><a class="skip" href="#main">Skip to the content</a>
 <header class="top"><button id="toggle" type="button" aria-controls="side" aria-expanded="false">Contents</button><a class="home" href="./"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-45 16 16)" stroke="currentColor" stroke-width="3"><rect x="1.5" y="11" width="16.5" height="10" rx="5"/><rect x="14" y="11" width="16.5" height="10" rx="5"/></g></svg>Link</a>
 <nav aria-label="Site"><a href="manual.html">Manual</a><a href="https://github.com/LeanFoundry/link">GitHub</a><a href="https://leanfoundry.github.io/">Lean Foundry</a></nav></header>
-<nav id="side" aria-label="Contents"><a href="#invisible">Invisible server</a><a href="#devices">Devices</a><a href="#traffic">Two profiles</a><a href="#app">The sing-box app</a><a href="#signin">Sign-in</a><a href="#admin">For administrators</a><a href="#connections">Connections</a><a href="#install">Install</a></nav>
+<nav id="side" aria-label="Contents"><a href="#invisible">Invisible server</a><a href="#devices">Devices</a><a href="#traffic">Two profiles</a><a href="#app">The sing-box app</a><a href="#signin">Sign-in</a><a href="#admin">Who is connected</a><a href="#limits">Device limits</a><a href="#connections">Connections</a><a href="#install">Install</a></nav>
 <main id="main">
 <section class="open" id="top"><img src="img/hero.webp" width="1920" height="1088" alt="A home server made of clear glass, almost invisible on a shelf, with one blue network cable">
 <h1>Your own VPN, on a server that stays out of sight</h1>
@@ -34,7 +34,9 @@ docker compose up -d</code></pre></div></section>
 <img class="shot" src="img/app-connected.webp" width="1280" height="800" alt="The sing-box app connected, with upload and download graphs and the profile Home" loading=lazy></div></section>
 <section class="band wash" id="signin"><div class="pair flip"><img class="shot" src="img/sign-in.webp" width="1920" height="1080" alt="Link’s sign-in page with the button Continue with Example SSO" loading=lazy>
 <div><h2>People sign in with the account they have</h2><p>Link works with any OpenID Connect provider. You choose the email domains or addresses it lets in. The first device is ready at the first sign-in.</p></div></div></section>
-<section class="band dark" id="admin"><h2>See who is connected</h2><p>Set a traffic limit or an expiry date, or switch a single device off.</p>
+<section class="band dark" id="admin"><h2>See who is connected</h2><p>Overview lists each connected device with its speed and address. <b>Turn off</b> blocks a device until you turn it on again.</p>
+<img class="shot" src="img/overview.webp" width="1920" height="621" alt="The Overview page: two connected devices with their connection time, speed and address, above the connections and the server load" loading=lazy></section>
+<section class="band wash" id="limits"><h2>Set limits for each device</h2><p>Give a device a traffic limit or an expiry date on the Clients page.</p>
 <img class="shot" src="img/clients.webp" width="1920" height="640" alt="The Clients page: devices grouped by person, with their connection state, traffic and speed" loading=lazy></section>
 <section class="band" id="connections"><h2>Three ways to reach your server</h2><p>Offer one or several. People pick one in their portal.</p>
 <table><thead><tr><th scope="col">Connection</th><th scope="col">Good for</th><th scope="col">Needs</th></tr></thead><tbody>
