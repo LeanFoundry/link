@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Link: a VPN that people set up themselves</title><meta name="description" content="A self-hosted VPN portal for Xray and sing-box. People sign in, add their own devices and scan a code.">
 <link rel="icon" href="data:image/svg+xml,&lt;svg xmlns=&#x27;http://www.w3.org/2000/svg&#x27; viewBox=&#x27;0 0 32 32&#x27; fill=&#x27;none&#x27; aria-hidden=&#x27;true&#x27;&gt;&lt;g transform=&#x27;rotate(-45 16 16)&#x27; stroke=&#x27;%231668dc&#x27; stroke-width=&#x27;3&#x27;&gt;&lt;rect x=&#x27;1.5&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;rect x=&#x27;14&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;/g&gt;&lt;/svg&gt;">
-<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?3"></head>
+<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?4"></head>
 <body><a class="skip" href="#main">Skip to the content</a>
 <header class="top"><button id="toggle" type="button" aria-controls="side" aria-expanded="false">Contents</button><a class="home" href="./"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-45 16 16)" stroke="currentColor" stroke-width="3"><rect x="1.5" y="11" width="16.5" height="10" rx="5"/><rect x="14" y="11" width="16.5" height="10" rx="5"/></g></svg>Link</a>
 <nav aria-label="Site"><a href="manual.html">Manual</a><a href="https://github.com/LeanFoundry/link">GitHub</a><a href="https://leanfoundry.github.io/">Lean Foundry</a></nav></header>
@@ -11,7 +11,7 @@
 <section class="open" id="top"><img src="img/hero.webp" width="1920" height="1088" alt="A home server made of clear glass, almost invisible on a shelf, with one blue network cable">
 <h1>Your own VPN, on a server that stays out of sight</h1>
 <p>No open TCP ports and no answer to ping. People sign in and add their own phone or laptop.</p>
-<div class="act"><a class="button" href="manual.html#invisible">Set up an invisible server</a><a href="#install">Or the standard install</a></div></section>
+<div class="act"><a class="button" href="invisible.html">Set up an invisible server</a><a href="#install">Or the standard install</a></div></section>
 <section class="band dark" id="invisible"><h2>One UDP port for the VPN. Nothing else.</h2>
 <p>Link runs in Docker or Kubernetes, next to a Cloudflare Tunnel.</p>
 <div class="paths"><div><h3>The web page</h3><ol><li>Browser</li><li>Cloudflare</li><li>Link</li></ol><p>Admin, sign-in and profile downloads. The server opens the tunnel from the inside, so it needs no open port.</p></div>
@@ -19,7 +19,11 @@
 <table><thead><tr><th scope="col">When a stranger tries</th><th scope="col">Your server</th></tr></thead><tbody>
 <tr><th scope="row">Ping</th><td>Doesn’t answer</td></tr><tr><th scope="row">A scan of all 65,535 TCP ports</th><td>Doesn’t answer on any of them</td></tr>
 <tr><th scope="row">An ordinary UDP scan</th><td>The VPN port looks the same as a closed one</td></tr></tbody></table>
-<a class="button" href="manual.html#invisible">See the steps</a></section>
+<div class="pair wide short"><div><h3>The setup in short</h3><ol><li>Install Docker on a Linux server, and create a tunnel in Cloudflare.</li><li>Start Link with the tunnel’s token.</li><li>Point the tunnel at <code>http://localhost:2053</code>.</li><li>In Link, add a Hysteria2 connection on UDP 8443, and connect your computer.</li><li>Use SSH through the VPN, then load the firewall rules that close everything else.</li></ol>
+<a class="button" href="invisible.html">Every step on Debian, with pictures</a></div><pre tabindex="0"><code>mkdir link &amp;&amp; cd link
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/invisible/compose.yaml
+echo TUNNEL_TOKEN=paste-the-token-here &gt; .env
+docker compose up -d</code></pre></div></section>
 <section class="band" id="devices"><h2>One page for each person’s devices</h2>
 <p>Every device gets its own key, so a lost phone can be removed without touching the laptop.</p>
 <img class="shot" src="img/my-vpn.webp" width="1920" height="690" alt="My VPN: the devices First device and Laptop, the choice between private network only and all traffic, the profile URL and its QR code" loading=lazy></section>

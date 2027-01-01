@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Link: an invisible server on Debian, step by step</title><meta name="description" content="Set up Link on a new Debian 13 server with no open TCP ports: Docker, Cloudflare Tunnel, VPN, firewall and the check from outside.">
+<link rel="icon" href="data:image/svg+xml,&lt;svg xmlns=&#x27;http://www.w3.org/2000/svg&#x27; viewBox=&#x27;0 0 32 32&#x27; fill=&#x27;none&#x27; aria-hidden=&#x27;true&#x27;&gt;&lt;g transform=&#x27;rotate(-45 16 16)&#x27; stroke=&#x27;%231668dc&#x27; stroke-width=&#x27;3&#x27;&gt;&lt;rect x=&#x27;1.5&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;rect x=&#x27;14&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;/g&gt;&lt;/svg&gt;">
+<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?4"></head>
+<body><a class="skip" href="#main">Skip to the content</a>
+<header class="top"><button id="toggle" type="button" aria-controls="side" aria-expanded="false">Contents</button><a class="home" href="./"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-45 16 16)" stroke="currentColor" stroke-width="3"><rect x="1.5" y="11" width="16.5" height="10" rx="5"/><rect x="14" y="11" width="16.5" height="10" rx="5"/></g></svg>Link</a>
+<nav aria-label="Site"><a href="./">About Link</a><a href="manual.html">Manual</a><a href="https://github.com/LeanFoundry/link">GitHub</a><a href="https://leanfoundry.github.io/">Lean Foundry</a></nav></header>
+<nav id="side" aria-label="Contents"><a href="#need">What you need</a><a href="#prepare">1. Prepare the server</a><a href="#provider" class=sub>Provider’s firewall</a><a href="#domain">2. Domain</a><a href="#tunnel">3. Tunnel</a><a href="#start">4. Start Link</a><a href="#udp">5. VPN port</a><a href="#device">6. Your computer</a><a href="#ssh">7. SSH through the VPN</a><a href="#close">8. Close the rest</a><a href="#trial" class=sub>Five-minute trial</a><a href="#keep" class=sub>Turn it on for good</a><a href="#reboot" class=sub>Restart once</a><a href="#look">9. Check from outside</a><a href="#trouble">Problems</a></nav>
+<main id="main"><div class="manual"><h1>Invisible server on Debian</h1><p>A worked example from the first login to the last check: a rented server with a new Debian 13. At the end it has no open TCP port and doesn’t answer ping.</p>
+<div class="doors"><svg viewBox="0 0 1085 250" role="img" aria-label="What reaches the server. New: SSH and ping. During setup: SSH, ping and the VPN port. Finished: only the VPN port. The web page uses a connection that the server opens to Cloudflare."><text x="0" y="84">SSH from the internet</text><text x="0" y="130">Ping</text><text x="0" y="176">UDP 8443, the VPN</text><text x="0" y="222">Tunnel, opened from inside</text><text class="stage" x="270" y="18">New server</text><text class="when" x="270" y="40">Steps 1 and 2</text><rect class="box" x="395" y="54" width="110" height="184" rx="8"/><path class="in" d="M270 78H445m-9-7 9 7-9 7"/><path class="in" d="M270 124H445m-9-7 9 7-9 7"/><path class="no" d="M270 170H379M386 160v20"/><text class="stage" x="555" y="18">During setup</text><text class="when" x="555" y="40">Steps 3 to 7</text><rect class="box" x="680" y="54" width="110" height="184" rx="8"/><path class="in" d="M555 78H730m-9-7 9 7-9 7"/><path class="in" d="M555 124H730m-9-7 9 7-9 7"/><path class="in" d="M555 170H730m-9-7 9 7-9 7"/><path class="in out" d="M730 216H557m9-7-9 7 9 7"/><text class="stage" x="840" y="18">Finished</text><text class="when" x="840" y="40">From step 8</text><rect class="box" x="965" y="54" width="110" height="184" rx="8"/><path class="no" d="M840 78H949M956 68v20"/><path class="no" d="M840 124H949M956 114v20"/><path class="in" d="M840 170H1015m-9-7 9 7-9 7"/><path class="in out" d="M1015 216H842m9-7-9 7 9 7"/></svg></div>
+<section id="need"><h2>What you need</h2><ul>
+<li>A rented server with Debian 13 and a public IPv4 address. Any provider works.</li>
+<li>A way in without the network: your provider’s web console, sometimes called VNC or serial console.</li>
+<li>A domain name, and a free <a href="https://dash.cloudflare.com/sign-up">Cloudflare account</a>.</li>
+<li>The computer you use for SSH. It becomes the first VPN device.</li></ul>
+<p>Replace these example values with your own:</p>
+<table class="mid"><tbody><tr><th scope="row"><code>203.0.113.10</code></th><td>The server’s public address</td></tr>
+<tr><th scope="row"><code>debian</code></th><td>Your user name on the server; some providers use <code>root</code></td></tr>
+<tr><th scope="row"><code>vpn.example.com</code></th><td>The address of Link’s web page</td></tr></tbody></table></section>
+<section id="prepare"><h2>1. Prepare the server</h2><figure class="term"><figcaption>On your computer<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>ssh debian@203.0.113.10</code></pre></figure>
+<p>If you are <code>root</code> and <code>sudo</code> isn’t found, run <code>apt update &amp;&amp; apt install -y sudo</code> first. Then update Debian and install Docker:</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>sudo apt update
+sudo apt full-upgrade -y
+sudo apt install -y docker.io docker-compose curl nftables iproute2
+sudo docker compose version</code></pre></figure>
+<p>The last line prints the Compose version. Now give your user a password, because the web console asks for one:</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>sudo passwd &quot;$(whoami)&quot;</code></pre></figure>
+<p class="warn">Open your provider’s web console and sign in there once, before you go on. It is your way back if the firewall locks you out.</p>
+<h3 id="provider">If your provider has its own firewall</h3><p>It may be called a security group or a cloud firewall. For now, allow these incoming connections. Leave outgoing ones open; the tunnel needs port 7844.</p>
+<table class="mid"><tbody><tr><th scope="row">TCP 22</th><td>SSH, until step 8</td></tr><tr><th scope="row">UDP 8443</th><td>The VPN, from any address</td></tr></tbody></table></section>
+<section id="domain"><h2>2. Put your domain on Cloudflare</h2><p>Skip this if Cloudflare already manages it.</p><ol>
+<li>In the <a href="https://dash.cloudflare.com/">Cloudflare dashboard</a>, open <b>Domains</b> and press <b>Onboard a domain</b>.</li>
+<li>Enter your domain, press <b>Continue</b> and choose the free plan.</li>
+<li>Compare the DNS records it found with those at your current provider, so that your website and email keep working.</li>
+<li>If DNSSEC is on at the company where you bought the domain, turn it off there.</li>
+<li>At the same company, replace the nameservers with the two that Cloudflare shows.</li>
+<li>Wait until the domain’s status is <b>Active</b>. This can take up to 24 hours.</li></ol>
+<p class="warn">Don’t create a DNS record with the server’s address. Anyone could look it up.</p></section>
+<section id="tunnel"><h2>3. Create the tunnel</h2><ol>
+<li>In the dashboard, open <a href="https://dash.cloudflare.com/?to=/:account/tunnels"><b>Networking → Tunnels</b></a> and press <b>Create Tunnel</b>.</li>
+<li>Type <code>link</code> as the name and press <b>Create Tunnel</b> again.</li></ol>
+<figure class="half"><img class="shot" src="img/cf-create.webp" width="948" height="401" alt="Create a Tunnel, with the name link" loading=lazy></figure>
+<ol start="3"><li>Choose <b>Docker</b>. Cloudflare shows a command; don’t run it.</li><li>Copy only the token from it: the long text after <code>--token</code>, which starts with <code>eyJ</code>.</li></ol>
+<figure class="half"><img class="shot" src="img/cf-install.webp" width="984" height="262" alt="Operating system Docker, and the command docker run cloudflare/cloudflared with the token at its end" loading=lazy></figure>
+<p>Keep this page open. Whoever has the token can run your tunnel, so treat it like a password.</p></section>
+<section id="start"><h2>4. Start Link</h2><p>Put your token in the third line:</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>mkdir link &amp;&amp; cd link
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/invisible/compose.yaml
+echo TUNNEL_TOKEN=paste-the-token-here &gt; .env
+chmod 600 .env
+sudo docker compose up -d</code></pre></figure>
+<p>Two containers start: Link and the tunnel. Check that the tunnel is connected:</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>sudo docker compose logs tunnel | grep Registered</code></pre></figure>
+<figure class="term out"><figcaption>You see something like this</figcaption><pre tabindex="0"><code>tunnel-1  | 2027-01-01T08:00:02Z INF Registered tunnel connection connIndex=0 ... protocol=quic</code></pre></figure>
+<p>Now tell Cloudflare where to send visitors:</p><ol>
+<li>In the dashboard, press <b>Continue</b>, or open the tunnel from the list. Its status is <b>Healthy</b>.</li></ol>
+<figure class="app"><img class="shot" src="img/cf-healthy.webp" width="1326" height="236" alt="Tunnel metrics: 1 active replica, 0 routes, status Healthy" loading=lazy></figure>
+<ol start="2"><li>Under <b>Routes</b>, press <b>Add route</b> and choose <b>Published application</b>.</li>
+<li>Enter <code>vpn</code> as the subdomain and choose your domain.</li>
+<li>Enter <code>http://localhost:2053</code> as the service URL and press <b>Add route</b>. Cloudflare adds the DNS record itself.</li></ol>
+<figure class="half"><img class="shot" src="img/cf-route.webp" width="1008" height="913" alt="Add published application: subdomain vpn, domain example.com, service URL http://localhost:2053" loading=lazy></figure>
+<p>Show the username and password that Link made:</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>sudo docker compose logs link | grep Password</code></pre></figure><figure class="term out"><figcaption>You see something like this</figcaption><pre tabindex="0"><code>link-1  | No panel user existed, so one was generated. Username: kq3v8xw2  Password: Zt7mR4yPq9  (shown once; ...)</code></pre></figure>
+<p>Open <code>https://vpn.example.com</code> and sign in. This page is public, so choose a long password of your own right away, under <b>Panel Settings → Authentication → Admin credentials</b>.</p>
+<p>Cloudflare can read what passes through this page, including the profiles that devices download. It can’t read the VPN traffic.</p></section>
+<section id="udp"><h2>5. Open the VPN port</h2><ol><li>Open <b>Panel Settings → Connections</b> and press <b>Add connection</b>.</li><li>Choose <b>Hysteria2, direct</b> as the type.</li>
+<li>Fill in the rest as in the picture, but with your server’s public address. Use the address, not a name.</li></ol>
+<figure class=""><img class="shot" src="img/connection-udp.webp" width="1628" height="476" alt="Add connection: name Home server, type Hysteria2 direct, slug udp, public address 203.0.113.10, public port 8443, server port empty, certificate made by the panel" loading=lazy></figure>
+<ol start="4"><li>Press <b>Save</b>, then <b>Test</b>.</li></ol><p>The answer is “Xray has the UDP port open and the certificate is valid”. Step 6 tests the way in from outside.</p></section>
+<section id="device"><h2>6. Connect your computer</h2><ol>
+<li>In Link, open <b>Clients</b> and press <b>Add person</b>.</li><li>Under <b>Email</b>, type a name for the device, such as <code>budi-laptop</code>.</li>
+<li>Under <b>Attached inbounds</b>, press <b>Select all</b>, then <b>Create</b>.</li>
+<li>In the device’s row, open the <b>⋮</b> menu and press <b>Client Information</b>.</li><li>Under <b>sing-box</b>, copy the URL of the profile for the private network only.</li></ol>
+<figure class="narrow"><img class="shot" src="img/client-info.webp" width="640" height="827" alt="Client Information: a copy button and a QR code for each of the two sing-box profiles" loading=lazy></figure>
+<ol start="6"><li>Install the sing-box app on your computer. The manual has the <a href="manual.html#get">download for each system</a>.</li>
+<li>In the app, press <b>+</b>, choose <b>Create Manually</b>, set the type to <b>Remote</b> and paste the URL.</li></ol>
+<figure class="app"><img class="shot" src="img/app-new-profile.webp" width="1280" height="800" alt="New Profile in sing-box: name Home, type Remote, and the profile URL (example)" loading=lazy></figure>
+<ol start="8"><li>Press the start button.</li></ol>
+<figure class="app"><img class="shot" src="img/app-connected.webp" width="1280" height="800" alt="sing-box connected, traffic on both graphs" loading=lazy></figure>
+<p>In Link, the device shows <b>Online</b> under <b>Clients</b>. If it doesn’t, see <a href="#trouble">Problems</a> before you go on.</p></section>
+<section id="ssh"><h2>7. Use SSH through the VPN</h2><p>On the VPN, the server’s address is always <code>172.31.250.1</code>. With the VPN on:</p><figure class="term"><figcaption>On your computer<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>ssh debian@172.31.250.1</code></pre></figure>
+<p>SSH asks you to confirm the server’s key, because the address is new. Keep this session open, and use this address from now on.</p></section>
+<section id="close"><h2>8. Close everything else</h2><p class="warn">This closes SSH from the internet. Go on only if step 7 worked.</p>
+<h3 id="trial">Try it for five minutes</h3><p>In the folder <code>link</code>, load the firewall rules. They switch themselves off after five minutes:</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>cd ~/link
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/invisible/firewall.nft
+curl -fLO https://raw.githubusercontent.com/LeanFoundry/link/main/examples/invisible/link-firewall.service
+card=$(ip route get 1.1.1.1 | sed -n &#x27;s/.* dev \([^ ]*\).*/\1/p&#x27;)
+sed -i &quot;s/eth0/$card/&quot; firewall.nft
+sudo -b sh -c &#x27;nft -f firewall.nft; sleep 300; nft delete table inet link_invisible&#x27;</code></pre></figure>
+<p>Within the five minutes, check all three:</p><ol>
+<li>A new <code>ssh debian@172.31.250.1</code> works with the VPN on.</li><li><code>https://vpn.example.com</code> opens.</li><li><code>ssh debian@203.0.113.10</code> gets no answer with the VPN off.</li></ol>
+<h3 id="keep">Turn it on for good</h3><p>First wait until the trial is over, because its end removes these rules too: <code>sudo nft list tables</code> no longer shows <code>link_invisible</code>. Then:</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>sudo cp firewall.nft /etc/link-firewall.nft
+sudo cp link-firewall.service /etc/systemd/system/
+sudo systemctl enable --now link-firewall</code></pre></figure>
+<p>If your provider has its own firewall, remove the rule for TCP 22 there. Keep UDP 8443.</p>
+<h3 id="reboot">Restart once</h3><p>The rules and both containers must come back by themselves.</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>sudo reboot</code></pre></figure>
+<p>Wait a minute, turn the VPN off and on, and sign in at <code>172.31.250.1</code> again:</p><figure class="term"><figcaption>On the server<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>systemctl is-active link-firewall
+cd ~/link &amp;&amp; sudo docker compose ps</code></pre></figure>
+<p>The first line says <code>active</code>, and the list shows <code>link</code> and <code>tunnel</code> as <b>Up</b>.</p></section>
+<section id="look"><h2>9. Look at it from outside</h2><p>Turn the VPN off. <code>ping 203.0.113.10</code> gets no answer; stop it with Ctrl+C. Then scan all TCP ports with <a href="https://nmap.org/download">nmap</a>, a free port scanner:</p><figure class="term"><figcaption>On your computer<button type="button" class="copy">Copy</button></figcaption><pre tabindex="0"><code>nmap -Pn -p- --min-rate 2000 203.0.113.10</code></pre></figure>
+<p>The scan takes about a minute.</p><figure class="term out"><figcaption>You see something like this</figcaption><pre tabindex="0"><code>All 65535 scanned ports on 203.0.113.10 are in ignored states.
+Not shown: 65535 filtered tcp ports (no-response)</code></pre></figure>
+<p><b>What can still be found:</b> a scanner that sends QUIC packets to UDP 8443 gets a short reply, so it can tell that something runs there. Without a device’s key it can’t connect. People with a profile know the address too.</p>
+<p>The server is ready. Next, <a href="manual.html#users">add more people</a>, or read how to <a href="manual.html#care">update and back up</a>. On this server, put <code>sudo</code> before <code>docker</code> and <code>tar</code> there.</p></section>
+<section id="trouble"><h2>If something doesn’t work</h2><dl>
+<dt>You are locked out</dt><dd>Sign in at your provider’s web console and remove the rules: <code>sudo systemctl disable link-firewall; sudo nft delete table inet link_invisible</code>. If you removed TCP 22 from your provider’s firewall, allow it again.</dd>
+<dt>The log has no “Registered tunnel connection”</dt><dd>Run <code>sudo docker compose logs tunnel</code>. If the token is refused, correct it in <code>.env</code> and run <code>sudo docker compose up -d</code>. If it can’t connect, allow outgoing TCP and UDP 7844 in your provider’s firewall.</dd>
+<dt>The web page doesn’t open</dt><dd>In the Cloudflare dashboard, the domain must be <b>Active</b> and have a DNS record for <code>vpn</code>. If Cloudflare shows an error page, compare the route’s service URL with step 4.</dd>
+<dt>sing-box starts, but the device isn’t online</dt><dd>UDP 8443 doesn’t reach the server. Check your provider’s firewall, and the address and port in step 5. Some office and hotel networks block UDP, so try a phone’s hotspot too.</dd>
+<dt>The VPN works, but <code>172.31.250.1</code> doesn’t answer</dt><dd>In Link, <b>Private networks users can reach</b> must be <b>All private ranges</b>, or your list must contain <code>172.31.250.0/24</code>. If the network you are on uses <code>172.31</code> addresses itself, try another one.</dd></dl>
+<p style="margin-top:2rem">Still stuck? <a href="https://github.com/LeanFoundry/link/issues/new/choose">Ask on GitHub</a>.</p></section></div></main>
+<footer><span>Link is free software under the <a href="https://github.com/LeanFoundry/link/blob/main/LICENSE">GPL-3.0</a>.</span><span>A fork of <a href="https://github.com/MHSanaei/3x-ui">3x-ui</a> by MHSanaei and contributors, not affiliated with that project.</span></footer>
+<script>const r=document.documentElement,b=document.getElementById('toggle'),s=o=>{r.classList.toggle('nav-open',o);b.setAttribute('aria-expanded',o)},w=matchMedia('(min-width:1100px)');s(w.matches);w.onchange=e=>s(e.matches);b.onclick=()=>s(!r.classList.contains('nav-open'));document.getElementById('side').onclick=e=>{if(e.target.closest('a')&&!w.matches)s(false)};document.querySelectorAll('.copy').forEach(c=>c.onclick=async()=>{const e=c.closest('figure').querySelector('code');try{await navigator.clipboard.writeText(e.textContent);c.textContent='Copied'}catch{getSelection().selectAllChildren(e);c.textContent='Selected'}setTimeout(()=>c.textContent='Copy',2000)})</script>
+</body></html>

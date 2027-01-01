@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Link manual: install, add users, connect</title><meta name="description" content="Install Link with Docker, add users and set up the sing-box client, with pictures.">
 <link rel="icon" href="data:image/svg+xml,&lt;svg xmlns=&#x27;http://www.w3.org/2000/svg&#x27; viewBox=&#x27;0 0 32 32&#x27; fill=&#x27;none&#x27; aria-hidden=&#x27;true&#x27;&gt;&lt;g transform=&#x27;rotate(-45 16 16)&#x27; stroke=&#x27;%231668dc&#x27; stroke-width=&#x27;3&#x27;&gt;&lt;rect x=&#x27;1.5&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;rect x=&#x27;14&#x27; y=&#x27;11&#x27; width=&#x27;16.5&#x27; height=&#x27;10&#x27; rx=&#x27;5&#x27;/&gt;&lt;/g&gt;&lt;/svg&gt;">
-<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?3"></head>
+<link rel="stylesheet" href="font.css"><link rel="stylesheet" href="site.css?4"></head>
 <body><a class="skip" href="#main">Skip to the content</a>
 <header class="top"><button id="toggle" type="button" aria-controls="side" aria-expanded="false">Contents</button><a class="home" href="./"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-45 16 16)" stroke="currentColor" stroke-width="3"><rect x="1.5" y="11" width="16.5" height="10" rx="5"/><rect x="14" y="11" width="16.5" height="10" rx="5"/></g></svg>Link</a>
 <nav aria-label="Site"><a href="./">About Link</a><a href="https://github.com/LeanFoundry/link">GitHub</a><a href="https://leanfoundry.github.io/">Lean Foundry</a></nav></header>
@@ -63,6 +63,7 @@ docker compose up -d</code></pre>
 <p>Open something on your private network, such as your router’s page. In Link, the device now shows <b>Online</b> under <b>Clients</b>.</p>
 <figure class=""><img class="shot" src="img/clients.webp" width="1920" height="640" alt="The Clients page with Laptop online under sari@example.com" loading=lazy></figure></section>
 <section id="invisible"><h2>Invisible server</h2><p>This setup replaces steps 1 to 3. The web page goes through a Cloudflare Tunnel, and one UDP port carries the VPN.</p>
+<p>For every step on a new Debian server, from the first login to the last check, follow <a href="invisible.html">Invisible server on Debian</a>.</p>
 <h3 id="tunnel">Create the tunnel</h3><p>You need a domain on Cloudflare; a free account is enough.</p><ol>
 <li>In the <a href="https://dash.cloudflare.com/?to=/:account/tunnels">Cloudflare dashboard</a>, open <b>Networking → Tunnels</b> and create a tunnel.</li>
 <li>Cloudflare shows an install command. Copy only the token from it, the long text that starts with <code>eyJ</code>.</li>
