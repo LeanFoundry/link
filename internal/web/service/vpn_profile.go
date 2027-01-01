@@ -21,6 +21,10 @@ const (
 	VPNModeFull  VPNMode = "full"
 )
 
+// controlDAddress is p2.freedns.controld.com. Android could not reach it as Private DNS in split
+// mode, so the tunnel carries it.
+const controlDAddress = "76.76.2.11/32"
+
 // VPNProfile describes one device on one connection.
 type VPNProfile struct {
 	Type            string // "ws-cdn", "ws-direct" or "hysteria2"
@@ -66,7 +70,7 @@ func RenderVPNProfile(outbound map[string]any, ranges []string, dnsServer string
 	var final string
 	switch mode {
 	case VPNModeSplit:
-		routed := slices.Concat(ranges, []string{dnsServer + "/32"})
+		routed := slices.Concat(ranges, []string{dnsServer + "/32", controlDAddress})
 		tun["route_address"] = routed
 		rules = append(rules, map[string]any{"ip_cidr": routed, "outbound": "vpn"})
 		final = "direct"

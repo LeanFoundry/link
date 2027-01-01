@@ -1161,7 +1161,7 @@
       "typeCdn": "WebSocket عبر Cloudflare. يعمل على معظم الشبكات ويخفي عنوان الخادم.",
       "typeDirect": "WebSocket مباشرة إلى الخادم، دون Cloudflare.",
       "typeHysteria": "Hysteria2 مباشرة إلى الخادم. تحجب بعض شبكات المكاتب والفنادق UDP.",
-      "profileUrl": "عنوان URL للملف الشخصي",
+      "profileUrl": "عنوان URL للملف الشخصي لجهاز {device}",
       "open": "فتح في sing-box",
       "copyUrl": "نسخ URL",
       "copyFailed": "فشل النسخ. حدد النص وانسخه يدويًا.",

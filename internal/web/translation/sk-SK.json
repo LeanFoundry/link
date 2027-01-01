@@ -1161,7 +1161,7 @@
       "typeCdn": "WebSocket cez Cloudflare. Funguje vo väčšine sietí a skrýva adresu servera.",
       "typeDirect": "WebSocket priamo na server, bez Cloudflare.",
       "typeHysteria": "Hysteria2 priamo na server. Niektoré kancelárske a hotelové siete blokujú UDP.",
-      "profileUrl": "URL profilu",
+      "profileUrl": "URL profilu pre {device}",
       "open": "Otvoriť v sing-box",
       "copyUrl": "Kopírovať URL",
       "copyFailed": "Kopírovanie zlyhalo. Označte text a skopírujte ho ručne.",

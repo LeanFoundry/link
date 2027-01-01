@@ -1161,7 +1161,7 @@
       "typeCdn": "透過 Cloudflare 的 WebSocket。適用於大多數網路，並隱藏伺服器位址。",
       "typeDirect": "直接連線伺服器的 WebSocket，不經過 Cloudflare。",
       "typeHysteria": "直接連線伺服器的 Hysteria2。部分辦公室和飯店網路會封鎖 UDP。",
-      "profileUrl": "設定檔 URL",
+      "profileUrl": "{device} 的設定檔 URL",
       "open": "在 sing-box 中開啟",
       "copyUrl": "複製 URL",
       "copyFailed": "複製失敗。請選取文字並手動複製。",

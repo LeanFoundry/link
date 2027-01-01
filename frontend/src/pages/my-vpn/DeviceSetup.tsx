@@ -66,7 +66,7 @@ export default function DeviceSetup({ profile, device }: DeviceSetupProps) {
         </section>
         {link ? (
           <section>
-            <h4>{t('pages.myVpn.profileUrl')}</h4>
+            <h4>{t('pages.myVpn.profileUrl', { device: device.name })}</h4>
             <code className="my-vpn-url">{link.url}</code>
             <div className="my-vpn-actions">
               <Button type="primary" href={link.importUrl}>

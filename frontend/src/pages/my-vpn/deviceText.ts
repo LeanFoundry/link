@@ -45,6 +45,9 @@ export function deviceExpiry(t: TFunction, device: MyDevice): string {
   return '';
 }
 
+// Split profiles always carry this address too: controlDAddress in vpn_profile.go.
+const CONTROL_D_DNS = '76.76.2.11';
+
 export type Scope = 'split' | 'full';
 
 export function scopeText(t: TFunction, scope: Scope, profile: MyVpnProfile): string {
@@ -52,9 +55,10 @@ export function scopeText(t: TFunction, scope: Scope, profile: MyVpnProfile): st
   const list = profile.ranges ?? [];
   const ranges = new Intl.ListFormat(LanguageManager.getLanguage()).format(list);
   if (scope === 'split') {
+    const splitDns = `${dns}, ${CONTROL_D_DNS}`;
     return list.length
-      ? t('pages.myVpn.splitText', { ranges, dns })
-      : t('pages.myVpn.splitNoRanges', { dns });
+      ? t('pages.myVpn.splitText', { ranges, dns: splitDns })
+      : t('pages.myVpn.splitNoRanges', { dns: splitDns });
   }
   return list.length
     ? t('pages.myVpn.fullText', { ranges, dns })

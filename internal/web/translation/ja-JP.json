@@ -1161,7 +1161,7 @@
       "typeCdn": "Cloudflare 経由の WebSocket。ほとんどのネットワークで使え、サーバーのアドレスを隠します。",
       "typeDirect": "Cloudflare を使わず、サーバーへ直接つなぐ WebSocket。",
       "typeHysteria": "サーバーへ直接つなぐ Hysteria2。オフィスやホテルのネットワークでは UDP がブロックされることがあります。",
-      "profileUrl": "プロファイル URL",
+      "profileUrl": "{device} のプロファイル URL",
       "open": "sing-box で開く",
       "copyUrl": "URL をコピー",
       "copyFailed": "コピーできませんでした。テキストを選択して手動でコピーしてください。",

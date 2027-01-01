@@ -133,20 +133,20 @@ func TestVPNProfilePerConnectionAndMode(t *testing.T) {
 	}{
 		{
 			"split all", service.VPNModeSplit, allRanges, "1.1.1.1",
-			`,"route_address":[` + all + `,"1.1.1.1/32"]`, `,{"ip_cidr":[` + all + `,"1.1.1.1/32"],"outbound":"vpn"}`, "direct", "",
+			`,"route_address":[` + all + `,"1.1.1.1/32","76.76.2.11/32"]`, `,{"ip_cidr":[` + all + `,"1.1.1.1/32","76.76.2.11/32"],"outbound":"vpn"}`, "direct", "",
 		},
 		{
 			"split custom", service.VPNModeSplit, customRanges, "9.9.9.9",
-			`,"route_address":[` + custom + `,"9.9.9.9/32"]`, `,{"ip_cidr":[` + custom + `,"9.9.9.9/32"],"outbound":"vpn"}`, "direct", "",
+			`,"route_address":[` + custom + `,"9.9.9.9/32","76.76.2.11/32"]`, `,{"ip_cidr":[` + custom + `,"9.9.9.9/32","76.76.2.11/32"],"outbound":"vpn"}`, "direct", "",
 		},
 		{
 			"split none", service.VPNModeSplit, nil, "1.1.1.1",
-			`,"route_address":["1.1.1.1/32"]`, `,{"ip_cidr":["1.1.1.1/32"],"outbound":"vpn"}`, "direct", "",
+			`,"route_address":["1.1.1.1/32","76.76.2.11/32"]`, `,{"ip_cidr":["1.1.1.1/32","76.76.2.11/32"],"outbound":"vpn"}`, "direct", "",
 		},
 		{
 			// The server opens only port 53 on a private DNS server outside the ranges.
 			"split private dns", service.VPNModeSplit, customRanges, "192.168.1.53",
-			`,"route_address":[` + custom + `,"192.168.1.53/32"]`, `,{"ip_cidr":[` + custom + `,"192.168.1.53/32"],"outbound":"vpn"}`, "direct", "udp",
+			`,"route_address":[` + custom + `,"192.168.1.53/32","76.76.2.11/32"]`, `,{"ip_cidr":[` + custom + `,"192.168.1.53/32","76.76.2.11/32"],"outbound":"vpn"}`, "direct", "udp",
 		},
 		{"full all", service.VPNModeFull, allRanges, "1.1.1.1", "", `,{"ip_cidr":[` + all + `],"outbound":"vpn"}` + private, "vpn", ""},
 		{"full custom", service.VPNModeFull, customRanges, "9.9.9.9", "", `,{"ip_cidr":[` + custom + `],"outbound":"vpn"}` + private, "vpn", ""},

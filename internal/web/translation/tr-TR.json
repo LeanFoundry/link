@@ -1161,7 +1161,7 @@
       "typeCdn": "Cloudflare üzerinden WebSocket. Çoğu ağda çalışır ve sunucu adresini gizler.",
       "typeDirect": "Cloudflare olmadan doğrudan sunucuya WebSocket.",
       "typeHysteria": "Doğrudan sunucuya Hysteria2. Bazı ofis ve otel ağları UDP’yi engeller.",
-      "profileUrl": "Profil URL’si",
+      "profileUrl": "{device} için profil URL’si",
       "open": "sing-box’ta aç",
       "copyUrl": "URL’yi kopyala",
       "copyFailed": "Kopyalanamadı. Metni seçip elle kopyalayın.",

@@ -1161,7 +1161,7 @@
       "typeCdn": "WebSocket qua Cloudflare. Hoạt động trên hầu hết mạng và ẩn địa chỉ máy chủ.",
       "typeDirect": "WebSocket thẳng đến máy chủ, không qua Cloudflare.",
       "typeHysteria": "Hysteria2 thẳng đến máy chủ. Một số mạng văn phòng và khách sạn chặn UDP.",
-      "profileUrl": "URL hồ sơ",
+      "profileUrl": "URL hồ sơ cho {device}",
       "open": "Mở trong sing-box",
       "copyUrl": "Sao chép URL",
       "copyFailed": "Sao chép thất bại. Hãy chọn văn bản và sao chép thủ công.",

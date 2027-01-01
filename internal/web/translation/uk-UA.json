@@ -1161,7 +1161,7 @@
       "typeCdn": "WebSocket через Cloudflare. Працює в більшості мереж і приховує адресу сервера.",
       "typeDirect": "WebSocket напряму до сервера, без Cloudflare.",
       "typeHysteria": "Hysteria2 напряму до сервера. Деякі офісні та готельні мережі блокують UDP.",
-      "profileUrl": "URL профілю",
+      "profileUrl": "URL профілю для {device}",
       "open": "Відкрити в sing-box",
       "copyUrl": "Копіювати URL",
       "copyFailed": "Не вдалося скопіювати. Виділіть текст і скопіюйте вручну.",

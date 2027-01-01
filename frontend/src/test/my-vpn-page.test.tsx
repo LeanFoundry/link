@@ -91,7 +91,7 @@ describe('My VPN', () => {
     await renderPage(profile);
     expect(shownUrl()).toBe('https://vpn.example.com/p/lap/cloudflare/split.json');
     screen.getByText(
-      'Only 192.168.10.0/24 and 192.168.20.0/24 and DNS (1.1.1.1) use the VPN. Websites and apps use your normal connection.',
+      'Only 192.168.10.0/24 and 192.168.20.0/24 and DNS (1.1.1.1, 76.76.2.11) use the VPN. Websites and apps use your normal connection.',
     );
 
     await click(screen.getByText('Direct'));
@@ -104,6 +104,16 @@ describe('My VPN', () => {
     expect(screen.getByAltText(/^QR code/).getAttribute('src')).toBe(
       '/me/api/qr?device=1&connection=direct&mode=full',
     );
+  });
+
+  it('names the device whose profile URL it shows', async () => {
+    const tablet = { ...laptop, id: 9, name: 'Big Tab' };
+    await renderPage({ ...profile, devices: [laptop, tablet] });
+    expect(screen.queryByText('Profile URL for Laptop')?.tagName).toBe('H4');
+
+    await click(screen.getByRole('button', { name: /Big Tab/ }));
+    expect(screen.queryByText('Profile URL for Big Tab')?.tagName).toBe('H4');
+    expect(screen.queryByText('Profile URL for Laptop')?.tagName).toBeUndefined();
   });
 
   it('gives no profile URL for a device that is turned off', async () => {

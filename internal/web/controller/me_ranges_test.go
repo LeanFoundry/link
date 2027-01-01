@@ -80,7 +80,7 @@ func TestSavedRangesAndDNSReachTheProfileAndRestartXray(t *testing.T) {
 		t.Errorf("route rules = %s, want %s", rules, want)
 	}
 	_, _, body = getBody(t, &http.Client{}, srv.URL+"/p/existing12345678/singbox.json")
-	if want := `"route_address":["10.1.0.0/16","192.168.10.53/32"]`; !strings.Contains(compactJSON(t, body), want) {
+	if want := `"route_address":["10.1.0.0/16","192.168.10.53/32","76.76.2.11/32"]`; !strings.Contains(compactJSON(t, body), want) {
 		t.Errorf("split profile lacks %s: %s", want, body)
 	}
 	// A private DNS server is reachable on port 53 only, so DoH would be refused.

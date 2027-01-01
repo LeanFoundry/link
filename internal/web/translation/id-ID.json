@@ -1161,7 +1161,7 @@
       "typeCdn": "WebSocket lewat Cloudflare. Berfungsi di sebagian besar jaringan dan menyembunyikan alamat server.",
       "typeDirect": "WebSocket langsung ke server, tanpa Cloudflare.",
       "typeHysteria": "Hysteria2 langsung ke server. Beberapa jaringan kantor dan hotel memblokir UDP.",
-      "profileUrl": "URL profil",
+      "profileUrl": "URL profil untuk {device}",
       "open": "Buka di sing-box",
       "copyUrl": "Salin URL",
       "copyFailed": "Gagal menyalin. Pilih teksnya lalu salin manual.",

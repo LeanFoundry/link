@@ -1161,7 +1161,7 @@
       "typeCdn": "WebSocket a través de Cloudflare. Funciona en la mayoría de las redes y oculta la dirección del servidor.",
       "typeDirect": "WebSocket directo al servidor, sin Cloudflare.",
       "typeHysteria": "Hysteria2 directo al servidor. Algunas redes de oficinas y hoteles bloquean UDP.",
-      "profileUrl": "URL del perfil",
+      "profileUrl": "URL del perfil para {device}",
       "open": "Abrir en sing-box",
       "copyUrl": "Copiar URL",
       "copyFailed": "No se pudo copiar. Selecciona el texto y cópialo a mano.",
